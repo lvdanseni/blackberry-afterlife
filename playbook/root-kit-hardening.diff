@@ -1,6 +1,6 @@
 diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/opt/www/cgi/RLogging.cgi devuser-hardened/opt/www/cgi/RLogging.cgi
 --- devuser-orig/opt/www/cgi/RLogging.cgi	2026-10-02 17:06:31.152969367 -0400
-+++ devuser-hardened/opt/www/cgi/RLogging.cgi	2026-12-11 11:21:45.008593942 -0500
++++ devuser-hardened/opt/www/cgi/RLogging.cgi	2026-12-11 11:26:22.800466525 -0500
 @@ -12,8 +12,6 @@
  
      mount -t qnx6 /accounts/devuser/fs1.qnx6 /q
@@ -10,14 +10,22 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/opt/www/cgi/RLoggi
  
      ln -sPf /accounts/devuser/.ssh /root/.ssh
      ln -sPf /accounts/devuser/.profile /root/.profile
-@@ -36,4 +34,5 @@
+@@ -25,7 +23,7 @@
+ 
+     /accounts/devuser/symlink.sh > /dev/null 2>&1 < /dev/null &
+     sleep 2
+-    /accounts/devuser/restart-launcher.sh > /dev/null 2>&1 < /dev/null &
++    cd / && on -d /bin/sh -c '/bin/sh /accounts/devuser/tls-new/tls-switch.sh && /bin/sh /accounts/devuser/restart-launcher.sh'
+     sleep 1.5
+ else
+     cp -R /accounts/devuser/.ssh /root/
+@@ -36,4 +34,4 @@
  echo "red::off" >> /pps/services/led/status
  echo "blue::off" >> /pps/services/led/status
  
 -/accounts/devuser/sshd-watchdog.sh &
 \ No newline at end of file
 +/accounts/devuser/sshd-watchdog.sh &
-+cd / && on -d /bin/sh /accounts/devuser/tls-new/tls-switch.sh
 diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/root.sh devuser-hardened/root.sh
 --- devuser-orig/root.sh	2026-10-02 17:06:31.768952968 -0400
 +++ devuser-hardened/root.sh	2026-10-02 22:23:39.338464810 -0400
