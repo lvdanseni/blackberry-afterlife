@@ -6,7 +6,10 @@ Oct 4, 2026 · @Steve
 
 ## Where things stand
 
-JavaScriptCore from WPE WebKit 2.36.8 (2022) cross-compiles cleanly for the PlayBook (QNX 6.5, ARMv7) with Psyden's GCC 9.3. It has not been run on the device yet, and it uses the C\_LOOP interpreter (no JIT).
+JavaScriptCore from WPE WebKit 2.36.8 (2022) cross-compiles cleanly for the PlayBook (QNX 6.5, ARMv7) with Psyden's GCC 9.3 using the C\_LOOP interpreter (no JIT). **Verified on real PlayBook hardware on 2026-12-11:** copied `build-jsc4/bin/jsc`, `libJavaScriptCore.so.1.0.0`, `sysroot/lib/libicu*.so.71`, and GCC 9.3's `libstdc++.so.6` / `libgcc_s.so.1` (from `playbook/sdk/psyden-gcc9/playbook-gcc9/qnx650/x86_64-linux/arm-blackberry-qnx8eabi/lib/gcc/arm-blackberry-qnx8eabi/9.3.0/`) to `/tmp/jsc-test/` and ran three smoke tests cleanly:
+- ES6 + ICU 71 (`Intl.DateTimeFormat("en-US").format(new Date(0))` + arrow/map): `JSC_OK 4 1/1/1970 1,4,9`
+- Allocation + full GC (50,000 objects + `gc()`): `GC_OK 50000`
+- Deep recursion (50,000 frames): `REC 50000`
 
 Everything lives under `~/Projects/blackberry/playbook/webkit/`:
 
@@ -106,15 +109,15 @@ None of the port has run yet. Test these first on the device:
 | Garbage collector pauses threads with a signal, without `SA_RESTART` | A thread blocked in `read`, `poll` or `sem_wait` gets `EINTR` during GC, and code that doesn't retry fails | Run a GC-heavy script in `jsc` with worker threads. Proper fix: pause with `ThreadCtl(_NTO_TCTL_ONE_THREAD_HOLD)` and read registers through `/proc/<pid>/as` with `devctl(DCMD_PROC_GETGREG)` |
 | Main-thread stack bounds | `__tls()->__stackaddr` may not describe the main thread's growable stack, which could trigger false stack-overflow errors or miss real overflows | Run deep recursion in `jsc` and compare with `pidin mem` |
 | Frame pointer register | We copied Linux and map FP to r11, but Thumb-2 code uses r7 | Only matters for the sampling profiler and JIT. Revisit when the JIT is enabled. |
-| bmalloc and Gigacage on 32-bit QNX | Large virtual memory reservations may fail under QNX's address-space limits | If `jsc` fails at startup, retry with `-DUSE_SYSTEM_MALLOC=ON` |
-| Library versions on the device | `jsc` needs GCC 9.3's `libstdc++.so.6`, not the firmware's | Ship our copies alongside and set `LD_LIBRARY_PATH` |
-| Rooting is currently broken | Last attempt stopped at "Path traversal failed" injecting `start-android-core.sh`, probably because the Android permissions fix made it read-only (555) | See `session-notes-2026-10-02.md`, "Reboot test". Must be fixed before any device test. |
+| bmalloc and Gigacage on 32-bit QNX | Large virtual memory reservations may fail under QNX's address-space limits | **Smoke-tested OK (2026-12-11):** `jsc` started and passed 50k-object GC without `-DUSE_SYSTEM_MALLOC=ON` |
+| Library versions on the device | `jsc` needs GCC 9.3's `libstdc++.so.6`, not the firmware's | **Verified (2026-12-11):** shipping GCC 9.3 `libstdc++.so.6` + `libgcc_s.so.1` alongside with `LD_LIBRARY_PATH` works |
+| Rooting regression | Earlier run stopped at "Path traversal failed" injecting `start-android-core.sh` | **Fixed (2026-12-11):** `android-perms-fix.sh` keeps `sys.android.*`, `native/`, `native/scripts/`, and `start-android-core.sh` reachable/writable; re-rooting verified across reboot |
 
 ## Next steps
 
-1. **Fix rooting**, then copy `jsc`, `libJavaScriptCore.so.1`, the ICU 71 libraries and GCC 9.3's `libstdc++`/`libgcc_s` to the device and run a test script over SSH.
+1. **Done (2026-12-11):** Fixed rooting and verified `jsc`, `libJavaScriptCore.so.1`, ICU 71, and GCC 9.3 `libstdc++`/`libgcc_s` on real PlayBook hardware.
 2. **Turn on the ARMv7 JIT:** add QNX to `PlatformEnable.h`, confirm `mmap` with `PROT_EXEC` works for a non-system process, and fix the frame-pointer mapping.
-3. **Cross-build the next set of libraries** into `sysroot/`: GLib, libsoup (or the curl network backend), OpenSSL 1.1.1 or 3.x, harfbuzz, a newer freetype, libwebp, libepoxy and woff2. Reuse `qnx_compat.h` and add stand-ins for the missing libc functions as they appear.
+3. **Cross-build the next set of libraries** into `sysroot/`: GLib, libsoup (or the curl network backend), OpenSSL 3.x (for TLS 1.3 + ML-KEM post-quantum), harfbuzz, a newer freetype, libwebp, libepoxy and woff2. Reuse `qnx_compat.h` and add stand-ins for the missing libc functions as they appear.
 4. **Build the full WPE port** with a small libwpe backend that draws into a QNX Screen window through EGL and GLES 2.0. Start with CPU rendering, then try the SGX540.
 5. **Media:** write a `MediaPlayerPrivate` backend on QNX `mm-renderer` for hardware H.264 and AAC, and an audio output on `io-audio` for Web Audio. Check whether `mm-renderer` can take a byte stream, which Media Source Extensions (YouTube) need.
 6. **Toolchain stage 2:** build GCC 13 or 14 for `arm-blackberry-qnx8eabi`, using Psyden's GCC 9.3 patches as the starting point, to move toward current WebKit.

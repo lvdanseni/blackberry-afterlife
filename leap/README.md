@@ -6,7 +6,7 @@ The full write-up, with every finding, is [notes/flashing-bb10-from-linux.md](no
 
 ## Key findings
 
-- **bb10mt can flash a Leap from Linux.** It needed one config line for the Leap's hardware ID (`06002e0a=LDR_29`). That change is [../common/bb10mt-leap-support.patch](../common/bb10mt-leap-support.patch), written up as an upstream PR in `../common/bb10mt-PR_BODY.md`.
+- **bb10mt can flash a Leap from Linux.** It needed one config line for the Leap's hardware ID (`06002e0a=LDR_29`). Upstream `bb10mt` merged that mapping in commit `d45b66b` (Oct 2026; commit `6d130b9` also added OS-to-bootrom reboot). Older prebuilt binaries (including `v3root.zip`) still need that line added; our original patch and PR write-up are in [../common/bb10mt-leap-support.patch](../common/bb10mt-leap-support.patch) and `../common/bb10mt-PR_BODY.md`.
 - **Signed stock firmware flashes fine.** Earlier public reports of "red-blink" bricks involved modified OS images, not stock.
 - **Catch the bootloader listener-first.** Start `bb10mt`, unplug the phone, power it off fully, then plug it back in. In OS mode (USB `0fca:8014`) bb10mt can't reboot the phone itself.
 - **AutoRoot v3 breaks every Android app.** Its `chmod -R 777 /apps` makes Android `init` skip its config files, so zygote never starts. Our fix adds four `chmod 644` lines: [autoroot-v3-patch.txt.diff](autoroot-v3-patch.txt.diff). The diff also turns on SSH with your own key.
@@ -37,7 +37,7 @@ Download these into this folder (they are git-ignored):
 Then:
 
 1. **Host setup:** `sudo pacman -S fuse2 libusb` (Debian/Ubuntu: `libfuse2`), and copy [../common/51-blackberry.rules](../common/51-blackberry.rules) to `/etc/udev/rules.d/`.
-2. **Add the Leap** to `v3root/bb10mt.ini`: `06002e0a=LDR_29`.
+2. **Add the Leap** to `v3root/bb10mt.ini`: `06002e0a=LDR_29` (not needed if building `bb10mt` from upstream `main` after commit `d45b66b`).
 3. **Split the autoloader:** `python3 common/al_inspect.py leap/firmware/Z30_10.3.3.3216_STA100.exe leap/firmware/stock`.
 4. **Stock flash:** from `leap/v3root`, run `./bb10mt flash -i ../firmware/stock/Z30_10.3.3.3216_STA100.0.signed,../firmware/stock/Z30_10.3.3.3216_STA100.1.signed`, catching the phone listener-first.
 5. **Rooted image:** in `leap/v3root`, apply our fix with `patch patch.txt < ../autoroot-v3-patch.txt.diff`. To use SSH, put your own keys in `patchdata/var/etc/ssh/`; otherwise drop the SSH lines. Then build with `./root_v3.sh ../firmware/Z30_10.3.3.3216_STA100.exe work` and flash `work/*.0.unsigned` together with the stock radio `.1.signed`.

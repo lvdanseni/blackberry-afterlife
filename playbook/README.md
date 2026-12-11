@@ -2,7 +2,7 @@
 
 **Result:** a 2011 PlayBook (Wi-Fi 32 GB, Tablet OS 2.1.0.1917) flashed and rooted from Linux, with the root image's security holes fixed and 20 dead cloud apps removed. The built-in Browser loads modern HTTPS sites again thanks to a newer TLS library.
 
-**Status (October 2026):** everything below worked. After the last reboot, the root script stopped working ("Path traversal failed"; see [Open problems](#open-problems)), so the tablet is currently unrooted. Its persistent changes (app removals, Chroma Doze, home-screen layout) are still in place.
+**Status (December 2026):** everything below works. The October re-rooting regression is fixed (`scripts/android-perms-fix.sh` now keeps `sys.android.*`, `native/`, `native/scripts/`, and `start-android-core.sh` reachable/writable), verified across a full reboot + re-root in 14 seconds. `RLogging.cgi` now auto-applies the OpenSSL 1.0.2u TLS 1.2 upgrade on re-root, 201 combined stock + Mozilla root CAs are persisted directly on `/var/certmgr/web/user_trusted/`, your exact 55-app baseline is saved in `layout/2026-12-11-installed-apps.txt`, and the WPE WebKit 2.36.8 `jsc` binary has been verified running on real PlayBook hardware.
 
 ## What we did, in short
 
@@ -12,9 +12,9 @@
 | **Root** | Psyden's `PlayBook-root-setup-V3.py`. It is **tethered**: after every reboot, turn Development Mode back on (it switches itself off) and run the script again. | same |
 | **Security fixes** | The root image opens an unauthenticated root shell (qconn on port 9090), allows empty-password SSH, and ships a stranger's SSH key. Our fixes: [root-kit-hardening.diff](root-kit-hardening.diff), plus replacing the key with your own. | same |
 | **Debloat** | 20 apps removed with `scripts/pb_cgi.py Uninstall <id>`: App World, Music Store, PressReader, Weather, Print To Go, Accessories Store, Help, and all 14 BlackBerry Bridge apps. Keep `sys.bbbridge`, a hidden service the Browser uses. | [notes/session-notes-2026-10-02.md](notes/session-notes-2026-10-02.md) |
-| **Browser TLS** | The system TLS library is OpenSSL 1.0.0e, which has no TLS 1.2, so most HTTPS sites fail. We rebuilt **OpenSSL 1.0.2u** as a drop-in `libssl.so.2`/`libcrypto.so.2` and refreshed the CA certificates. `scripts/tls-switch.sh` layers them over the system copies in RAM and restarts the AIR process the Browser runs in. Wikipedia, GitHub and Google load. A reboot reverts it, so the hardened `root.sh` re-applies it. | same, section "TLS upgrade" |
+| **Browser TLS** | The system TLS library is OpenSSL 1.0.0e (TLS 1.0), so most HTTPS sites fail. We rebuilt **OpenSSL 1.0.2u** as a drop-in `libssl.so.2`/`libcrypto.so.2` (verified TLS 1.2 on `howsmyssl.com`, Wikipedia, GitHub, Google) and merged 201 stock + Mozilla root CAs directly into persistent `/var/certmgr/web/user_trusted/`. `scripts/tls-switch.sh` layers OpenSSL 1.0.2u in RAM and restarts the AIR process; `RLogging.cgi` and `root.sh` re-apply it automatically on every re-root. OpenSSL 1.0.2u is the ABI ceiling for the stock Browser (`libwebkitplatform.so.0.1` and `libcurl.so.2` directly import OpenSSL 1.0.x symbols); TLS 1.3 and post-quantum (ML-KEM) require either the WPE WebKit port or a TLS proxy. | same, section "TLS upgrade" |
 | **Android apps** | The runtime is **Android 2.3.3 (API 10)** and runs **pure-Java apps only**: any APK that bundles native `.so` libraries fails, which rules out Firefox and VLC. **Chroma Doze 3.7.1** (white noise) works. APKs are converted to `.bar` with BlackBerry's `apk2bar` and installed with `scripts/pb_install.py`. | [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md#android-apps) |
-| **Modern browser engine** | Early port of WPE WebKit 2.36.8. JavaScriptCore cross-compiles with Psyden's GCC 9.3; it hasn't been run on the tablet yet. | [notes/playbook-webkit-port-handoff.md](notes/playbook-webkit-port-handoff.md), [plan](notes/porting-webkit-to-playbook-plan.md) |
+| **Modern browser engine** | Early port of WPE WebKit 2.36.8. JavaScriptCore (`jsc` + `libJavaScriptCore.so.1` + ICU 71) cross-compiles with Psyden's GCC 9.3 and **verified running on real PlayBook hardware** (ES6, `Intl.DateTimeFormat`, 50k-object GC, 50k recursion). Next: ARMv7 JIT and OpenSSL 3.x / GLib / libsoup. | [notes/playbook-webkit-port-handoff.md](notes/playbook-webkit-port-handoff.md), [plan](notes/porting-webkit-to-playbook-plan.md) |
 | **BB10's Android 4.3 on the PlayBook?** | Offline analysis only: same package design, but 17 missing libraries and 353 unresolved symbols. A long shot. | session notes, section "BB10 Android 4.3 runtime"; scripts in `analysis/bb10rt/` |
 
 ## Lessons that cost us the most time
@@ -28,9 +28,8 @@
 
 ## Open problems
 
-1. **Re-rooting fails after the Android permissions fix.** `scripts/android-perms-fix.sh` restores official file modes. That probably makes `start-android-core.sh` read-only, so the root script can't overwrite it. Untested fix: keep that file writable.
-2. **The TLS upgrade isn't persistent.** It is re-applied by `root.sh` after each re-root.
-3. **The WebKit port hasn't run on the device yet.** Next step: copy `jsc` and its libraries over SSH and run it.
+1. **Root and OpenSSL 1.0.2u overlay are still tethered across reboots.** Re-rooting after reboot is now fixed and re-applies TLS 1.2 automatically via `RLogging.cgi` in ~14 seconds (and the 201 root CAs persist on disk). Offline inspection of `/base` and `/scripts/startup.sh` confirmed PlayBook 2.1 has no BB10-style `autostart.conf` or RCFS/package-mount bypass, and hooking `start-android-core.sh` did not fire from unsigned Chroma Doze after reboot because stock `launcher-secure` blocks unsigned apps first. Zero-laptop persistence would need a BlackBerry-signed Android `.bar` trigger or a modified `/base` QNX6FS image (see [../common/root-methods.md](../common/root-methods.md)).
+2. **Full WPE WebKit browser still to build.** `jsc` runs on hardware (C_LOOP interpreter). Next steps: enable ARMv7 JIT and cross-build OpenSSL 3.x, GLib, libsoup, and the Screen/EGL backend.
 
 ## Files
 
@@ -41,11 +40,12 @@
 | `scripts/pb_door.py` | Keeps the developer-mode connection (port 4455) open and uploads your key |
 | `scripts/pb_flash_pw.py` | Runs `bb10mt`, answers the device-password prompt, and stops if a password attempt is used up |
 | `scripts/tls-switch.sh` | Applies the OpenSSL 1.0.2u and CA overlay on the device and restarts the AIR server |
-| `scripts/android-perms-fix.sh` | Restores official modes on the Android runtime (the root image sets everything to 777) |
-| `root-kit-hardening.diff` | Our security fixes to Psyden's root kit (`/accounts/devuser`) |
+| `scripts/android-perms-fix.sh` | Restores official modes on the Android runtime while keeping `sys.android.*`, `native/`, `native/scripts/`, and `start-android-core.sh` reachable/writable for re-rooting |
+| `scripts/on-boot-root.sh` | Experimental once-per-boot root/TLS hook tested via `start-android-core.sh` (requires a signed Android app trigger; blocked by stock `launcher-secure` for unsigned apps) |
+| `root-kit-hardening.diff` | Our security fixes to Psyden's root kit (`/accounts/devuser`), including auto-running `tls-switch.sh` from `RLogging.cgi` and `root.sh` |
 | `openssl/build.sh`, `shim/`, `test/tlstest.c` | Reproducible OpenSSL 1.0.2u build, a missing-header shim, and an HTTPS test through the system libcurl |
 | `webkit/patches/`, `webkit/qnx-compat/`, `webkit/playbook-toolchain.cmake` | The WebKit port |
-| `layout/2026-10-03/` | Home-screen layout files from the navigator |
+| `layout/2026-10-03/`, `layout/2026-12-11-installed-apps.txt` | Home-screen layout files from the navigator and saved 55-app baseline list |
 | `analysis/` | Diff of Psyden's image against official, permission snapshots, BB10 runtime analysis scripts |
 | `notes/` | Full write-ups and dated session notes |
 

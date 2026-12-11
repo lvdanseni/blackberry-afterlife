@@ -42,5 +42,8 @@ playbook/analysis/image-diff/*
 # Upstream bb10mt clone: we ship our change as common/bb10mt-leap-support.patch
 common/bb10mt-src/
 
+# Scratch notes / unedited raw drafts
+raw/
+
 __pycache__/
 *.core
