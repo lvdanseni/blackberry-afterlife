@@ -1,21 +1,37 @@
 #!/usr/bin/env bash
-# Restore the user's saved PlayBook home-screen layout (5 dock + 11 single-page grid)
-# and update /var/etc/default_dock and /var/etc/default_order as the persistent defaults.
-# Requires root SSH (`ssh playbook`) and `playbook/layout/2026-10-03/`.
+# Restore the user's saved PlayBook home-screen layout (5 dock + 11 single-page grid),
+# update /var/etc/default_dock and /var/etc/default_order as persistent defaults,
+# and install the native offline Dev Mode home-screen shortcut (slot 12 on Page 1).
+# Requires root SSH (`ssh playbook`), `playbook/layout/2026-10-03/`, and `playbook/layout/devmode-icon-86.png`.
 set -euo pipefail
 
-LAYOUT_DIR="$(cd "$(dirname "$0")/../layout/2026-10-03" && pwd)"
+LAYOUT_ROOT="$(cd "$(dirname "$0")/../layout" && pwd)"
+LAYOUT_DIR="$LAYOUT_ROOT/2026-10-03"
 
-scp -O "$LAYOUT_DIR/dock" "$LAYOUT_DIR/core.all" "$LAYOUT_DIR/catstate" "$LAYOUT_DIR/userapps" playbook:/tmp/
+scp -O "$LAYOUT_DIR/dock" "$LAYOUT_DIR/core.all" "$LAYOUT_DIR/catstate" "$LAYOUT_DIR/userapps" "$LAYOUT_ROOT/devmode-icon-86.png" playbook:/tmp/
 
 ssh -o BatchMode=yes playbook '
 set -e
-# 1. Update persistent default_dock and default_order (strip ",0" for default_dock)
+# 1. Install offline Dev Mode redirect HTML + appworld:// -> sys.systemtray deep-link mapping
+mkdir -p /accounts/1000/shared/misc
+cat > /accounts/1000/shared/misc/devmode.html << "EOF"
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Dev Mode</title>
+<script>location.href="appworld://Security/DevelopmentMode";</script>
+</head><body style="background:#111;color:#eee;font-family:sans-serif;text-align:center;padding-top:60px">
+<p><a href="appworld://Security/DevelopmentMode" style="color:#4da6ff;font-size:36px">Open Development Mode</a></p>
+</body></html>
+EOF
+chmod 644 /accounts/1000/shared/misc/devmode.html
+print "sys.systemtray::settings://,appworld://" >> /pps/system/navigator/urls
+
+# 2. Update persistent default_dock and default_order (include uri.nav.0001 on Page 0)
 sed "s/,0$//" /tmp/dock > /var/etc/default_dock
 cp /tmp/core.all /var/etc/default_order
+echo "uri.nav.0001,0" >> /var/etc/default_order
 chmod 644 /var/etc/default_dock /var/etc/default_order
 
-# 2. Stop navigator, launcher-secure, and SystemTray by exact PID
+# 3. Stop navigator, launcher-secure, and SystemTray by exact PID
 for pat in "sys.navigator" "launcher-secure" "SystemTray-app.xml"; do
     for p in $(pidin arg | awk "/$pat/ && !/awk/ {print \$1}"); do
         kill -9 "$p" 2>/dev/null || true
@@ -23,17 +39,24 @@ for pat in "sys.navigator" "launcher-secure" "SystemTray-app.xml"; do
 done
 sleep 1
 
-# 3. Install saved navigator cache with exact apps:nto (89:0) ownership and 600 mode
+# 4. Install saved navigator cache + 86x86 Dev Mode icon with exact apps:nto (89:0) ownership
 NAV=/accounts/1000/appdata/sys.navigator/data
 cp /tmp/dock "$NAV/dock"
 cp /tmp/core.all "$NAV/core.all"
+echo "uri.nav.0001,0" >> "$NAV/core.all"
 cp /tmp/catstate "$NAV/catstate"
 cp /tmp/userapps "$NAV/userapps"
-chown 89:0 "$NAV/dock" "$NAV/core.all" "$NAV/catstate" "$NAV/userapps"
+cp /tmp/devmode-icon-86.png "$NAV/uri.nav.0001.png"
+chown 89:0 "$NAV/dock" "$NAV/core.all" "$NAV/catstate" "$NAV/userapps" "$NAV/uri.nav.0001.png"
 chmod 600 "$NAV/dock" "$NAV/core.all" "$NAV/catstate" "$NAV/userapps"
-rm -f /tmp/dock /tmp/core.all /tmp/catstate /tmp/userapps
+chmod 644 "$NAV/uri.nav.0001.png"
+rm -f /tmp/dock /tmp/core.all /tmp/catstate /tmp/userapps /tmp/devmode-icon-86.png
 
-# 4. Relaunch launcher-secure + sys.navigator with full graphics/PPS environment
+# 5. Register persistent uriapps shortcut and flush PPS
+print "uri.nav.0001::/accounts/1000/appdata/sys.navigator/data/uri.nav.0001.png,Dev Mode,core.all,file:///accounts/1000/shared/misc/devmode.html" > /pps/system/navigator/applications/uriapps
+cat /pps/.flush >/dev/null 2>&1 || true
+
+# 6. Relaunch launcher-secure + sys.navigator with full graphics/PPS environment
 /bin/sh /accounts/devuser/restart-launcher.sh
 sleep 5
 pidin arg | grep -E "navigator|launcher-secure|SystemTray|adl -runtime"

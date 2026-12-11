@@ -41,12 +41,12 @@
 | `scripts/pb_flash_pw.py` | Runs `bb10mt`, answers the device-password prompt, and stops if a password attempt is used up |
 | `scripts/tls-switch.sh` | Applies the OpenSSL 1.0.2u and CA overlay on the device and restarts the AIR server |
 | `scripts/android-perms-fix.sh` | Restores official modes on the Android runtime while keeping `sys.android.*`, `native/`, `native/scripts/`, and `start-android-core.sh` reachable/writable for re-rooting |
-| `scripts/restore-layout.sh` | Restores the saved 5-dock + 11-app single-page home-screen layout (`layout/2026-10-03/`) and writes persistent `/var/etc/default_dock` and `/var/etc/default_order` |
+| `scripts/restore-layout.sh` | Restores the saved 5-dock + 11-app single-page home-screen layout (`layout/2026-10-03/`), writes persistent `/var/etc/default_dock` and `/var/etc/default_order`, and installs the offline **Dev Mode** home-screen shortcut (`layout/devmode-icon-86.png`) |
 | `scripts/on-boot-root.sh` | Experimental once-per-boot root/TLS hook tested via `start-android-core.sh` (requires a signed Android app trigger; blocked by stock `launcher-secure` for unsigned apps) |
 | `root-kit-hardening.diff` | Our security fixes to Psyden's root kit (`/accounts/devuser`), including auto-running `tls-switch.sh` from `RLogging.cgi` and `root.sh` |
 | `openssl/build.sh`, `shim/`, `test/tlstest.c` | Reproducible OpenSSL 1.0.2u build, a missing-header shim, and an HTTPS test through the system libcurl |
 | `webkit/patches/`, `webkit/qnx-compat/`, `webkit/playbook-toolchain.cmake` | The WebKit port |
-| `layout/2026-10-03/`, `layout/2026-12-11-installed-apps.txt` | Home-screen layout files from the navigator and saved 55-app baseline list |
+| `layout/2026-10-03/`, `layout/2026-12-11-installed-apps.txt`, `layout/devmode-icon-86.png` | Home-screen layout files from the navigator, saved 55-app baseline list, and 86x86 Dev Mode shortcut icon |
 | `analysis/` | Diff of Psyden's image against official, permission snapshots, BB10 runtime analysis scripts |
 | `notes/` | Full write-ups and dated session notes |
 
