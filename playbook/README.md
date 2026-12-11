@@ -24,6 +24,7 @@
 - **Never kill system processes by name** (`slay`). Doing so took down the app launcher once. Kill one exact PID, then check `launcher-secure` is still running.
 - **The root script orphans the Android runtime**, causing a crash loop every 5 seconds. Fix: installer `Terminate`, kill the orphaned zygote and system_server by PID, and *don't* press `Launch`. Opening an Android app starts the runtime cleanly.
 - **Before restarting a system service, note its device node's owner and mode.** The relaunched AIR server came up root-only (`/dev/airfork` 600) and the Browser failed with "error 13" until we fixed it with `chown 89:0`.
+- **`restart-launcher.sh` needs `umask 002`, and must run after `tls-switch.sh`.** Boot `/scripts/env.sh` uses `umask 002`; without it, `launcher-secure` creates first-run app `data/`/`logs/`/`tmp/` folders as `2750`/`750` (breaking AIR apps like Clock on first launch). Running `tls-switch.sh` in parallel with `restart-launcher.sh` also kills `adl -airfork` mid-spawn and leaves the screen blank. Both are fixed in `root-kit-hardening.diff`.
 - **One change at a time, with a Browser test after each.** That is how we found what broke things. The step plan is in [notes/step-by-step-plan-2026-10-02.md](notes/step-by-step-plan-2026-10-02.md).
 
 ## Open problems
@@ -43,7 +44,7 @@
 | `scripts/android-perms-fix.sh` | Restores official modes on the Android runtime while keeping `sys.android.*`, `native/`, `native/scripts/`, and `start-android-core.sh` reachable/writable for re-rooting |
 | `scripts/restore-layout.sh` | Restores the saved 5-dock + 11-app single-page home-screen layout (`layout/2026-10-03/`), writes persistent `/var/etc/default_dock` and `/var/etc/default_order`, installs the **Dev Mode** and **fast.com** home-screen shortcuts, and updates Browser bookmarks |
 | `scripts/on-boot-root.sh` | Experimental once-per-boot root/TLS hook tested via `start-android-core.sh` (requires a signed Android app trigger; blocked by stock `launcher-secure` for unsigned apps) |
-| `root-kit-hardening.diff` | Our security fixes to Psyden's root kit (`/accounts/devuser`), including auto-running `tls-switch.sh` from `RLogging.cgi` and `root.sh` |
+| `root-kit-hardening.diff` | Our security and stability fixes to Psyden's root kit (`/accounts/devuser`): closes port 9090, key-only SSH, `umask 002` in `restart-launcher.sh`, and runs `tls-switch.sh` before `restart-launcher.sh` |
 | `openssl/build.sh`, `shim/`, `test/tlstest.c` | Reproducible OpenSSL 1.0.2u build, a missing-header shim, and an HTTPS test through the system libcurl |
 | `webkit/patches/`, `webkit/qnx-compat/`, `webkit/playbook-toolchain.cmake` | The WebKit port |
 | `layout/2026-10-03/`, `layout/2026-12-11-installed-apps.txt`, `layout/devmode-icon-86.png`, `layout/fast-icon-86.png` | Home-screen layout files from the navigator, saved 55-app baseline list, and 86x86 shortcut icons |

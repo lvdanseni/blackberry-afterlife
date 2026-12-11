@@ -26,6 +26,15 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/opt/www/cgi/RLoggi
 -/accounts/devuser/sshd-watchdog.sh &
 \ No newline at end of file
 +/accounts/devuser/sshd-watchdog.sh &
+diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/restart-launcher.sh devuser-hardened/restart-launcher.sh
+--- devuser-orig/restart-launcher.sh	2026-12-11 12:17:55.382900241 -0500
++++ devuser-hardened/restart-launcher.sh	2026-12-11 12:17:55.847887901 -0500
+@@ -1,4 +1,5 @@
+ #!/bin/sh
++umask 002
+ 
+ LD_LIBRARY_PATH="/usr/lib:/lib:/lib/dll:${QT_LIB_PATH}"
+ export LD_LIBRARY_PATH="/base/usr/lib:/base/lib/dll:/base/lib:/base/lib/dll/font:/base/usr/photon/lib:/radio/usr/lib:/radio/lib/dll:/radio/lib:/proc/boot:/base/lib:/base/usr/lib:/base/lib/dll:/base/opt/lib"
 diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/root.sh devuser-hardened/root.sh
 --- devuser-orig/root.sh	2026-10-02 17:06:31.768952968 -0400
 +++ devuser-hardened/root.sh	2026-10-02 22:23:39.338464810 -0400
