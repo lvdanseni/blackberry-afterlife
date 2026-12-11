@@ -67,26 +67,59 @@ sleep 5
 pidin arg | grep -E "navigator|launcher-secure|SystemTray|adl -runtime"
 '
 
-# 7. Update Browser bookmarks if browser-v1.0.db already exists (close Browser first!)
-if ssh -o BatchMode=yes playbook 'test -f /accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0/data/browser-v1.0.db'; then
-    TMPDB=$(mktemp /tmp/pb-browser-XXXXXX.db)
-    scp -O playbook:/accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0/data/browser-v1.0.db "$TMPDB"
-    python3 - "$TMPDB" <<'PY'
+# 7. Update Browser bookmarks non-destructively (close Browser first!).
+# Only removes the 9 stock default URLs and inserts our 4 defaults if missing;
+# any bookmarks the user added themselves are preserved. If the Browser has never
+# been opened yet after a fresh flash, initializes browser-v1.0.db with the exact schema.
+BROWSER_DATA="/accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0/data"
+TMPDB=$(mktemp /tmp/pb-browser-XXXXXX.db)
+rm -f "$TMPDB"
+if ssh -o BatchMode=yes playbook "test -f $BROWSER_DATA/browser-v1.0.db"; then
+    scp -O "playbook:$BROWSER_DATA/browser-v1.0.db" "$TMPDB"
+fi
+python3 - "$TMPDB" <<'PY'
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
-con.execute("DELETE FROM bookmarks")
-con.execute("DELETE FROM sqlite_sequence WHERE name='bookmarks'")
+con.execute("""CREATE TABLE IF NOT EXISTS bookmarks (
+    urlId INTEGER PRIMARY KEY AUTOINCREMENT,
+    url TEXT UNIQUE NOT NULL,
+    title TEXT,
+    lastVisit INTEGER NOT NULL DEFAULT 0,
+    visitCount INTEGER NOT NULL DEFAULT 1)""")
+con.execute("""CREATE TABLE IF NOT EXISTS history (
+    urlId INTEGER PRIMARY KEY AUTOINCREMENT,
+    url TEXT UNIQUE NOT NULL,
+    title TEXT,
+    lastVisit INTEGER NOT NULL DEFAULT 0,
+    visitCount INTEGER NOT NULL DEFAULT 1)""")
+
+stock_urls = [
+    "http://www.blackberry.com/bestof",
+    "http://youtube.com",
+    "http://mobileweb.ebay.com",
+    "http://www.amazon.com/?tag=playbook-pc-us-20",
+    "https://www.facebook.com",
+    "http://www.yahoo.com",
+    "http://google.com",
+    "http://bing.com",
+    "http://blackberry.com",
+]
+con.executemany("DELETE FROM bookmarks WHERE url = ?", [(u,) for u in stock_urls])
+
 for url, title in [
     ("https://www.google.com", "Google"),
     ("https://fast.com", "fast.com"),
     ("https://www.howsmyssl.com", "How's My SSL?"),
     ("https://en.wikipedia.org", "Wikipedia"),
 ]:
-    con.execute("INSERT INTO bookmarks (url, title, lastVisit, visitCount) VALUES (?, ?, 0, 1)", (url, title))
+    con.execute(
+        "INSERT OR IGNORE INTO bookmarks (url, title, lastVisit, visitCount) VALUES (?, ?, 0, 1)",
+        (url, title),
+    )
 con.commit()
 con.close()
 PY
-    scp -O "$TMPDB" playbook:/accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0/data/browser-v1.0.db
-    rm -f "$TMPDB"
-    ssh -o BatchMode=yes playbook 'chown 100001000:10000 /accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0/data/browser-v1.0.db && chmod 644 /accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0/data/browser-v1.0.db'
-fi
+ssh -o BatchMode=yes playbook "mkdir -p $BROWSER_DATA"
+scp -O "$TMPDB" "playbook:$BROWSER_DATA/browser-v1.0.db"
+rm -f "$TMPDB"
+ssh -o BatchMode=yes playbook "chown 100001000:10000 $BROWSER_DATA/browser-v1.0.db && chmod 644 $BROWSER_DATA/browser-v1.0.db"
