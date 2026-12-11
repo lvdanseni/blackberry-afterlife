@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Restore the user's saved PlayBook home-screen layout (5 dock + 11 single-page grid),
 # update /var/etc/default_dock and /var/etc/default_order as persistent defaults,
-# and install the native offline Dev Mode home-screen shortcut (slot 12 on Page 1).
-# Requires root SSH (`ssh playbook`), `playbook/layout/2026-10-03/`, and `playbook/layout/devmode-icon-86.png`.
+# install the Dev Mode and fast.com home-screen shortcuts (slots 12-13 on Page 1),
+# and replace the Browser's default bookmarks with clean HTTPS bookmarks.
+# Requires root SSH (`ssh playbook`) and `playbook/layout/`.
 set -euo pipefail
 
 LAYOUT_ROOT="$(cd "$(dirname "$0")/../layout" && pwd)"
 LAYOUT_DIR="$LAYOUT_ROOT/2026-10-03"
 
-scp -O "$LAYOUT_DIR/dock" "$LAYOUT_DIR/core.all" "$LAYOUT_DIR/catstate" "$LAYOUT_DIR/userapps" "$LAYOUT_ROOT/devmode-icon-86.png" playbook:/tmp/
+scp -O "$LAYOUT_DIR/dock" "$LAYOUT_DIR/core.all" "$LAYOUT_DIR/catstate" "$LAYOUT_DIR/userapps" "$LAYOUT_ROOT/devmode-icon-86.png" "$LAYOUT_ROOT/fast-icon-86.png" playbook:/tmp/
 
 ssh -o BatchMode=yes playbook '
 set -e
@@ -25,10 +26,11 @@ EOF
 chmod 644 /accounts/1000/shared/misc/devmode.html
 print "sys.systemtray::settings://,appworld://" >> /pps/system/navigator/urls
 
-# 2. Update persistent default_dock and default_order (include uri.nav.0001 on Page 0)
+# 2. Update persistent default_dock and default_order (include Dev Mode + fast.com on Page 0)
 sed "s/,0$//" /tmp/dock > /var/etc/default_dock
 cp /tmp/core.all /var/etc/default_order
 echo "uri.nav.0001,0" >> /var/etc/default_order
+echo "uri.nav.0002,0" >> /var/etc/default_order
 chmod 644 /var/etc/default_dock /var/etc/default_order
 
 # 3. Stop navigator, launcher-secure, and SystemTray by exact PID
@@ -39,21 +41,24 @@ for pat in "sys.navigator" "launcher-secure" "SystemTray-app.xml"; do
 done
 sleep 1
 
-# 4. Install saved navigator cache + 86x86 Dev Mode icon with exact apps:nto (89:0) ownership
+# 4. Install saved navigator cache + 86x86 shortcut icons with exact apps:nto (89:0) ownership
 NAV=/accounts/1000/appdata/sys.navigator/data
 cp /tmp/dock "$NAV/dock"
 cp /tmp/core.all "$NAV/core.all"
 echo "uri.nav.0001,0" >> "$NAV/core.all"
+echo "uri.nav.0002,0" >> "$NAV/core.all"
 cp /tmp/catstate "$NAV/catstate"
 cp /tmp/userapps "$NAV/userapps"
 cp /tmp/devmode-icon-86.png "$NAV/uri.nav.0001.png"
-chown 89:0 "$NAV/dock" "$NAV/core.all" "$NAV/catstate" "$NAV/userapps" "$NAV/uri.nav.0001.png"
+cp /tmp/fast-icon-86.png "$NAV/uri.nav.0002.png"
+chown 89:0 "$NAV/dock" "$NAV/core.all" "$NAV/catstate" "$NAV/userapps" "$NAV/uri.nav.0001.png" "$NAV/uri.nav.0002.png"
 chmod 600 "$NAV/dock" "$NAV/core.all" "$NAV/catstate" "$NAV/userapps"
-chmod 644 "$NAV/uri.nav.0001.png"
-rm -f /tmp/dock /tmp/core.all /tmp/catstate /tmp/userapps /tmp/devmode-icon-86.png
+chmod 644 "$NAV/uri.nav.0001.png" "$NAV/uri.nav.0002.png"
+rm -f /tmp/dock /tmp/core.all /tmp/catstate /tmp/userapps /tmp/devmode-icon-86.png /tmp/fast-icon-86.png
 
-# 5. Register persistent uriapps shortcut and flush PPS
+# 5. Register persistent uriapps shortcuts and flush PPS
 print "uri.nav.0001::/accounts/1000/appdata/sys.navigator/data/uri.nav.0001.png,Dev Mode,core.all,file:///accounts/1000/shared/misc/devmode.html" > /pps/system/navigator/applications/uriapps
+print "uri.nav.0002::/accounts/1000/appdata/sys.navigator/data/uri.nav.0002.png,fast.com,core.all,https://fast.com" >> /pps/system/navigator/applications/uriapps
 cat /pps/.flush >/dev/null 2>&1 || true
 
 # 6. Relaunch launcher-secure + sys.navigator with full graphics/PPS environment
@@ -61,3 +66,27 @@ cat /pps/.flush >/dev/null 2>&1 || true
 sleep 5
 pidin arg | grep -E "navigator|launcher-secure|SystemTray|adl -runtime"
 '
+
+# 7. Update Browser bookmarks if browser-v1.0.db already exists (close Browser first!)
+if ssh -o BatchMode=yes playbook 'test -f /accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0/data/browser-v1.0.db'; then
+    TMPDB=$(mktemp /tmp/pb-browser-XXXXXX.db)
+    scp -O playbook:/accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0/data/browser-v1.0.db "$TMPDB"
+    python3 - "$TMPDB" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("DELETE FROM bookmarks")
+con.execute("DELETE FROM sqlite_sequence WHERE name='bookmarks'")
+for url, title in [
+    ("https://www.google.com", "Google"),
+    ("https://fast.com", "fast.com"),
+    ("https://www.howsmyssl.com", "How's My SSL?"),
+    ("https://en.wikipedia.org", "Wikipedia"),
+]:
+    con.execute("INSERT INTO bookmarks (url, title, lastVisit, visitCount) VALUES (?, ?, 0, 1)", (url, title))
+con.commit()
+con.close()
+PY
+    scp -O "$TMPDB" playbook:/accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0/data/browser-v1.0.db
+    rm -f "$TMPDB"
+    ssh -o BatchMode=yes playbook 'chown 100001000:10000 /accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0/data/browser-v1.0.db && chmod 644 /accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0/data/browser-v1.0.db'
+fi
