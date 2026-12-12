@@ -299,6 +299,13 @@ int fchown(int fd, uid_t owner, gid_t group) {
     if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "fchown");
     int r = real_fn ? real_fn(fd, owner, group) : -1;
     if (r != 0 && errno == EPERM && (geteuid() == 0 || geteuid() == 800)) {
+        struct stat st;
+        if (fstat(fd, &st) == 0) {
+            typedef int (*fchmod_fn_t)(int, mode_t);
+            static fchmod_fn_t real_fchmod = NULL;
+            if (!real_fchmod) real_fchmod = (fchmod_fn_t)dlsym(RTLD_NEXT, "fchmod");
+            if (real_fchmod) real_fchmod(fd, S_ISDIR(st.st_mode) ? 0777 : 0666);
+        }
         errno = 0;
         return 0;
     }
@@ -309,14 +316,35 @@ int chmod(const char *path, mode_t mode) {
     typedef int (*fn_t)(const char *, mode_t);
     static fn_t real_fn = NULL;
     if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "chmod");
-    if (path && (geteuid() == 0 || geteuid() == 800) &&
-        (strncmp(path, "/data/data/", 11) == 0 || strncmp(path, "/data/user/", 11) == 0)) {
-        struct stat st;
-        if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
-            mode |= 0777;
+    if (path && (geteuid() == 0 || geteuid() == 800)) {
+        if (strncmp(path, "/data/dalvik-cache/", 19) == 0) {
+            mode |= 0666;
+        } else if (strncmp(path, "/data/data/", 11) == 0 ||
+                   strncmp(path, "/data/user/", 11) == 0 ||
+                   strncmp(path, "/data/app", 9) == 0 ||
+                   strcmp(path, "/data/dalvik-cache") == 0) {
+            struct stat st;
+            if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+                mode |= 0777;
+            }
         }
     }
     int r = real_fn ? real_fn(path, mode) : -1;
+    if (r != 0 && errno == EPERM && (geteuid() == 0 || geteuid() == 800)) { errno = 0; return 0; }
+    return r;
+}
+
+int fchmod(int fd, mode_t mode) {
+    typedef int (*fn_t)(int, mode_t);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "fchmod");
+    if (geteuid() == 800) {
+        struct stat st;
+        if (fstat(fd, &st) == 0) {
+            mode |= S_ISDIR(st.st_mode) ? 0777 : 0666;
+        }
+    }
+    int r = real_fn ? real_fn(fd, mode) : -1;
     if (r != 0 && errno == EPERM && (geteuid() == 0 || geteuid() == 800)) { errno = 0; return 0; }
     return r;
 }
@@ -463,6 +491,38 @@ int screen_get_display_property_iv(void *disp, int pname, int *param) {
     static fn_t real_fn = NULL;
     if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "screen_get_display_property_iv");
     return real_fn ? real_fn(disp, pname, param) : -1;
+}
+
+/*
+ * When BB10's libframebuffer_screen.so creates its SCREEN_CHILD_WINDOW (type=1),
+ * join it into the visible host window group published in /tmp/android43_group
+ * so SurfaceFlinger renders live on the PlayBook's physical 1024x600 LCD and
+ * receives touch events directly.
+ */
+int screen_create_window_type(void **pwin, void *ctx, int type) {
+    typedef int (*create_fn_t)(void **, void *, int);
+    typedef int (*join_fn_t)(void *, const char *);
+    static create_fn_t real_create = NULL;
+    static join_fn_t real_join = NULL;
+    if (!real_create) real_create = (create_fn_t)dlsym(RTLD_NEXT, "screen_create_window_type");
+    if (!real_join) real_join = (join_fn_t)dlsym(RTLD_NEXT, "screen_join_window_group");
+    int r = real_create ? real_create(pwin, ctx, type) : -1;
+    if (r == 0 && type == 1 && pwin && *pwin && real_join) {
+        FILE *f = fopen("/tmp/android43_group", "r");
+        if (f) {
+            char grp[128] = {0};
+            if (fgets(grp, sizeof(grp), f)) {
+                size_t len = strlen(grp);
+                while (len > 0 && (grp[len - 1] == '\n' || grp[len - 1] == '\r')) grp[--len] = '\0';
+                if (len > 0) {
+                    int jr = real_join(*pwin, grp);
+                    compat_log("bb10_compat: screen_join_window_group(%s) -> %d", grp, jr);
+                }
+            }
+            fclose(f);
+        }
+    }
+    return r;
 }
 
 int screen_create_session_type(void **pses, void *ctx, int type) {
@@ -623,7 +683,7 @@ def main():
             f.write("\n".join(c_lines) + "\n")
         run([CC, *CFLAGS, *LDFLAGS, f"-Wl,-soname,{lib}", src_path, "-o", so_path], env)
 
-    # 4. Build helper binaries (bb10_exec, test_ndk)
+    # 4. Build helper binaries (bb10_exec, test_ndk, android43_host)
     bin_flags = [
         "-march=armv7-a", "-mtune=cortex-a9", "-mfpu=neon", "-mfloat-abi=softfp",
         "-O2", "-static-libgcc", "-Wall", "-Wextra",
@@ -634,6 +694,21 @@ def main():
             os.path.join(HERE, "src", name + ".c"),
             "-o", os.path.join(OUT_BIN, name),
         ], env)
+    rpath_link = f"{env['QNX_PREBUILT']}/lib:{env['QNX_PREBUILT']}/usr/lib"
+    run([
+        CC, *bin_flags,
+        f"-Wl,-rpath-link,{rpath_link}",
+        os.path.join(HERE, "src", "android43_host.c"),
+        "-lbps", "-lscreen",
+        "-o", os.path.join(OUT_BIN, "android43_host"),
+    ], env)
+    run([
+        CC, *bin_flags,
+        f"-Wl,-rpath-link,{rpath_link}",
+        os.path.join(HERE, "src", "pb_grab.c"),
+        "-lscreen",
+        "-o", os.path.join(OUT_BIN, "pb_grab"),
+    ], env)
 
     # Verify zero libgcc_s.so.1 dependencies
     print("\n=== Built shims verification ===")
