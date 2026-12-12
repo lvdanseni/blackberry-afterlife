@@ -81,6 +81,10 @@ sleep 3
 if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q "mScreenOn=false"; then
     /var/bb10rt/a43 input keyevent 26 >/dev/null 2>&1
 fi
+echo "95|OPENING ANDROID 4.3 HOME..." > /tmp/android43_stage
+chmod 666 /tmp/android43_stage
+/var/bb10rt/a43 am start -n com.local.pblauncher/.LauncherActivity >/dev/null 2>&1
+sleep 2
 echo "100|READY" > /tmp/android43_stage
 echo "1" > /tmp/android43_ready
 chmod 666 /tmp/android43_stage /tmp/android43_ready

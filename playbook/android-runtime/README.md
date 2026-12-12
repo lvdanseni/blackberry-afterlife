@@ -4,6 +4,8 @@ Research, compatibility shims, and bring-up notes for running BlackBerry 10's An
 
 > **Clean-room / copyright note:** This directory contains **only our own original C shims, Python build/patching scripts, and engineering notes**. No BlackBerry firmware, Android runtime binaries, libraries, or APKs are committed to this repository. To reproduce any step, extract the `sys.android` package from your own archived BB10 10.3.3 firmware image (see [../../leap/README.md](../../leap/README.md)).
 
+![PlayBook-styled dynamic Android 4.3 Home Launcher running live at 1024x600 on the 2011 BlackBerry PlayBook](../images/android43-launcher.png)
+
 ## Current status
 
 - **Phase 0 (Linking & CLI bring-up): Done and verified on PlayBook hardware.**
@@ -92,13 +94,48 @@ Work is gated into four fail-fast phases so the highest-risk unknowns (dynamic l
   - **Android 4.3 Settings (`com.android.settings/.Settings`):** Rendered live at 1024x600 with **Wi-Fi: ON**, navigated directly by finger touch to **About phone** (`Android version: 4.3`, `Kernel version: 3.2.41-QNX`, `Build number: 10.3.3.213`), and stayed live across closing and relaunching `android43_host` (`rejoin=1 -> 0`).
   - **Android 4.3 Browser (`com.android.browser/.BrowserActivity`):** Completed live TLS 1.2 HTTPS renders of `https://en.wikipedia.org/wiki/BlackBerry_PlayBook`, `https://www.howsmyssl.com/`, `https://www.google.com/`, and `https://example.com/` over Wi-Fi (`ti0`) with zero `BufferQueue` fence timeouts and zero `CertPathValidatorException` errors after our `eglClientWaitSyncKHR`, `SSL_ctrl` TLS 1.2, and `cacerts-added` (236 SHA-1 + MD5 root CA files) fixes.
   - **PlayBook native virtual keyboard & Quick Search Box:** Verified live on-screen typing and Backspace on the PlayBook glass in native Android text boxes (`com.android.quicksearchbox/.SearchActivity` and Browser) with zero `BlackBerryIME` crashes or double-typing via the background `ictrl_key_worker` thread in `libbb10_compat.so.1`.
-  - **On-device Top-Bezel App Switcher & one-tap auto-start (`android43_host` v1.0.0.8 + `android43_ctl`):** Verified live on hardware: tapping only the PlayBook **Android 4.3** icon displays an animated progress bar with live boot stages, then automatically opens the 8-tile App Switcher grid on completion (no blank black screen); swiping down from the top bezel toggles the switcher, Back/Home/Keyboard, and live speaker volume buttons (`VOL -`/`VOL +` via `audioman` PPS).
+  - **Dynamic PlayBook-styled Android 4.3 Home Launcher (`PBLauncher.apk`) & Top-Bezel Quick Controls (`android43_host` v1.0.0.9):** Built a clean-room Android 4.3 Home launcher (`launcher/src/com/local/pblauncher/LauncherActivity.java`, `build_launcher.py`, 13 KB APK) modeled after the PlayBook Home Screen (deep indigo-to-teal gradient, live clock/date top bar, 6-column icon grid). It dynamically queries `PackageManager` for every launchable app, renders native APK icons, separates **Installed Apps** (user sideloaded APKs) from **Built-in Apps** (system apps), auto-refreshes on `ACTION_PACKAGE_ADDED`/`REMOVED`, and supports long-press for App Info / Uninstall. On boot completion, `start-android43.sh` opens `PBLauncher` automatically (with `hide_backbar=1` for full 1024x600 display); swiping down from the top bezel in `android43_host` v1.0.0.9 toggles a sleek control bar (**ALL APPS / HOME**, **BACK**, **KEYBOARD**, **VOL -**, **VOL +**).
   - **Sound Recorder (`com.android.soundrecorder/.SoundRecorder`):** Verified live Record -> Stop -> Play of a 3-second `.3gpp` recording (`48 kHz`, `128 kbps`, `state::playing`, `bufferstatus::playing`) through PlayBook's microphone, `mm-renderer`, and speakers with zero ANRs after our `pps_decoder_get_string(md_title_seekable)` fix.
   - **Chroma Doze 4.4 (`net.pmarks.chromadoze_30.apk`):** Third-party Android 4.0+ AndroidX AppCompat APK installed via `pm install` (`Success`), rendered its full-color 30-band equalizer UI live at 1024x600 (`Displayed +1s787ms`, `477 MB` free RAM), and played live stereo white noise through the PlayBook speakers (`AudioFlinger` 48 kHz 16-bit PCM).
   - **VLC 3.7.1 (`org.videolan.vlc_13070105.apk`, 45 MB, ARMv7 NDK):** Installed via `pm install` (`Success`), extracted all 4 ARMv7 native libraries into `/data/app-lib/org.videolan.vlc-1/` (`libc++_shared.so` 0.55 MB, `libmla.so` 5.32 MB, `libvlc.so` 38.40 MB, `libvlcjni.so` 0.08 MB), completed 6-file MultiDex `dexopt`, loaded all 4 NDK libraries inside Dalvik, and initialized `VLC media player 3.0.23 Vetinari` (`373 modules`, `CPU has capabilities ARM_NEON FPU`, GnuTLS 3.8.10, `dav1d 1.5.3`, Lua, SQLite MediaLibrary). Verified live HTTPS/HTTP2 video + `android_audiotrack` playback across codecs and resolutions on PlayBook hardware (`android_display`, full-quality `deblocking=-1`, `hardware_acceleration=0`, 0 crashes across all 8 clips):
     - **Smooth (360p-480p):** H.264 360p 30fps (`10` dropped, max `142 ms`), H.264 480p 24fps Sintel (`10` dropped, max `174 ms`, down from `138` under `gles2`), VP8 360p 30fps (`4` dropped, max `83 ms`), VP9 360p 30fps (`0` dropped), HEVC/H.265 360p 30fps (`0-1` dropped), and AV1 360p 30fps via `dav1d 1.5.3` (`19` dropped over 10 s, max `247 ms`, pixel-verified live frame).
     - **Too heavy for Cortex-A9 software decode:** H.264 720p 30fps (stalled on frame 1 under `android_display`, 5s+ lag flush under `gles2`) and H.264 1080p 60fps (5s+ lag flush).
 - **Standalone ARMv7 Android NDK test:** `test_ndk` loaded VLC 3.7.1's `lib/armeabi-v7a/libc++_shared.so` through BB10's `smart_dlopen` + Bionic `libc.so` + `libchost.so` and executed `__cxa_demangle("_ZN7android14SurfaceFlinger4initEv")` -> `"android::SurfaceFlinger::init()"` (`status=0`).
+
+## Installing Android Apps (APKs)
+
+Once Android 4.3 is running on the PlayBook (tap the **Android 4.3** icon on the PlayBook Home Screen and wait for **Android 4.3 Home** to load), any compatible APK can be installed over SSH from Linux/macOS/Windows:
+
+### 1. Choose a compatible APK
+- **Android API level:** `minSdkVersion <= 18` (Android 4.3 Jelly Bean or older). Good archives include F-Droid Archive, APKMirror (filter by Android 4.0-4.3), and Internet Archive.
+- **CPU architecture:** Pure-Java (`universal`/`noarch`) or **ARMv7 (`armeabi-v7a`)** native NDK APKs work. `arm64-v8a`-only and `x86`-only APKs will not run.
+- **APK signing:** Standard JAR v1 (`META-INF/*.RSA`) signed APKs are required (Android 4.3 does not verify v2/v3-only signatures).
+- **Google Play Services:** Apps that require Play Services or Play Store licensing will not work; standalone and F-Droid apps work best.
+
+### 2. Push and install the APK
+Copy the `.apk` to `/tmp` on the PlayBook and run `/var/bb10rt/a43 pm install` (use `-r` to upgrade/reinstall an existing app):
+
+```sh
+# 1. Copy the APK to the PlayBook
+scp your-app.apk playbook:/tmp/your-app.apk
+
+# 2. Install it into the Android 4.3 runtime and clean up /tmp
+ssh playbook 'chmod 644 /tmp/your-app.apk && /var/bb10rt/a43 pm install -r /tmp/your-app.apk && rm -f /tmp/your-app.apk'
+```
+
+You should see `Success`. (If you see `INSTALL_FAILED_OLDER_SDK`, the APK requires newer than Android 4.3; if you see `INSTALL_PARSE_FAILED_UNEXPECTED_EXCEPTION`, the APK lacks a valid v1 signature.)
+
+### 3. Launch and manage installed apps
+- **Automatic discovery:** The new app appears immediately under **INSTALLED APPS** in the PlayBook-styled **Android 4.3 Home** launcher (`PBLauncher`) with its native icon (no config edits needed).
+- **Returning to the launcher from any app:** Swipe down from the top bezel and tap **ALL APPS / HOME**.
+- **Uninstalling an app:** Either **long-press** the app icon on **Android 4.3 Home** -> **Uninstall**, or run:
+  ```sh
+  ssh playbook '/var/bb10rt/a43 pm uninstall <package.name>'
+  ```
+- **Listing installed third-party packages:**
+  ```sh
+  ssh playbook '/var/bb10rt/a43 pm list packages -3'
+  ```
 
 ## What is left to do
 
@@ -113,11 +150,13 @@ Work is gated into four fail-fast phases so the highest-risk unknowns (dynamic l
 |---|---|
 | `build_shims.py` | Cross-compiles all 18 shims/stubs (`libbb10_compat`, `libslog2`, `libaudio_manager`, 15 stubs) + `bb10_exec`, `test_ndk`, `android43_ctl`, `android43_host`, and `pb_grab` into `out/` (git-ignored) |
 | `patch_rel32.py` | Pre-resolves the 24 intra-DSO `R_ARM_REL32` relocations in 6 BB10 `.so` files into `out/patched_syslib/` |
-| `package_bar.py` | Packages `out/bin/android43_host` and a generated 86x86 icon into `out/android43-host.bar` (`com.local.android43`) |
+| `package_bar.py` | Packages `out/bin/android43_host` and a generated 86x86 Android robot icon into `out/android43-host.bar` (`com.local.android43`) |
+| `build_launcher.py` | Compiles `launcher/` against minimal clean-room Android API 18 stubs with `javac` + `dx` + `aapt`, v1-signs with OpenSSL (Android 4.3 Harmony-compatible PKCS#7), and zipaligns into `out/PBLauncher.apk` |
+| `launcher/` | Clean-room PlayBook-styled dynamic Android 4.3 Home launcher (`com.local.pblauncher`, `LauncherActivity.java`, `AndroidManifest.xml`) |
 | `gen_keymaps.py` | Generates clean-room PlayBook QNX-to-Android `BlackBerry.kl` and `BlackBerry.kcm` keymaps into `out/keymaps/` |
 | `sync_cacerts.py` | Converts a system PEM CA bundle into 236 SHA-1 (`-subject_hash`) and MD5 (`-subject_hash_old`) `.0` files in `out/cacerts/` for BB10's `TrustedCertificateStore` |
 | `src/bb10_exec.c` | Grants inheritable QNX `PROCMGR_ADN_NONROOT` abilities (`0..41`, including `KEYDATA=30`) before exec |
-| `src/android43_host.c` | PlayBook BPS + QNX Screen parent window (`android43-host-group`) hosting `SurfaceFlinger` fullscreen with a top-bezel swipe App Switcher, manual `KEYBOARD` toggle, and live `audioman` speaker volume controls |
+| `src/android43_host.c` | PlayBook BPS + QNX Screen parent window (`android43-host-group`) hosting `SurfaceFlinger` fullscreen with animated boot progress and a top-bezel swipe Quick Controls bar (`ALL APPS / HOME`, `BACK`, `KEYBOARD`, `VOL -`, `VOL +`) |
 | `src/android43_ctl.c` | Lightweight 100 ms host watcher & dispatcher: auto-starts `start-android43.sh` on demand when the PlayBook icon is tapped and executes sanitized app-launch/keyevent requests |
 | `src/pb_grab.c` | Captures PlayBook's physical 1024x600 display to a 24-bit BMP file via `screen_read_display()` |
 | `src/test_ndk.c` | Loads and invokes a symbol in an ARMv7 Android NDK `.so` via `libsmartdl.so` |
@@ -138,6 +177,9 @@ python3 playbook/android-runtime/patch_rel32.py
 
 # 3. Package the PlayBook host window BAR (out/android43-host.bar)
 python3 playbook/android-runtime/package_bar.py
+
+# 4. Build the dynamic PlayBook-styled Android 4.3 Home Launcher (out/PBLauncher.apk)
+python3 playbook/android-runtime/build_launcher.py
 ```
 
 Stage `native/`, `out/shims/`, `out/patched_syslib/`, and `out/bin/*` into `/var/bb10rt/` on the PlayBook (with `ro.qnx.vm.heapgrowthlimit*` = `48m` and `ro.qnx.vm.heapsize*` = `64m` in `init.cfg`, and `lowmemorykiller` disabled). Install `out/android43-host.bar` via PlayBook's `sud` PPS installer, `chmod 750 /apps/com.local.android43.testEAndroid43HostArmV7a001/native/android43_host`, launch it via `/pps/system/navigator/control` (`msg::launchApp`), point `/system` and `/data` to `/var/bb10rt/` via `ln -sPf`, and boot Android 4.3 with `/var/bb10rt/shims` first on `LD_LIBRARY_PATH` and `LD_PRELOAD=/var/bb10rt/shims/libbb10_compat.so.1`.

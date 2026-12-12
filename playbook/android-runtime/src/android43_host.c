@@ -26,21 +26,12 @@
 static const char *GROUP_NAME = "android43-host-group";
 static const char *GROUP_FILE = "/tmp/android43_group";
 static const char *CMD_FILE   = "/tmp/android43_cmd";
-static const char *APPS_FILE  = "/tmp/android43_apps.txt";
 static const char *STAGE_FILE = "/tmp/android43_stage";
 static const char *READY_FILE = "/tmp/android43_ready";
+static const char *LAUNCHER_COMPONENT = "com.local.pblauncher/.LauncherActivity";
 
 #define WIN_W 1024
 #define WIN_H 600
-#define MAX_APPS 8
-
-typedef struct {
-    char label[24];
-    char component[96];
-} AppTile;
-
-static AppTile g_apps[MAX_APPS];
-static int g_app_count = 0;
 
 /* Compact 5x7 uppercase + digit + symbol bitmap font (column-major, 5 bytes/glyph) */
 static const uint8_t *glyph5x7(char c) {
@@ -160,40 +151,6 @@ static void set_speaker_volume(double vol) {
     fclose(f);
 }
 
-static void load_app_tiles(void) {
-    static const AppTile defaults[] = {
-        {"SETTINGS",    "com.android.settings/.Settings"},
-        {"CALCULATOR",  "com.android.calculator2/.Calculator"},
-        {"CHROMA DOZE", "net.pmarks.chromadoze/.ChromaDoze"},
-        {"VLC",         "org.videolan.vlc/.StartActivity"},
-        {"BROWSER",     "com.android.browser/.BrowserActivity"},
-        {"GALLERY",     "com.android.gallery3d/.app.Gallery"},
-        {"DEV TOOLS",   "com.android.development/.Development"},
-        {"SOUND REC",   "com.android.soundrecorder/.SoundRecorder"},
-    };
-    g_app_count = 0;
-    FILE *f = fopen(APPS_FILE, "r");
-    if (f) {
-        char line[160];
-        while (g_app_count < MAX_APPS && fgets(line, sizeof(line), f)) {
-            size_t len = strlen(line);
-            while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
-            char *bar = strchr(line, '|');
-            if (!bar || bar == line || !bar[1]) continue;
-            *bar = '\0';
-            snprintf(g_apps[g_app_count].label, sizeof(g_apps[g_app_count].label), "%.23s", line);
-            snprintf(g_apps[g_app_count].component, sizeof(g_apps[g_app_count].component), "%.95s", bar + 1);
-            g_app_count++;
-        }
-        fclose(f);
-    }
-    if (g_app_count == 0) {
-        int n = (int)(sizeof(defaults) / sizeof(defaults[0]));
-        for (int i = 0; i < n && i < MAX_APPS; i++) g_apps[i] = defaults[i];
-        g_app_count = n;
-    }
-}
-
 static void send_cmd(const char *cmd) {
     FILE *f = fopen(CMD_FILE, "w");
     if (!f) return;
@@ -268,13 +225,13 @@ static void render_host_frame(screen_context_t ctx, screen_window_t win,
             draw_text_centered(ptr, stride, 0, 348, WIN_W, 24, 2, pbuf, 0x8A, 0xA4, 0xC4);
         } else {
             draw_text_centered(ptr, stride, 0, 258, WIN_W, 30, 2, "RUNTIME READY", 0xF0, 0x8A, 0x24);
-            draw_text_centered(ptr, stride, 0, 304, WIN_W, 30, 2, "SWIPE DOWN FROM TOP BEZEL FOR APPS", 0x8A, 0xA4, 0xC4);
+            draw_text_centered(ptr, stride, 0, 304, WIN_W, 30, 2, "SWIPE DOWN FROM TOP BEZEL FOR CONTROLS", 0x8A, 0xA4, 0xC4);
         }
     } else {
         /* Top header bar */
         fill_rect(ptr, stride, 0, 0, WIN_W, 74, 0x14, 0x28, 0x44);
         fill_rect(ptr, stride, 0, 72, WIN_W, 2, 0xF0, 0x8A, 0x24);
-        draw_text(ptr, stride, 28, 26, 3, "ANDROID 4.3 APPS", 0xFF, 0xFF, 0xFF);
+        draw_text(ptr, stride, 28, 26, 3, "ANDROID 4.3 CONTROLS", 0xFF, 0xFF, 0xFF);
 
         char vbuf[32];
         snprintf(vbuf, sizeof(vbuf), "VOL: %d%%", (int)(read_speaker_volume() + 0.5));
@@ -284,31 +241,29 @@ static void render_host_frame(screen_context_t ctx, screen_window_t win,
         fill_rect(ptr, stride, 856, 14, 140, 46, 0xF0, 0x8A, 0x24);
         draw_text_centered(ptr, stride, 856, 14, 140, 46, 2, "CLOSE", 0x0E, 0x16, 0x24);
 
-        /* 4x2 grid of app tiles: x = 28 + col*246, y = 102 + row*182, w=226, h=156 */
-        for (int i = 0; i < g_app_count; i++) {
-            int col = i % 4;
-            int row = i / 4;
-            int tx = 28 + col * 246;
-            int ty = 102 + row * 182;
-            fill_rect(ptr, stride, tx, ty, 226, 156, 0x1B, 0x4F, 0x8A);
-            draw_border(ptr, stride, tx, ty, 226, 156, 2, 0x5B, 0x9B, 0xD5);
-            draw_text_centered(ptr, stride, tx, ty, 226, 156, 2, g_apps[i].label, 0xFF, 0xFF, 0xFF);
-        }
+        /* Primary large button: open dynamic Android 4.3 Home Launcher */
+        fill_rect(ptr, stride, 162, 140, 700, 140, 0x1B, 0x4F, 0x8A);
+        draw_border(ptr, stride, 162, 140, 700, 140, 3, 0x5B, 0x9B, 0xD5);
+        draw_text_centered(ptr, stride, 162, 168, 700, 44, 3, "ALL APPS / HOME", 0xFF, 0xFF, 0xFF);
+        draw_text_centered(ptr, stride, 162, 224, 700, 30, 2, "DYNAMIC LAUNCHER WITH INSTALLED APPS", 0xA8, 0xD0, 0xF5);
 
-        /* Bottom control strip: y = 492..576, 5 buttons */
-        const char *ctl_labels[5] = {"BACK", "HOME", "KEYBOARD", "VOL -", "VOL +"};
-        for (int i = 0; i < 5; i++) {
-            int bx = 28 + i * 198;
-            int by = 492;
-            int bw = 178;
-            int bh = 80;
-            int accent = (i >= 3);
+        /* Quick navigation & audio control strip: y = 340..448, 4 buttons */
+        const char *ctl_labels[4] = {"BACK", "KEYBOARD", "VOL -", "VOL +"};
+        for (int i = 0; i < 4; i++) {
+            int bx = 62 + i * 234;
+            int by = 340;
+            int bw = 198;
+            int bh = 108;
+            int accent = (i >= 2);
             fill_rect(ptr, stride, bx, by, bw, bh,
                       accent ? 0xC8 : 0x22, accent ? 0x6E : 0x35, accent ? 0x1A : 0x4E);
             draw_border(ptr, stride, bx, by, bw, bh, 2,
                         accent ? 0xF5 : 0x5B, accent ? 0xA6 : 0x9B, accent ? 0x42 : 0xD5);
             draw_text_centered(ptr, stride, bx, by, bw, bh, 2, ctl_labels[i], 0xFF, 0xFF, 0xFF);
         }
+
+        draw_text_centered(ptr, stride, 0, 506, WIN_W, 30, 2,
+                           "SWIPE DOWN AGAIN OR TAP CLOSE TO RETURN TO APP", 0x8A, 0xA4, 0xC4);
     }
 
     int dirty[4] = {0, 0, WIN_W, WIN_H};
@@ -372,7 +327,6 @@ int main(void) {
     }
 
     screen_create_window_buffers(win, 1);
-    load_app_tiles();
     int booting = (access("/dev/binder", F_OK) != 0);
     int menu_open = 0;
     int kb_visible = 0;
@@ -400,10 +354,9 @@ int main(void) {
             if (access(READY_FILE, F_OK) == 0 || (anim_tick >= 600 && child_win != NULL)) {
                 booting = 0;
                 disp_pct = 100;
-                menu_open = 1;
-                load_app_tiles();
-                set_child_visible(ctx, child_win, 0);
-                render_host_frame(ctx, win, menu_open, 0, 100, 0, "READY");
+                menu_open = 0;
+                set_child_visible(ctx, child_win, 1);
+                render_host_frame(ctx, win, 0, 0, 100, 0, "READY");
             } else {
                 render_host_frame(ctx, win, 0, 1, disp_pct, anim_tick, stage_msg);
             }
@@ -419,7 +372,6 @@ int main(void) {
             } else if (code == NAVIGATOR_SWIPE_DOWN && !booting) {
                 if (kb_visible) virtualkeyboard_hide();
                 menu_open = !menu_open;
-                if (menu_open) load_app_tiles();
                 set_child_visible(ctx, child_win, !menu_open);
                 render_host_frame(ctx, win, menu_open, 0, 100, 0, stage_msg);
             }
@@ -458,41 +410,28 @@ int main(void) {
                     continue;
                 }
 
-                /* App grid */
-                int handled = 0;
-                for (int i = 0; i < g_app_count; i++) {
-                    int col = i % 4, row = i / 4;
-                    int tx = 28 + col * 246;
-                    int ty = 102 + row * 182;
-                    if (x >= tx && x <= tx + 226 && y >= ty && y <= ty + 156) {
-                        char cmd[128];
-                        snprintf(cmd, sizeof(cmd), "launch %s", g_apps[i].component);
-                        send_cmd(cmd);
-                        menu_open = 0;
-                        set_child_visible(ctx, child_win, 1);
-                        render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
-                        handled = 1;
-                        break;
-                    }
+                /* Primary ALL APPS / HOME button (x=162..862, y=140..280) */
+                if (x >= 162 && x <= 862 && y >= 140 && y <= 280) {
+                    char cmd[128];
+                    snprintf(cmd, sizeof(cmd), "launch %s", LAUNCHER_COMPONENT);
+                    send_cmd(cmd);
+                    menu_open = 0;
+                    set_child_visible(ctx, child_win, 1);
+                    render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
+                    continue;
                 }
-                if (handled) continue;
 
-                /* Bottom control strip */
-                if (y >= 492 && y <= 572) {
-                    for (int i = 0; i < 5; i++) {
-                        int bx = 28 + i * 198;
-                        if (x >= bx && x <= bx + 178) {
+                /* Quick controls strip: y = 340..448, 4 buttons */
+                if (y >= 340 && y <= 448) {
+                    for (int i = 0; i < 4; i++) {
+                        int bx = 62 + i * 234;
+                        if (x >= bx && x <= bx + 198) {
                             if (i == 0) {
                                 send_cmd("key 4"); /* BACK */
                                 menu_open = 0;
                                 set_child_visible(ctx, child_win, 1);
                                 render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
                             } else if (i == 1) {
-                                send_cmd("key 3"); /* HOME */
-                                menu_open = 0;
-                                set_child_visible(ctx, child_win, 1);
-                                render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
-                            } else if (i == 2) {
                                 menu_open = 0;
                                 set_child_visible(ctx, child_win, 1);
                                 render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
@@ -503,10 +442,10 @@ int main(void) {
                                                                    VIRTUALKEYBOARD_ENTER_DEFAULT);
                                     virtualkeyboard_show();
                                 }
-                            } else if (i == 3) {
+                            } else if (i == 2) {
                                 set_speaker_volume(read_speaker_volume() - 10.0);
                                 render_host_frame(ctx, win, 1, 0, 100, 0, stage_msg);
-                            } else if (i == 4) {
+                            } else if (i == 3) {
                                 set_speaker_volume(read_speaker_volume() + 10.0);
                                 render_host_frame(ctx, win, 1, 0, 100, 0, stage_msg);
                             }
