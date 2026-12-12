@@ -165,6 +165,7 @@ COMPAT_C = r"""
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -172,6 +173,8 @@ COMPAT_C = r"""
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/neutrino.h>
+#include <sys/siginfo.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -541,7 +544,146 @@ int screen_get_device_property_cv(void *dev, int pname, int len, char *param) {
     return -1;
 }
 
-int screen_notify(void *ctx, int type, void *obj, void *ev) { return 0; }
+/*
+ * PlayBook's QNX 6.5 libscreen.so.1 does not implement QNX 6.6's screen_notify().
+ * BB10's libinput.so calls screen_notify(ctx, 3 (SCREEN_NOTIFY_EVENT), NULL, &sigev)
+ * once and then blocks in MsgReceive() waiting for the sigevent pulse before
+ * draining events via screen_get_event(ctx, ev, 0).
+ *
+ * Emulate screen_notify() by spawning one blocking watcher thread that calls the
+ * real screen_get_event(ctx, tmp, -1ULL) (0% CPU when idle), pushes the flat
+ * 96-byte screen_event into a 64-entry ring buffer, and fires MsgSendPulse()
+ * using the caller's struct sigevent. Interposed screen_get_event() pops from
+ * that ring buffer for the watched context.
+ */
+#define SN_RING_SIZE 64
+#define SN_EVENT_BYTES 96
+
+typedef int (*scr_get_ev_fn_t)(void *, void *, uint64_t);
+typedef int (*scr_create_ev_fn_t)(void **);
+typedef int (*scr_destroy_ev_fn_t)(void *);
+
+static pthread_mutex_t g_sn_mtx = PTHREAD_MUTEX_INITIALIZER;
+static void *g_sn_ctx = NULL;
+static int g_sn_started = 0;
+static int g_sn_armed = 0;
+static struct sigevent g_sn_sigev;
+static unsigned char g_sn_ring[SN_RING_SIZE][SN_EVENT_BYTES];
+static unsigned int g_sn_head = 0;
+static unsigned int g_sn_tail = 0;
+static unsigned int g_sn_count = 0;
+static scr_get_ev_fn_t g_real_screen_get_event = NULL;
+
+static void *screen_notify_watcher(void *arg) {
+    void *ctx = arg;
+    scr_create_ev_fn_t real_create = (scr_create_ev_fn_t)dlsym(RTLD_DEFAULT, "screen_create_event");
+    scr_destroy_ev_fn_t real_destroy = (scr_destroy_ev_fn_t)dlsym(RTLD_DEFAULT, "screen_destroy_event");
+    if (!real_create || !g_real_screen_get_event) return NULL;
+    void *tmp_ev = NULL;
+    if (real_create(&tmp_ev) != 0 || !tmp_ev) return NULL;
+    compat_log("bb10_compat: screen_notify watcher started for ctx=%p", ctx);
+    for (;;) {
+        int r = g_real_screen_get_event(ctx, tmp_ev, (uint64_t)-1);
+        if (r != 0) {
+            usleep(10000);
+            continue;
+        }
+        int ev_type = ((int *)tmp_ev)[3];
+        if (ev_type == 0) continue; /* SCREEN_EVENT_NONE */
+
+        int send_pulse = 0;
+        int coid = -1, prio = -1, code = 0, val = 0;
+        pthread_mutex_lock(&g_sn_mtx);
+        if (g_sn_count == SN_RING_SIZE) {
+            /* Drop oldest to avoid blocking watcher if consumer pauses */
+            g_sn_tail++;
+            g_sn_count--;
+        }
+        memcpy(g_sn_ring[g_sn_head & (SN_RING_SIZE - 1)], tmp_ev, SN_EVENT_BYTES);
+        int was_empty = (g_sn_count == 0);
+        g_sn_head++;
+        g_sn_count++;
+        if (was_empty && g_sn_armed) {
+            send_pulse = 1;
+            coid = g_sn_sigev.sigev_coid;
+            prio = g_sn_sigev.sigev_priority;
+            code = g_sn_sigev.sigev_code;
+            val = g_sn_sigev.sigev_value.sival_int;
+        }
+        pthread_mutex_unlock(&g_sn_mtx);
+
+        if (send_pulse && coid >= 0) {
+            MsgSendPulse(coid, prio, code, val);
+        }
+    }
+    if (real_destroy) real_destroy(tmp_ev);
+    return NULL;
+}
+
+int screen_notify(void *ctx, int type, void *obj, void *ev) {
+    if (type != 3) return 0; /* Only emulate SCREEN_NOTIFY_EVENT (3) */
+    pthread_mutex_lock(&g_sn_mtx);
+    if (!g_real_screen_get_event) {
+        g_real_screen_get_event = (scr_get_ev_fn_t)dlsym(RTLD_NEXT, "screen_get_event");
+    }
+    if (!ev) {
+        g_sn_armed = 0;
+        pthread_mutex_unlock(&g_sn_mtx);
+        return 0;
+    }
+    memcpy(&g_sn_sigev, ev, sizeof(struct sigevent));
+    g_sn_ctx = ctx;
+    g_sn_armed = 1;
+    int need_start = !g_sn_started;
+    if (need_start) g_sn_started = 1;
+    int has_queued = (g_sn_count > 0);
+    int coid = g_sn_sigev.sigev_coid;
+    int prio = g_sn_sigev.sigev_priority;
+    int code = g_sn_sigev.sigev_code;
+    int val = g_sn_sigev.sigev_value.sival_int;
+    pthread_mutex_unlock(&g_sn_mtx);
+
+    compat_log("bb10_compat: screen_notify(ctx=%p, type=%d, coid=%d, code=%d)", ctx, type, coid, code);
+    if (need_start) {
+        pthread_t tid;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&tid, &attr, screen_notify_watcher, ctx) != 0) {
+            pthread_mutex_lock(&g_sn_mtx);
+            g_sn_started = 0;
+            pthread_mutex_unlock(&g_sn_mtx);
+        }
+        pthread_attr_destroy(&attr);
+    } else if (has_queued && coid >= 0) {
+        MsgSendPulse(coid, prio, code, val);
+    }
+    return 0;
+}
+
+int screen_get_event(void *ctx, void *ev, uint64_t timeout) {
+    if (!g_real_screen_get_event) {
+        g_real_screen_get_event = (scr_get_ev_fn_t)dlsym(RTLD_NEXT, "screen_get_event");
+    }
+    if (g_sn_started && ctx && ctx == g_sn_ctx) {
+        pthread_mutex_lock(&g_sn_mtx);
+        if (g_sn_count > 0) {
+            memcpy(ev, g_sn_ring[g_sn_tail & (SN_RING_SIZE - 1)], SN_EVENT_BYTES);
+            g_sn_tail++;
+            g_sn_count--;
+            pthread_mutex_unlock(&g_sn_mtx);
+            return 0;
+        }
+        if (timeout == 0) {
+            if (ev) ((int *)ev)[3] = 0; /* SCREEN_EVENT_NONE */
+            pthread_mutex_unlock(&g_sn_mtx);
+            return 0;
+        }
+        pthread_mutex_unlock(&g_sn_mtx);
+    }
+    return g_real_screen_get_event ? g_real_screen_get_event(ctx, ev, timeout) : -1;
+}
+
 int screen_set_session_property_iv(void *ses, int pname, const int *param) { return 0; }
 int screen_set_session_property_pv(void *ses, int pname, void **param) { return 0; }
 
