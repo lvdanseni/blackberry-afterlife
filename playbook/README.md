@@ -4,6 +4,8 @@
 
 **Status (December 2026):** everything below works. The October re-rooting regression is fixed (`scripts/android-perms-fix.sh` now keeps `sys.android.*`, `native/`, `native/scripts/`, and `start-android-core.sh` reachable/writable), verified across a full reboot + re-root in 14 seconds. `RLogging.cgi` now auto-applies the OpenSSL 1.0.2u TLS 1.2 upgrade on re-root, 201 combined stock + Mozilla root CAs are persisted directly on `/var/certmgr/web/user_trusted/`, your exact 55-app baseline is saved in `layout/2026-12-11-installed-apps.txt`, and the WPE WebKit 2.36.8 `jsc` binary has been verified running on real PlayBook hardware.
 
+![Debloated PlayBook Home Screen with PB Browser, upgraded Browser, Chroma Doze, Dev Mode, fast.com, and Android 4.3](images/home-screen.png)
+
 ## What we did, in short
 
 | Area | What and how | Details |
