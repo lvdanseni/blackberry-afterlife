@@ -500,29 +500,78 @@ int screen_get_display_property_iv(void *disp, int pname, int *param) {
  * When BB10's libframebuffer_screen.so creates its SCREEN_CHILD_WINDOW (type=1),
  * join it into the visible host window group published in /tmp/android43_group
  * so SurfaceFlinger renders live on the PlayBook's physical 1024x600 LCD and
- * receives touch events directly.
+ * receives touch events directly. Also watch /tmp/android43_group so closing
+ * and reopening the PlayBook Android 4.3 host app automatically reattaches the
+ * running SurfaceFlinger child window without rebooting Android.
  */
+static void *g_fb_win = NULL;
+static void *g_fb_ctx = NULL;
+static time_t g_fb_grp_mtime = 0;
+static ino_t g_fb_grp_ino = 0;
+static int g_fb_watcher_started = 0;
+
+static void try_join_host_group(int leave_first) {
+    typedef int (*join_fn_t)(void *, const char *);
+    typedef int (*leave_fn_t)(void *);
+    typedef int (*flush_fn_t)(void *, int);
+    static join_fn_t real_join = NULL;
+    static leave_fn_t real_leave = NULL;
+    static flush_fn_t real_flush = NULL;
+    if (!real_join) real_join = (join_fn_t)dlsym(RTLD_DEFAULT, "screen_join_window_group");
+    if (!real_leave) real_leave = (leave_fn_t)dlsym(RTLD_DEFAULT, "screen_leave_window_group");
+    if (!real_flush) real_flush = (flush_fn_t)dlsym(RTLD_DEFAULT, "screen_flush_context");
+    if (!g_fb_win || !real_join) return;
+
+    struct stat st;
+    if (stat("/tmp/android43_group", &st) != 0) return;
+    if (st.st_mtime == g_fb_grp_mtime && st.st_ino == g_fb_grp_ino) return;
+
+    FILE *f = fopen("/tmp/android43_group", "r");
+    if (!f) return;
+    char grp[128] = {0};
+    if (fgets(grp, sizeof(grp), f)) {
+        size_t len = strlen(grp);
+        while (len > 0 && (grp[len - 1] == '\n' || grp[len - 1] == '\r')) grp[--len] = '\0';
+        if (len > 0) {
+            if (leave_first && real_leave) real_leave(g_fb_win);
+            int jr = real_join(g_fb_win, grp);
+            if (g_fb_ctx && real_flush) real_flush(g_fb_ctx, 0);
+            compat_log("bb10_compat: screen_join_window_group(%s, rejoin=%d) -> %d", grp, leave_first, jr);
+            if (jr == 0) {
+                g_fb_grp_mtime = st.st_mtime;
+                g_fb_grp_ino = st.st_ino;
+            }
+        }
+    }
+    fclose(f);
+}
+
+static void *fb_group_watcher(void *arg) {
+    (void)arg;
+    for (;;) {
+        sleep(1);
+        try_join_host_group(1);
+    }
+    return NULL;
+}
+
 int screen_create_window_type(void **pwin, void *ctx, int type) {
     typedef int (*create_fn_t)(void **, void *, int);
-    typedef int (*join_fn_t)(void *, const char *);
     static create_fn_t real_create = NULL;
-    static join_fn_t real_join = NULL;
     if (!real_create) real_create = (create_fn_t)dlsym(RTLD_NEXT, "screen_create_window_type");
-    if (!real_join) real_join = (join_fn_t)dlsym(RTLD_NEXT, "screen_join_window_group");
     int r = real_create ? real_create(pwin, ctx, type) : -1;
-    if (r == 0 && type == 1 && pwin && *pwin && real_join) {
-        FILE *f = fopen("/tmp/android43_group", "r");
-        if (f) {
-            char grp[128] = {0};
-            if (fgets(grp, sizeof(grp), f)) {
-                size_t len = strlen(grp);
-                while (len > 0 && (grp[len - 1] == '\n' || grp[len - 1] == '\r')) grp[--len] = '\0';
-                if (len > 0) {
-                    int jr = real_join(*pwin, grp);
-                    compat_log("bb10_compat: screen_join_window_group(%s) -> %d", grp, jr);
-                }
-            }
-            fclose(f);
+    if (r == 0 && type == 1 && pwin && *pwin) {
+        g_fb_win = *pwin;
+        g_fb_ctx = ctx;
+        try_join_host_group(0);
+        if (!g_fb_watcher_started) {
+            g_fb_watcher_started = 1;
+            pthread_t tid;
+            pthread_attr_t attr;
+            pthread_attr_init(&attr);
+            pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+            (void)pthread_create(&tid, &attr, fb_group_watcher, NULL);
+            pthread_attr_destroy(&attr);
         }
     }
     return r;
@@ -689,9 +738,57 @@ int screen_set_session_property_pv(void *ses, int pname, void **param) { return 
 
 /* --- Missing libasound / libcamapi / libinput_client / libclipboard symbols --- */
 
-int snd_mixer_open_pcm(void **handle, int card, int dev, int subdev, int mode) {
-    errno = ENOSYS;
-    return -ENOSYS;
+/*
+ * BB10's audio.primary.default.so opens PCM channels via snd_pcm_open_name(..., "default", mode).
+ * PlayBook's /dev/snd/ exposes pcmPreferredp/pcmPreferredc rather than "default", so fall back
+ * to PlayBook's snd_pcm_open_preferred() whenever snd_pcm_open_name() returns -ENOENT.
+ */
+static void *get_libasound_handle(void) {
+    static void *h = NULL;
+    if (!h) h = dlopen("/lib/libasound.so.2", RTLD_LAZY | RTLD_LOCAL);
+    if (!h) h = dlopen("libasound.so.2", RTLD_LAZY | RTLD_LOCAL);
+    return h;
+}
+
+int snd_pcm_open_name(void **handle, const char *name, int mode) {
+    typedef int (*open_name_fn_t)(void **, const char *, int);
+    typedef int (*open_pref_fn_t)(void **, int *, int *, int);
+    static open_name_fn_t real_open_name = NULL;
+    static open_pref_fn_t real_open_pref = NULL;
+    if (!real_open_name || !real_open_pref) {
+        void *h = get_libasound_handle();
+        if (h) {
+            if (!real_open_name) real_open_name = (open_name_fn_t)dlsym(h, "snd_pcm_open_name");
+            if (!real_open_pref) real_open_pref = (open_pref_fn_t)dlsym(h, "snd_pcm_open_preferred");
+        }
+    }
+    int r = real_open_name ? real_open_name(handle, name, mode) : -ENOENT;
+    if (r == -ENOENT && real_open_pref) {
+        int card = 0, dev = 0;
+        r = real_open_pref(handle, &card, &dev, mode);
+        compat_log("bb10_compat: snd_pcm_open_name(%s, mode=%d) -> preferred card=%d dev=%d r=%d",
+                   name ? name : "null", mode, card, dev, r);
+    } else {
+        compat_log("bb10_compat: snd_pcm_open_name(%s, mode=%d) -> r=%d",
+                   name ? name : "null", mode, r);
+    }
+    return r;
+}
+
+int snd_mixer_open_pcm(void **handle, void *pcm) {
+    typedef int (*mixer_open_fn_t)(void **, int, int);
+    static mixer_open_fn_t real_mixer_open = NULL;
+    if (!real_mixer_open) {
+        void *h = get_libasound_handle();
+        if (h) real_mixer_open = (mixer_open_fn_t)dlsym(h, "snd_mixer_open");
+    }
+    if (!real_mixer_open) {
+        errno = ENOSYS;
+        return -ENOSYS;
+    }
+    int r = real_mixer_open(handle, 0, 0);
+    compat_log("bb10_compat: snd_mixer_open_pcm(pcm=%p) -> snd_mixer_open(0, 0) r=%d", pcm, r);
+    return r;
 }
 
 int snd_pcm_plugin_set_enable(void *handle, int plugin) { return 0; }
@@ -709,6 +806,124 @@ int camera_set_resource_pid(void *a, int pid) { return 0; }
 int camera_set_vf_mode(void *a, int mode) { return -1; }
 int camera_start_encode(void *a) { return -1; }
 int camera_stop_encode(void *a) { return -1; }
+"""
+
+AUDIO_MANAGER_C = r"""
+#include <errno.h>
+#include <stdint.h>
+#include <unistd.h>
+
+/*
+ * Clean-room libaudio_manager.so.1 shim for PlayBook.
+ * Satisfies BB10 audio.primary.default.so and audio_policy.default.so so
+ * AudioFlinger and AudioPolicyService initialize and stream PCM through
+ * PlayBook's native QNX libasound.so.2 (/dev/snd/pcmPreferredp + mixerC0D0).
+ */
+static double g_output_level = 80.0;
+static double g_voice_level = 80.0;
+static int g_input_mute = 0;
+static int g_btsco_status = 0;
+static unsigned int g_next_handle = 1;
+
+int audio_manager_wait_for_initialization(void) { return 0; }
+
+int audio_manager_get_default_device(int *dev) {
+    if (dev) *dev = 0; /* AUDIO_MANAGER_DEVICE_MAIN (PlayBook speakers) */
+    return 0;
+}
+
+int audio_manager_is_device_connected(int dev, uint8_t *connected) {
+    if (connected) *connected = (dev == 0) ? 1 : 0;
+    return 0;
+}
+
+int audio_manager_get_handle_for_runtime(int runtime, int pid, int type, int start_suspended, unsigned int *handle) {
+    (void)runtime; (void)pid; (void)type; (void)start_suspended;
+    if (handle) *handle = g_next_handle++;
+    return 0;
+}
+
+int audio_manager_set_handle_type(unsigned int handle, int type, int pref_in, int pref_out) {
+    (void)handle; (void)type; (void)pref_in; (void)pref_out;
+    return 0;
+}
+
+int audio_manager_free_handle(unsigned int handle) {
+    (void)handle;
+    return 0;
+}
+
+int audio_manager_get_voice_service_status(int service, int *status) {
+    (void)service;
+    if (status) *status = 0;
+    return 0;
+}
+
+int audio_manager_get_output_level(int dev, double *level) {
+    (void)dev;
+    if (level) *level = g_output_level;
+    return 0;
+}
+
+int audio_manager_set_output_level(int dev, double level) {
+    (void)dev;
+    g_output_level = level;
+    return 0;
+}
+
+int audio_manager_set_voice_output_level(int dev, double level) {
+    (void)dev;
+    g_voice_level = level;
+    return 0;
+}
+
+int audio_manager_get_input_mute(int dev, int *muted) {
+    (void)dev;
+    if (muted) *muted = g_input_mute;
+    return 0;
+}
+
+int audio_manager_set_input_mute(int dev, int muted) {
+    (void)dev;
+    g_input_mute = muted ? 1 : 0;
+    return 0;
+}
+
+int audio_manager_get_android_btsco_status(int *status) {
+    if (status) *status = g_btsco_status;
+    return 0;
+}
+
+int audio_manager_set_android_btsco_status(int status) {
+    g_btsco_status = status;
+    return 0;
+}
+
+int audio_manager_get_event_context(void **ctx) {
+    if (ctx) *ctx = (void *)0x1;
+    return 0;
+}
+
+int audio_manager_add_routing_change_event(void *ctx) {
+    (void)ctx;
+    return 0;
+}
+
+/*
+ * audio_policy.default.so runs a dedicated thread calling audio_manager_get_event()
+ * in a loop and unconditionally dereferences the returned event params struct.
+ * Block cleanly at 0% CPU until routing-change events are implemented.
+ */
+int audio_manager_get_event(void *ctx, int *ev_type, void **ev_params) {
+    (void)ctx; (void)ev_type; (void)ev_params;
+    for (;;) sleep(3600);
+    return 0;
+}
+
+int audio_manager_dispatch_event(void *ctx, int ev_type, void *ev_params) {
+    (void)ctx; (void)ev_type; (void)ev_params;
+    return 0;
+}
 """
 
 
@@ -770,10 +985,20 @@ def main():
         "-o", slog2_so,
     ], env)
 
-    # 3. Build stubs for the remaining 16 missing BB10 libraries
+    # 2b. Build real libaudio_manager.so.1 shim (18 symbols)
+    am_src = os.path.join(OUT_SRC, "audio_manager.c")
+    am_so = os.path.join(OUT_LIB, "libaudio_manager.so.1")
+    with open(am_src, "w") as f:
+        f.write(AUDIO_MANAGER_C)
+    run([
+        CC, *CFLAGS, *LDFLAGS,
+        "-Wl,-soname,libaudio_manager.so.1",
+        am_src, "-o", am_so,
+    ], env)
+
+    # 3. Build stubs for the remaining 15 missing BB10 libraries
     unres = parse_unresolved_by_lib()
     stub_libs = [
-        "libaudio_manager.so.1",
         "liblocation_manager.so.1",
         "libcsm.so.1",
         "libpng16.so.0",

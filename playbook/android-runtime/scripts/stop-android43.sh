@@ -1,0 +1,15 @@
+#!/bin/sh
+# Stop BB10 Android 4.3 processes by exact PID and restore stock PlayBook 2.1 symlinks.
+# Never touches launcher-secure or sys.navigator.
+
+PIDS=$(pidin -F "%a %n" | grep -E "bb10rt/native|system/bin/app_process|system/bin/servicemanager|system/bin/mediaserver|system/bin/installd|system/bin/keystore" | awk '{print $1}')
+if [ -n "$PIDS" ]; then
+    echo "Stopping Android 4.3 PIDs: $PIDS"
+    kill $PIDS 2>/dev/null
+    sleep 2
+fi
+
+/bin/ln -sPf /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/system /system
+/bin/ln -sPf /accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data /data
+echo "Restored stock PlayBook 2.1 /system and /data symlinks."
+pidin -F "%a %n" | grep -E "launcher-secure|sys.navigator"

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Run an Android 4.3 CLI tool (am, pm, input, dumpsys, etc.) on PlayBook as android_root:binder (800:10044).
+export LD_LIBRARY_PATH=/var/bb10rt/shims:/var/bb10rt/native/system/lib:/usr/lib/graphics/omap4430:/proc/boot:/lib:/usr/lib:/lib/dll
+export LD_PRELOAD=/var/bb10rt/shims/libbb10_compat.so.1
+export PATH=/var/bb10rt/native/system/bin:/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin
+export ANDROID_ROOT=/system
+export ANDROID_DATA=/data
+export GRAPHICS_ROOT=/usr/lib/graphics/omap4430
+export BOOTCLASSPATH=/system/framework/core.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/services.jar:/system/framework/apache-xml.jar
+
+cmd="$1"
+shift
+case "$cmd" in
+  am|pm|input|svc|ime|wm|content|bmgr|settings)
+    exec on -u 800:10044 /bin/sh "/system/bin/$cmd" "$@"
+    ;;
+  *)
+    exec on -u 800:10044 "$cmd" "$@"
+    ;;
+esac
