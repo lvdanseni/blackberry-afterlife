@@ -9,7 +9,7 @@ if [ -n "$PIDS" ]; then
     sleep 2
 fi
 
-rm -f /tmp/android43_cmd /tmp/android43_cmd.tmp /tmp/android43_kb
+rm -f /tmp/android43_cmd /tmp/android43_cmd.tmp /tmp/android43_kb /tmp/android43_stage /tmp/android43_ready
 if [ -e /pps/services/android/status ]; then
     cat <<EOF > /pps/services/android/status
 state::stopped

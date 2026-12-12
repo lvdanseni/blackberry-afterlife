@@ -45,12 +45,19 @@ mode::stopped
 EOF
 fi
 
+rm -f /tmp/android43_ready
+echo "15|STARTING CORE DAEMONS..." > /tmp/android43_stage
+chmod 666 /tmp/android43_stage
+
 # 4. Start the 4 BB10 core daemons (lowmemorykiller intentionally omitted in standalone mode)
 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/android_resmgr </dev/null >/dev/null 2>&1 &
 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/epolld </dev/null >/dev/null 2>&1 &
 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/logd </dev/null >/dev/null 2>&1 &
 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/binder </dev/null >/dev/null 2>&1 &
 sleep 2
+
+echo "35|BOOTING ANDROID 4.3 FRAMEWORK..." > /tmp/android43_stage
+chmod 666 /tmp/android43_stage
 
 # 5. Start logcat, host command dispatcher (if not already running), and Android 4.3 init
 /var/bb10rt/native/system/bin/logcat -v brief </dev/null >/var/bb10rt/logs/p2-logcat.txt 2>&1 &
@@ -68,7 +75,12 @@ while [ $i -lt 65 ]; do
     sleep 1
     i=$((i + 1))
 done
+echo "85|WAKING DISPLAY..." > /tmp/android43_stage
+chmod 666 /tmp/android43_stage
 sleep 3
 if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q "mScreenOn=false"; then
     /var/bb10rt/a43 input keyevent 26 >/dev/null 2>&1
 fi
+echo "100|READY" > /tmp/android43_stage
+echo "1" > /tmp/android43_ready
+chmod 666 /tmp/android43_stage /tmp/android43_ready

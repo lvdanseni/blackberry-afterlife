@@ -27,6 +27,8 @@ static const char *GROUP_NAME = "android43-host-group";
 static const char *GROUP_FILE = "/tmp/android43_group";
 static const char *CMD_FILE   = "/tmp/android43_cmd";
 static const char *APPS_FILE  = "/tmp/android43_apps.txt";
+static const char *STAGE_FILE = "/tmp/android43_stage";
+static const char *READY_FILE = "/tmp/android43_ready";
 
 #define WIN_W 1024
 #define WIN_H 600
@@ -200,7 +202,31 @@ static void send_cmd(const char *cmd) {
     chmod(CMD_FILE, 0666);
 }
 
-static void render_host_frame(screen_context_t ctx, screen_window_t win, int menu_open) {
+static void read_boot_stage(int *out_pct, char *out_msg, size_t msg_sz) {
+    *out_pct = 10;
+    snprintf(out_msg, msg_sz, "STARTING ANDROID 4.3...");
+    FILE *f = fopen(STAGE_FILE, "r");
+    if (!f) return;
+    char line[128] = {0};
+    if (fgets(line, sizeof(line), f)) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) line[--len] = '\0';
+        char *bar = strchr(line, '|');
+        if (bar && bar[1]) {
+            *bar = '\0';
+            int p = atoi(line);
+            if (p < 0) p = 0;
+            if (p > 100) p = 100;
+            *out_pct = p;
+            snprintf(out_msg, msg_sz, "%s", bar + 1);
+        }
+    }
+    fclose(f);
+}
+
+static void render_host_frame(screen_context_t ctx, screen_window_t win,
+                              int menu_open, int booting, int pct, int anim_tick,
+                              const char *stage_msg) {
     screen_buffer_t buf = NULL;
     screen_get_window_property_pv(win, SCREEN_PROPERTY_RENDER_BUFFERS, (void **)&buf);
     if (!buf) return;
@@ -214,9 +240,36 @@ static void render_host_frame(screen_context_t ctx, screen_window_t win, int men
     fill_rect(ptr, stride, 0, 0, WIN_W, WIN_H, 0x0E, 0x16, 0x24);
 
     if (!menu_open) {
-        draw_text_centered(ptr, stride, 0, 230, WIN_W, 40, 3, "ANDROID 4.3", 0xE6, 0xEE, 0xF8);
-        draw_text_centered(ptr, stride, 0, 282, WIN_W, 30, 2, "STARTING RUNTIME... PLEASE WAIT", 0xF0, 0x8A, 0x24);
-        draw_text_centered(ptr, stride, 0, 326, WIN_W, 30, 2, "SWIPE DOWN FROM TOP BEZEL FOR APP SWITCHER", 0x8A, 0xA4, 0xC4);
+        draw_text_centered(ptr, stride, 0, 196, WIN_W, 40, 3, "ANDROID 4.3", 0xE6, 0xEE, 0xF8);
+        if (booting) {
+            const char *msg = (stage_msg && *stage_msg) ? stage_msg : "STARTING ANDROID 4.3...";
+            draw_text_centered(ptr, stride, 0, 254, WIN_W, 30, 2, msg, 0xF0, 0x8A, 0x24);
+
+            /* Progress bar track: x=212..812 (w=600), y=306..334 (h=28) */
+            int bx = 212, by = 306, bw = 600, bh = 28;
+            fill_rect(ptr, stride, bx, by, bw, bh, 0x16, 0x26, 0x3E);
+            draw_border(ptr, stride, bx, by, bw, bh, 2, 0x5B, 0x9B, 0xD5);
+
+            int inner_w = bw - 8;
+            int fill_w = (inner_w * pct) / 100;
+            if (fill_w < 12) fill_w = 12;
+            if (fill_w > inner_w) fill_w = inner_w;
+            fill_rect(ptr, stride, bx + 4, by + 4, fill_w, bh - 8, 0x2D, 0x7D, 0xC4);
+
+            /* Animated orange shimmer moving smoothly across the filled bar */
+            int pulse_w = 48;
+            if (pulse_w > fill_w) pulse_w = fill_w;
+            int span = fill_w - pulse_w;
+            int pulse_x = (span > 0) ? ((anim_tick * 12) % (span + 1)) : 0;
+            fill_rect(ptr, stride, bx + 4 + pulse_x, by + 4, pulse_w, bh - 8, 0xF0, 0x8A, 0x24);
+
+            char pbuf[16];
+            snprintf(pbuf, sizeof(pbuf), "%d%%", pct);
+            draw_text_centered(ptr, stride, 0, 348, WIN_W, 24, 2, pbuf, 0x8A, 0xA4, 0xC4);
+        } else {
+            draw_text_centered(ptr, stride, 0, 258, WIN_W, 30, 2, "RUNTIME READY", 0xF0, 0x8A, 0x24);
+            draw_text_centered(ptr, stride, 0, 304, WIN_W, 30, 2, "SWIPE DOWN FROM TOP BEZEL FOR APPS", 0x8A, 0xA4, 0xC4);
+        }
     } else {
         /* Top header bar */
         fill_rect(ptr, stride, 0, 0, WIN_W, 74, 0x14, 0x28, 0x44);
@@ -320,26 +373,55 @@ int main(void) {
 
     screen_create_window_buffers(win, 1);
     load_app_tiles();
+    int booting = (access("/dev/binder", F_OK) != 0);
     int menu_open = 0;
     int kb_visible = 0;
+    int anim_tick = 0;
+    int disp_pct = 8;
+    int target_pct = 10;
+    char stage_msg[96] = "STARTING ANDROID 4.3...";
     screen_window_t child_win = NULL;
-    render_host_frame(ctx, win, menu_open);
+    if (booting) read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg));
+    render_host_frame(ctx, win, menu_open, booting, disp_pct, anim_tick, stage_msg);
 
     int running = 1;
     while (running) {
+        if (booting) {
+            read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg));
+            if (disp_pct < target_pct) {
+                disp_pct += 2;
+                if (disp_pct > target_pct) disp_pct = target_pct;
+            } else if (disp_pct < 92 && (anim_tick % 6) == 0) {
+                /* Gentle creep while Android framework preloads so progress never looks stuck */
+                disp_pct++;
+            }
+            anim_tick++;
+
+            if (access(READY_FILE, F_OK) == 0 || (anim_tick >= 600 && child_win != NULL)) {
+                booting = 0;
+                disp_pct = 100;
+                menu_open = 1;
+                load_app_tiles();
+                set_child_visible(ctx, child_win, 0);
+                render_host_frame(ctx, win, menu_open, 0, 100, 0, "READY");
+            } else {
+                render_host_frame(ctx, win, 0, 1, disp_pct, anim_tick, stage_msg);
+            }
+        }
+
         bps_event_t *ev = NULL;
-        if (bps_get_event(&ev, -1) != BPS_SUCCESS || !ev) continue;
+        if (bps_get_event(&ev, booting ? 100 : -1) != BPS_SUCCESS || !ev) continue;
         int dom = bps_event_get_domain(ev);
         if (dom == navigator_get_domain()) {
             unsigned int code = bps_event_get_code(ev);
             if (code == NAVIGATOR_EXIT) {
                 running = 0;
-            } else if (code == NAVIGATOR_SWIPE_DOWN) {
+            } else if (code == NAVIGATOR_SWIPE_DOWN && !booting) {
                 if (kb_visible) virtualkeyboard_hide();
                 menu_open = !menu_open;
                 if (menu_open) load_app_tiles();
                 set_child_visible(ctx, child_win, !menu_open);
-                render_host_frame(ctx, win, menu_open);
+                render_host_frame(ctx, win, menu_open, 0, 100, 0, stage_msg);
             }
         } else if (dom == virtualkeyboard_get_domain()) {
             unsigned int code = bps_event_get_code(ev);
@@ -357,7 +439,7 @@ int main(void) {
                 screen_get_event_property_pv(sev, SCREEN_PROPERTY_WINDOW, (void **)&child);
                 if (child && child != win) {
                     child_win = child;
-                    set_child_visible(ctx, child_win, !menu_open);
+                    set_child_visible(ctx, child_win, (!booting && !menu_open));
                 }
             } else if (type == SCREEN_EVENT_CLOSE) {
                 screen_window_t child = NULL;
@@ -372,7 +454,7 @@ int main(void) {
                 if (x >= 856 && x <= 996 && y >= 14 && y <= 60) {
                     menu_open = 0;
                     set_child_visible(ctx, child_win, 1);
-                    render_host_frame(ctx, win, 0);
+                    render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
                     continue;
                 }
 
@@ -388,7 +470,7 @@ int main(void) {
                         send_cmd(cmd);
                         menu_open = 0;
                         set_child_visible(ctx, child_win, 1);
-                        render_host_frame(ctx, win, 0);
+                        render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
                         handled = 1;
                         break;
                     }
@@ -404,16 +486,16 @@ int main(void) {
                                 send_cmd("key 4"); /* BACK */
                                 menu_open = 0;
                                 set_child_visible(ctx, child_win, 1);
-                                render_host_frame(ctx, win, 0);
+                                render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
                             } else if (i == 1) {
                                 send_cmd("key 3"); /* HOME */
                                 menu_open = 0;
                                 set_child_visible(ctx, child_win, 1);
-                                render_host_frame(ctx, win, 0);
+                                render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
                             } else if (i == 2) {
                                 menu_open = 0;
                                 set_child_visible(ctx, child_win, 1);
-                                render_host_frame(ctx, win, 0);
+                                render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
                                 if (kb_visible) {
                                     virtualkeyboard_hide();
                                 } else {
@@ -423,10 +505,10 @@ int main(void) {
                                 }
                             } else if (i == 3) {
                                 set_speaker_volume(read_speaker_volume() - 10.0);
-                                render_host_frame(ctx, win, 1);
+                                render_host_frame(ctx, win, 1, 0, 100, 0, stage_msg);
                             } else if (i == 4) {
                                 set_speaker_volume(read_speaker_volume() + 10.0);
-                                render_host_frame(ctx, win, 1);
+                                render_host_frame(ctx, win, 1, 0, 100, 0, stage_msg);
                             }
                             break;
                         }

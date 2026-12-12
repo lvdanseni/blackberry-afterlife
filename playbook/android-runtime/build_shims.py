@@ -834,6 +834,60 @@ int eglClientWaitSyncKHR(void *dpy, void *sync, int flags, uint64_t timeout) {
 }
 
 /*
+ * PlayBook's 2013 SGX540 libImgGLESv2.so dereferences NULL gc->psDrawParams
+ * (+0x158) inside glDiscardFramebufferEXT() when Android 4.3 OpenGLRenderer
+ * discards a framebuffer before draw params are bound (crashing VLC 3.7.1
+ * MainActivity with SIGSEGV at libImgGLESv2.so+0x13c3c). Per GL_EXT_discard_framebuffer,
+ * discard is an optional hint, so a no-op is spec-compliant.
+ */
+void glDiscardFramebufferEXT(unsigned int target, int numAttachments, const unsigned int *attachments) {
+    (void)target;
+    (void)numAttachments;
+    (void)attachments;
+}
+
+void *eglGetProcAddress(const char *procname) {
+    typedef void *(*fn_t)(const char *);
+    static fn_t real_fn = NULL;
+    if (procname && strcmp(procname, "glDiscardFramebufferEXT") == 0) {
+        return (void *)&glDiscardFramebufferEXT;
+    }
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "eglGetProcAddress");
+    if (!real_fn) {
+        void *h = dlopen("/var/bb10rt/native/system/lib/libEGL.so", RTLD_LAZY | RTLD_LOCAL);
+        if (!h) h = dlopen("libEGL.so", RTLD_LAZY | RTLD_LOCAL);
+        if (h) real_fn = (fn_t)dlsym(h, "eglGetProcAddress");
+    }
+    return real_fn ? real_fn(procname) : NULL;
+}
+
+/*
+ * PlayBook's 2013 mm-renderer emits md_title_duration/bitrate/samplerate in
+ * @metadata but omits BB10's md_title_seekable attribute. QNXMediaPlayerImpl::parsePpsObj()
+ * only moves mPrepareState to PREPARED (5) and broadcasts mPrepareCond when
+ * pps_decoder_get_string(dec, "md_title_seekable", &val) succeeds, causing
+ * SoundRecorder playback (MediaPlayer.prepare()) to hang until ANR.
+ */
+int pps_decoder_get_string(void *dec, const char *name, const char **val) {
+    typedef int (*fn_t)(void *, const char *, const char **);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "pps_decoder_get_string");
+    if (!real_fn) {
+        void *h = dlopen("/usr/lib/libpps.so.1", RTLD_LAZY | RTLD_LOCAL);
+        if (!h) h = dlopen("/lib/libpps.so.1", RTLD_LAZY | RTLD_LOCAL);
+        if (!h) h = dlopen("libpps.so.1", RTLD_LAZY | RTLD_LOCAL);
+        if (h) real_fn = (fn_t)dlsym(h, "pps_decoder_get_string");
+    }
+    int r = real_fn ? real_fn(dec, name, val) : -1;
+    if (r != 0 && name && strcmp(name, "md_title_seekable") == 0 && val) {
+        *val = "1";
+        compat_log("bb10_compat: pps_decoder_get_string(md_title_seekable) -> synthesized \"1\"");
+        return 0;
+    }
+    return r;
+}
+
+/*
  * Android 4.3's OpenSSL 1.0.1e (libssl.so) includes TLS 1.2, but Chromium
  * WebView (libchromium_net.so) and Java OpenSSLSocketImpl disable TLS 1.1/1.2
  * by default via SSL_OP_NO_TLSv1_1 (0x10000000) | SSL_OP_NO_TLSv1_2 (0x08000000).
