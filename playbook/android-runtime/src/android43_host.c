@@ -1,6 +1,7 @@
 #include <bps/bps.h>
 #include <bps/navigator.h>
 #include <bps/screen.h>
+#include <bps/virtualkeyboard.h>
 #include <ctype.h>
 #include <errno.h>
 #include <screen/screen.h>
@@ -213,8 +214,9 @@ static void render_host_frame(screen_context_t ctx, screen_window_t win, int men
     fill_rect(ptr, stride, 0, 0, WIN_W, WIN_H, 0x0E, 0x16, 0x24);
 
     if (!menu_open) {
-        draw_text_centered(ptr, stride, 0, 240, WIN_W, 40, 3, "ANDROID 4.3", 0xE6, 0xEE, 0xF8);
-        draw_text_centered(ptr, stride, 0, 295, WIN_W, 30, 2, "SWIPE DOWN FROM TOP BEZEL FOR APP SWITCHER", 0x8A, 0xA4, 0xC4);
+        draw_text_centered(ptr, stride, 0, 230, WIN_W, 40, 3, "ANDROID 4.3", 0xE6, 0xEE, 0xF8);
+        draw_text_centered(ptr, stride, 0, 282, WIN_W, 30, 2, "STARTING RUNTIME... PLEASE WAIT", 0xF0, 0x8A, 0x24);
+        draw_text_centered(ptr, stride, 0, 326, WIN_W, 30, 2, "SWIPE DOWN FROM TOP BEZEL FOR APP SWITCHER", 0x8A, 0xA4, 0xC4);
     } else {
         /* Top header bar */
         fill_rect(ptr, stride, 0, 0, WIN_W, 74, 0x14, 0x28, 0x44);
@@ -241,7 +243,7 @@ static void render_host_frame(screen_context_t ctx, screen_window_t win, int men
         }
 
         /* Bottom control strip: y = 492..576, 5 buttons */
-        const char *ctl_labels[5] = {"BACK", "HOME", "WAKE", "VOL -", "VOL +"};
+        const char *ctl_labels[5] = {"BACK", "HOME", "KEYBOARD", "VOL -", "VOL +"};
         for (int i = 0; i < 5; i++) {
             int bx = 28 + i * 198;
             int by = 492;
@@ -279,6 +281,7 @@ static void set_child_visible(screen_context_t ctx, screen_window_t child, int v
 int main(void) {
     bps_initialize();
     navigator_request_events(0);
+    virtualkeyboard_request_events(0);
 
     screen_context_t ctx = NULL;
     if (screen_create_context(&ctx, SCREEN_APPLICATION_CONTEXT) != 0) {
@@ -318,6 +321,7 @@ int main(void) {
     screen_create_window_buffers(win, 1);
     load_app_tiles();
     int menu_open = 0;
+    int kb_visible = 0;
     screen_window_t child_win = NULL;
     render_host_frame(ctx, win, menu_open);
 
@@ -331,10 +335,18 @@ int main(void) {
             if (code == NAVIGATOR_EXIT) {
                 running = 0;
             } else if (code == NAVIGATOR_SWIPE_DOWN) {
+                if (kb_visible) virtualkeyboard_hide();
                 menu_open = !menu_open;
                 if (menu_open) load_app_tiles();
                 set_child_visible(ctx, child_win, !menu_open);
                 render_host_frame(ctx, win, menu_open);
+            }
+        } else if (dom == virtualkeyboard_get_domain()) {
+            unsigned int code = bps_event_get_code(ev);
+            if (code == VIRTUALKEYBOARD_EVENT_VISIBLE) {
+                kb_visible = 1;
+            } else if (code == VIRTUALKEYBOARD_EVENT_HIDDEN) {
+                kb_visible = 0;
             }
         } else if (dom == screen_get_domain()) {
             screen_event_t sev = screen_event_get_event(ev);
@@ -399,10 +411,16 @@ int main(void) {
                                 set_child_visible(ctx, child_win, 1);
                                 render_host_frame(ctx, win, 0);
                             } else if (i == 2) {
-                                send_cmd("key 26"); /* WAKE */
                                 menu_open = 0;
                                 set_child_visible(ctx, child_win, 1);
                                 render_host_frame(ctx, win, 0);
+                                if (kb_visible) {
+                                    virtualkeyboard_hide();
+                                } else {
+                                    virtualkeyboard_change_options(VIRTUALKEYBOARD_LAYOUT_DEFAULT,
+                                                                   VIRTUALKEYBOARD_ENTER_DEFAULT);
+                                    virtualkeyboard_show();
+                                }
                             } else if (i == 3) {
                                 set_speaker_volume(read_speaker_volume() - 10.0);
                                 render_host_frame(ctx, win, 1);

@@ -37,6 +37,14 @@ mkdir -p /var/bb10rt/logs
 : > /var/bb10rt/logs/p2-logcat.txt
 chmod 666 /var/bb10rt/logs/slog2.log /var/bb10rt/logs/p2-logcat.txt
 
+# Clear stale PPS android status so Zygote does not think system_server is already running
+if [ -e /pps/services/android/status ]; then
+    cat <<EOF > /pps/services/android/status
+state::stopped
+mode::stopped
+EOF
+fi
+
 # 4. Start the 4 BB10 core daemons (lowmemorykiller intentionally omitted in standalone mode)
 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/android_resmgr </dev/null >/dev/null 2>&1 &
 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/epolld </dev/null >/dev/null 2>&1 &
@@ -44,21 +52,23 @@ chmod 666 /var/bb10rt/logs/slog2.log /var/bb10rt/logs/p2-logcat.txt
 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/binder </dev/null >/dev/null 2>&1 &
 sleep 2
 
-# 5. Start logcat, host command dispatcher, and Android 4.3 init with libbb10_compat.so.1 preloaded
+# 5. Start logcat, host command dispatcher (if not already running), and Android 4.3 init
 /var/bb10rt/native/system/bin/logcat -v brief </dev/null >/var/bb10rt/logs/p2-logcat.txt 2>&1 &
-[ -x /var/bb10rt/android43_ctl ] && /var/bb10rt/android43_ctl </dev/null >/dev/null 2>&1 &
+if [ -x /var/bb10rt/android43_ctl ] && ! pidin -F "%n" | grep -q "android43_ctl"; then
+    /var/bb10rt/android43_ctl </dev/null >/dev/null 2>&1 &
+fi
 LD_PRELOAD=/var/bb10rt/shims/libbb10_compat.so.1 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/init </dev/null >/var/bb10rt/logs/init-p2.log 2>&1 &
 
 # 6. Wait for boot, then wake Android PowerManager if it booted asleep
 i=0
-while [ $i -lt 35 ]; do
+while [ $i -lt 65 ]; do
     if grep -q "Boot is finished" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null; then
         break
     fi
     sleep 1
     i=$((i + 1))
 done
-sleep 2
+sleep 3
 if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q "mScreenOn=false"; then
     /var/bb10rt/a43 input keyevent 26 >/dev/null 2>&1
 fi

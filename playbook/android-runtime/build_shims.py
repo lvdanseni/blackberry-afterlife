@@ -639,6 +639,23 @@ static void *screen_notify_watcher(void *arg) {
         }
         int ev_type = ((int *)tmp_ev)[3];
         if (ev_type == 0) continue; /* SCREEN_EVENT_NONE */
+        if (ev_type == 7) { /* SCREEN_EVENT_KEYBOARD */
+            typedef int (*scr_get_prop_fn_t)(void *, int, int *);
+            static scr_get_prop_fn_t real_get_prop = NULL;
+            static int sn_key_logs = 0;
+            if (!real_get_prop) real_get_prop = (scr_get_prop_fn_t)dlsym(RTLD_DEFAULT, "screen_get_event_property_iv");
+            if (real_get_prop && sn_key_logs < 20) {
+                int fl = 0, sym = 0, cap = 0, scan = 0, mod = 0;
+                real_get_prop(tmp_ev, 25, &fl);
+                real_get_prop(tmp_ev, 28, &sym);
+                real_get_prop(tmp_ev, 24, &cap);
+                real_get_prop(tmp_ev, 27, &scan);
+                real_get_prop(tmp_ev, 26, &mod);
+                sn_key_logs++;
+                compat_log("bb10_compat: SCREEN_KEY fl=0x%x sym=0x%x cap=0x%x scan=0x%x mod=0x%x",
+                           fl, sym, cap, scan, mod);
+            }
+        }
 
         int send_pulse = 0;
         int coid = -1, prio = -1, code = 0, val = 0;
@@ -816,7 +833,238 @@ int eglClientWaitSyncKHR(void *dpy, void *sync, int flags, uint64_t timeout) {
     return r;
 }
 
+/*
+ * Android 4.3's OpenSSL 1.0.1e (libssl.so) includes TLS 1.2, but Chromium
+ * WebView (libchromium_net.so) and Java OpenSSLSocketImpl disable TLS 1.1/1.2
+ * by default via SSL_OP_NO_TLSv1_1 (0x10000000) | SSL_OP_NO_TLSv1_2 (0x08000000).
+ * Clear those two bits in SSL_ctrl / SSL_CTX_ctrl so modern HTTPS sites
+ * (howsmyssl.com, Wikipedia, etc.) negotiate TLS 1.2 instead of failing on TLS 1.0.
+ */
+static void *get_bb10_libssl_handle(void) {
+    static void *h = NULL;
+    if (!h) h = dlopen("/var/bb10rt/native/system/lib/libssl.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!h) h = dlopen("libssl.so", RTLD_LAZY | RTLD_LOCAL);
+    return h;
+}
+
+long SSL_ctrl(void *ssl, int cmd, long larg, void *parg) {
+    typedef long (*fn_t)(void *, int, long, void *);
+    static fn_t real_fn = NULL;
+    static int log_cnt = 0;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "SSL_ctrl");
+    if (!real_fn) {
+        void *h = get_bb10_libssl_handle();
+        if (h) real_fn = (fn_t)dlsym(h, "SSL_ctrl");
+    }
+    if (!real_fn) return 0;
+    if (cmd == 32 /* SSL_CTRL_OPTIONS */) {
+        const long no_tls11_12 = 0x18000000L;
+        if ((larg & no_tls11_12) && log_cnt < 5) {
+            log_cnt++;
+            compat_log("bb10_compat: SSL_ctrl unlocking TLS 1.1/1.2 (orig opts=0x%lx)", (unsigned long)larg);
+        }
+        larg &= ~no_tls11_12;
+        real_fn(ssl, 77 /* SSL_CTRL_CLEAR_OPTIONS */, no_tls11_12, NULL);
+    }
+    return real_fn(ssl, cmd, larg, parg);
+}
+
+long SSL_CTX_ctrl(void *ctx, int cmd, long larg, void *parg) {
+    typedef long (*fn_t)(void *, int, long, void *);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "SSL_CTX_ctrl");
+    if (!real_fn) {
+        void *h = get_bb10_libssl_handle();
+        if (h) real_fn = (fn_t)dlsym(h, "SSL_CTX_ctrl");
+    }
+    if (!real_fn) return 0;
+    if (cmd == 32 /* SSL_CTRL_OPTIONS */) {
+        const long no_tls11_12 = 0x18000000L;
+        larg &= ~no_tls11_12;
+        real_fn(ctx, 77 /* SSL_CTRL_CLEAR_OPTIONS */, no_tls11_12, NULL);
+    }
+    return real_fn(ctx, cmd, larg, parg);
+}
+
 int ictrl_cursor_changed(void *a, void *b) { return 0; }
+
+/*
+ * Bridge Android 4.3 BlackBerryIME to PlayBook's native virtual keyboard.
+ *
+ * PlayBook's /lib/libinput_client.so.1 natively opens/hides PlayBook's virtual
+ * keyboard (including URL/numeric layouts) on focus events from BlackBerryIME,
+ * but its 2012 imf IPC drops BB10's 72-byte EVENT_TYPE_KEY structs in
+ * ictrl_dispatch_event() while BlackBerryIME.onKeyDown() already consumed the
+ * KeyEvent. Capture BlackBerryIME's own commitText (iface[2]) and sendKey
+ * (iface[15]) callbacks during ictrl_open_session(), queue EVENT_TYPE_KEY into
+ * a dedicated native worker thread, and invoke the callbacks from that thread.
+ * (Calling them synchronously on Dalvik's main JNI thread triggers
+ * "ERROR: detaching thread with interp frames" in JNIEnvWrapper::~JNIEnvWrapper.)
+ */
+typedef int (*ic_commit_text_fn_t)(void *session, void *imf_text, int new_cursor_pos);
+typedef int (*ic_send_key_fn_t)(void *session, void *ev);
+
+#define IC_KEY_RING_SIZE 64
+
+typedef struct {
+    void *ses;
+    int32_t raw_ev[18]; /* 72-byte BB10 event_t */
+} ic_key_item_t;
+
+static pthread_mutex_t g_ic_mtx = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  g_ic_cv  = PTHREAD_COND_INITIALIZER;
+static void *g_ic_session = NULL;
+static ic_commit_text_fn_t g_ic_commit_text = NULL;
+static ic_send_key_fn_t g_ic_send_key = NULL;
+static int g_ic_worker_started = 0;
+static ic_key_item_t g_ic_ring[IC_KEY_RING_SIZE];
+static unsigned int g_ic_head = 0;
+static unsigned int g_ic_tail = 0;
+static unsigned int g_ic_count = 0;
+
+static void *ictrl_key_worker(void *arg) {
+    (void)arg;
+    for (;;) {
+        ic_key_item_t item;
+        ic_commit_text_fn_t commit_fn;
+        ic_send_key_fn_t send_key_fn;
+
+        pthread_mutex_lock(&g_ic_mtx);
+        while (g_ic_count == 0) {
+            pthread_cond_wait(&g_ic_cv, &g_ic_mtx);
+        }
+        item = g_ic_ring[g_ic_tail & (IC_KEY_RING_SIZE - 1)];
+        g_ic_tail++;
+        g_ic_count--;
+        commit_fn = g_ic_commit_text;
+        send_key_fn = g_ic_send_key;
+        if (!item.ses) item.ses = g_ic_session;
+        pthread_mutex_unlock(&g_ic_mtx);
+
+        if (!item.ses) continue;
+        int32_t ev_id = item.raw_ev[0];
+        uint32_t sym = (uint32_t)item.raw_ev[7];
+        uint32_t cap = (uint32_t)item.raw_ev[8];
+        uint32_t code = sym ? sym : cap;
+
+        if ((code >= 0x20 && code <= 0x7e) || (code >= 0xA0 && code < 0xE000)) {
+            if (ev_id == 1 && commit_fn) {
+                uint32_t wch[2] = { code, 0 };
+                struct {
+                    uint32_t *text;
+                    uint32_t len;
+                    void *styles;
+                    uint32_t style_count;
+                } txt = { wch, 1, NULL, 0 };
+                commit_fn(item.ses, &txt, 1);
+            }
+        } else if (code != 0 && send_key_fn) {
+            send_key_fn(item.ses, item.raw_ev);
+            if (ev_id == 1) {
+                /* Follow KEY_DOWN with KEY_UP so control keys never stick */
+                item.raw_ev[0] = 2;
+                send_key_fn(item.ses, item.raw_ev);
+            }
+        }
+    }
+    return NULL;
+}
+
+static void *get_libinput_client_handle(void) {
+    static void *h = NULL;
+    if (!h) h = dlopen("/lib/libinput_client.so.1", RTLD_LAZY | RTLD_LOCAL);
+    if (!h) h = dlopen("libinput_client.so.1", RTLD_LAZY | RTLD_LOCAL);
+    return h;
+}
+
+void *ictrl_open_session(void *iface) {
+    typedef void *(*fn_t)(void *);
+    static fn_t real_fn = NULL;
+    if (!real_fn) {
+        void *h = get_libinput_client_handle();
+        if (h) real_fn = (fn_t)dlsym(h, "ictrl_open_session");
+    }
+    void *ses = real_fn ? real_fn(iface) : NULL;
+    int need_start = 0;
+    pthread_mutex_lock(&g_ic_mtx);
+    if (iface) {
+        void **tbl = (void **)iface;
+        g_ic_commit_text = (ic_commit_text_fn_t)tbl[2];
+        g_ic_send_key = (ic_send_key_fn_t)tbl[15];
+    }
+    if (ses) g_ic_session = ses;
+    if (!g_ic_worker_started) {
+        g_ic_worker_started = 1;
+        need_start = 1;
+    }
+    pthread_mutex_unlock(&g_ic_mtx);
+
+    if (need_start) {
+        pthread_t tid;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&tid, &attr, ictrl_key_worker, NULL) != 0) {
+            pthread_mutex_lock(&g_ic_mtx);
+            g_ic_worker_started = 0;
+            pthread_mutex_unlock(&g_ic_mtx);
+        }
+        pthread_attr_destroy(&attr);
+    }
+    compat_log("bb10_compat: ictrl_open_session -> ses=%p commit=%p sendKey=%p",
+               ses, (void *)g_ic_commit_text, (void *)g_ic_send_key);
+    return ses;
+}
+
+int ictrl_close_session(void *ses) {
+    typedef int (*fn_t)(void *);
+    static fn_t real_fn = NULL;
+    if (!real_fn) {
+        void *h = get_libinput_client_handle();
+        if (h) real_fn = (fn_t)dlsym(h, "ictrl_close_session");
+    }
+    pthread_mutex_lock(&g_ic_mtx);
+    if (ses && ses == g_ic_session) g_ic_session = NULL;
+    pthread_mutex_unlock(&g_ic_mtx);
+    compat_log("bb10_compat: ictrl_close_session(ses=%p)", ses);
+    return real_fn ? real_fn(ses) : 0;
+}
+
+int ictrl_dispatch_event(void *ev_ptr) {
+    typedef int (*fn_t)(void *);
+    static fn_t real_fn = NULL;
+    static int key_log_count = 0;
+    if (!real_fn) {
+        void *h = get_libinput_client_handle();
+        if (h) real_fn = (fn_t)dlsym(h, "ictrl_dispatch_event");
+    }
+    if (ev_ptr) {
+        int32_t *ev = (int32_t *)ev_ptr;
+        if (ev[1] == 1) { /* EVENT_TYPE_KEY */
+            if (key_log_count < 30) {
+                key_log_count++;
+                compat_log("bb10_compat: ictrl_dispatch_event KEY id=%d sym=0x%x cap=0x%x",
+                           ev[0], (uint32_t)ev[7], (uint32_t)ev[8]);
+            }
+            pthread_mutex_lock(&g_ic_mtx);
+            if (g_ic_session) {
+                if (g_ic_count == IC_KEY_RING_SIZE) {
+                    g_ic_tail++;
+                    g_ic_count--;
+                }
+                ic_key_item_t *slot = &g_ic_ring[g_ic_head & (IC_KEY_RING_SIZE - 1)];
+                slot->ses = g_ic_session;
+                memcpy(slot->raw_ev, ev_ptr, sizeof(slot->raw_ev));
+                g_ic_head++;
+                g_ic_count++;
+                pthread_cond_signal(&g_ic_cv);
+            }
+            pthread_mutex_unlock(&g_ic_mtx);
+            return 0;
+        }
+    }
+    return real_fn ? real_fn(ev_ptr) : 0;
+}
 int clipboard_write_time(void *a, void *b) { return 0; }
 
 int _camera_get_physical_property(void *a, void *b, void *c) { return -1; }
