@@ -152,7 +152,6 @@ public class LauncherActivity extends Activity {
         updateClock();
         mHandler.removeCallbacks(mClockTick);
         mHandler.postDelayed(mClockTick, 15000);
-        reloadApps();
     }
 
     protected void onPause() {
