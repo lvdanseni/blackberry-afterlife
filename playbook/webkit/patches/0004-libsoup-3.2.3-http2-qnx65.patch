@@ -1,0 +1,36 @@
+--- a/libsoup/http2/soup-client-message-io-http2.c	2024-11-24 19:39:07.000000000 -0500
++++ b/libsoup/http2/soup-client-message-io-http2.c	2026-12-11 16:33:10.298722390 -0500
+@@ -637,7 +637,7 @@
+                 /* If there is no error it is a graceful shutdown and
+                  * existing messages can be handled otherwise it is a fatal error */
+                 if ((error_code == 0 && (int32_t)data->stream_id > last_stream_id) ||
+-                     data->state < STATE_READ_DONE) {
++                     (error_code != 0 && data->state < STATE_READ_DONE)) {
+                         /* TODO: We can restart unfinished messages */
+                         set_http2_error_for_data (data, error_code);
+                 }
+@@ -665,7 +665,8 @@
+                                   frame->goaway.opaque_data ? (char *)frame->goaway.opaque_data : "");
+                         handle_goaway (io, frame->goaway.error_code, frame->goaway.last_stream_id);
+                         io->is_shutdown = TRUE;
+-                        soup_client_message_io_http2_terminate_session (io);
++                        if (frame->goaway.error_code != 0 || g_hash_table_size (io->messages) == 0)
++                                soup_client_message_io_http2_terminate_session (io);
+                         break;
+                 case NGHTTP2_WINDOW_UPDATE:
+                         h2_debug (io, NULL, "[RECV] WINDOW_UPDATE: increment=%d, total=%d", frame->window_update.window_size_increment,
+@@ -1335,10 +1336,13 @@
+         const char *authority_header = authority ? authority : host;
+ 
+         char *path_and_query;
++        const char *query = g_uri_get_query (uri);
+         if (soup_message_get_is_options_ping (msg))
+                 path_and_query = g_strdup ("*");
++        else if (query)
++                path_and_query = g_strdup_printf ("%s?%s", g_uri_get_path (uri), query);
+         else
+-                path_and_query = g_strdup_printf ("%s%c%s", g_uri_get_path (uri), g_uri_get_query (uri) ? '?' : '\0', g_uri_get_query (uri));
++                path_and_query = g_strdup (g_uri_get_path (uri));
+ 
+         const nghttp2_nv pseudo_headers[] = {
+                 MAKE_NV3 (":method", soup_message_get_method (msg), NGHTTP2_NV_FLAG_NO_COPY_VALUE),

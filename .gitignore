@@ -27,6 +27,12 @@ playbook/webkit/*
 !playbook/webkit/patches/
 !playbook/webkit/qnx-compat/
 !playbook/webkit/playbook-toolchain.cmake
+!playbook/webkit/playbook-meson.cross.in
+!playbook/webkit/pb-browser/
+playbook/webkit/pb-browser/*
+!playbook/webkit/pb-browser/*.c
+!playbook/webkit/pb-browser/*.h
+playbook/webkit/pb-browser/pb_trace.c
 
 # Copies of BlackBerry system files pulled off the device
 playbook/device-backups/

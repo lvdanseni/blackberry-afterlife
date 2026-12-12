@@ -26,8 +26,14 @@ EOF
 chmod 644 /accounts/1000/shared/misc/devmode.html
 print "sys.systemtray::settings://,appworld://" >> /pps/system/navigator/urls
 
-# 2. Update persistent default_dock and default_order (include Dev Mode + fast.com on Page 0)
-sed "s/,0$//" /tmp/dock > /var/etc/default_dock
+# 2. Update persistent default_dock and default_order (include Dev Mode + fast.com on Page 0;
+#    if PB Browser is installed, place it as slot 1 in the dock right before the stock Browser)
+PB_APP="com.local.pbbrowser.testEPbBrowserWpe2368ArmV7a"
+if [ -d "/apps/$PB_APP" ]; then
+    { echo "$PB_APP"; sed "s/,0$//" /tmp/dock; } > /var/etc/default_dock
+else
+    sed "s/,0$//" /tmp/dock > /var/etc/default_dock
+fi
 cp /tmp/core.all /var/etc/default_order
 echo "uri.nav.0001,0" >> /var/etc/default_order
 echo "uri.nav.0002,0" >> /var/etc/default_order
@@ -43,12 +49,21 @@ sleep 1
 
 # 4. Install saved navigator cache + 86x86 shortcut icons with exact apps:nto (89:0) ownership
 NAV=/accounts/1000/appdata/sys.navigator/data
-cp /tmp/dock "$NAV/dock"
+if [ -d "/apps/$PB_APP" ]; then
+    { echo "$PB_APP,0"; cat /tmp/dock; } > "$NAV/dock"
+else
+    cp /tmp/dock "$NAV/dock"
+fi
 cp /tmp/core.all "$NAV/core.all"
 echo "uri.nav.0001,0" >> "$NAV/core.all"
 echo "uri.nav.0002,0" >> "$NAV/core.all"
 cp /tmp/catstate "$NAV/catstate"
-cp /tmp/userapps "$NAV/userapps"
+{
+    cat /tmp/userapps
+    echo "uri.nav.0001"
+    echo "uri.nav.0002"
+    [ -d "/apps/$PB_APP" ] && echo "$PB_APP" || true
+} | sort -u > "$NAV/userapps"
 cp /tmp/devmode-icon-86.png "$NAV/uri.nav.0001.png"
 cp /tmp/fast-icon-86.png "$NAV/uri.nav.0002.png"
 chown 89:0 "$NAV/dock" "$NAV/core.all" "$NAV/catstate" "$NAV/userapps" "$NAV/uri.nav.0001.png" "$NAV/uri.nav.0002.png"
@@ -103,14 +118,17 @@ stock_urls = [
     "http://google.com",
     "http://bing.com",
     "http://blackberry.com",
+    "https://html5test.com",
 ]
 con.executemany("DELETE FROM bookmarks WHERE url = ?", [(u,) for u in stock_urls])
 
 for url, title in [
     ("https://www.google.com", "Google"),
+    ("https://duckduckgo.com", "DuckDuckGo"),
     ("https://fast.com", "fast.com"),
     ("https://www.howsmyssl.com", "How's My SSL?"),
     ("https://en.wikipedia.org", "Wikipedia"),
+    ("https://browserbench.org", "BrowserBench"),
 ]:
     con.execute(
         "INSERT OR IGNORE INTO bookmarks (url, title, lastVisit, visitCount) VALUES (?, ?, 0, 1)",

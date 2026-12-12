@@ -1,0 +1,1362 @@
+diff --git i/Source/JavaScriptCore/assembler/ARMv7Assembler.h w/Source/JavaScriptCore/assembler/ARMv7Assembler.h
+index 01ff8b7b..679a42eb 100644
+--- i/Source/JavaScriptCore/assembler/ARMv7Assembler.h
++++ w/Source/JavaScriptCore/assembler/ARMv7Assembler.h
+@@ -35,6 +35,9 @@
+ #include <wtf/Assertions.h>
+ #include <wtf/Vector.h>
+ #include <stdint.h>
++#if OS(QNX)
++#include <sys/mman.h>
++#endif
+ 
+ namespace JSC {
+ 
+@@ -2507,6 +2510,8 @@ public:
+             linuxPageFlush(current, current + page);
+ 
+         linuxPageFlush(current, end);
++#elif OS(QNX)
++        msync(code, size, MS_SYNC | MS_INVALIDATE_ICACHE);
+ #else
+ #error "The cacheFlush support is missing on this platform."
+ #endif
+diff --git i/Source/JavaScriptCore/offlineasm/arm.rb w/Source/JavaScriptCore/offlineasm/arm.rb
+index 9c548a3c..1c59515b 100644
+--- i/Source/JavaScriptCore/offlineasm/arm.rb
++++ w/Source/JavaScriptCore/offlineasm/arm.rb
+@@ -702,8 +702,8 @@ class Instruction
+             $asm.puts "add #{operands[1].armOperand}, pc"
+             $asm.puts "ldr #{operands[1].armOperand}, [#{operands[1].armOperand}]"
+ 
+-            # On Linux, use ELF GOT relocation specifiers.
+-            $asm.putStr("#elif OS(LINUX)")
++            # On Linux and QNX, use ELF GOT relocation specifiers.
++            $asm.putStr("#elif OS(LINUX) || OS(QNX)")
+             gotLabel = Assembler.localLabelReference("offlineasm_arm_got_#{uid}")
+             offsetLabel = Assembler.localLabelReference("offlineasm_arm_got_offset_#{uid}")
+ 
+@@ -732,7 +732,7 @@ class Instruction
+                 $asm.puts ".text"
+                 $asm.puts ".align 4"
+ 
+-                $asm.putStr("#elif OS(LINUX)")
++                $asm.putStr("#elif OS(LINUX) || OS(QNX)")
+                 $asm.puts "#{gotLabel}:"
+                 $asm.puts ".word _GLOBAL_OFFSET_TABLE_-(#{offsetLabel}+#{offset})"
+                 $asm.puts ".word #{labelRef.asmLabel}(GOT)"
+diff --git i/Source/WTF/wtf/InlineASM.h w/Source/WTF/wtf/InlineASM.h
+index 8379a696..7d7c35ba 100644
+--- i/Source/WTF/wtf/InlineASM.h
++++ w/Source/WTF/wtf/InlineASM.h
+@@ -70,7 +70,8 @@
+     || OS(FUCHSIA)             \
+     || OS(OPENBSD)             \
+     || OS(HPUX)                \
+-    || OS(NETBSD)
++    || OS(NETBSD)              \
++    || OS(QNX)
+     // ELF platform
+ #define HIDE_SYMBOL(name) ".hidden " #name
+ #else
+@@ -88,6 +89,7 @@
+     || OS(OPENBSD)             \
+     || OS(HURD)                \
+     || OS(NETBSD)              \
++    || OS(QNX)                 \
+     || COMPILER(MINGW)
+     // GNU as-compatible syntax.
+ #define LOCAL_LABEL_STRING(name) ".L" #name
+diff --git i/Source/WTF/wtf/MemoryPressureHandler.cpp w/Source/WTF/wtf/MemoryPressureHandler.cpp
+index 4b0552e0..3a055bf4 100644
+--- i/Source/WTF/wtf/MemoryPressureHandler.cpp
++++ w/Source/WTF/wtf/MemoryPressureHandler.cpp
+@@ -56,7 +56,7 @@ MemoryPressureHandler& MemoryPressureHandler::singleton()
+ }
+ 
+ MemoryPressureHandler::MemoryPressureHandler()
+-#if OS(LINUX) || OS(FREEBSD)
++#if OS(LINUX) || OS(FREEBSD) || OS(QNX)
+     : m_holdOffTimer(RunLoop::main(), this, &MemoryPressureHandler::holdOffTimerFired)
+ #elif OS(WINDOWS)
+     : m_windowsMeasurementTimer(RunLoop::main(), this, &MemoryPressureHandler::windowsMeasurementTimerFired)
+diff --git i/Source/WTF/wtf/MemoryPressureHandler.h w/Source/WTF/wtf/MemoryPressureHandler.h
+index a14c74eb..d345d44e 100644
+--- i/Source/WTF/wtf/MemoryPressureHandler.h
++++ w/Source/WTF/wtf/MemoryPressureHandler.h
+@@ -81,7 +81,7 @@ public:
+ 
+     WTF_EXPORT_PRIVATE void setShouldUsePeriodicMemoryMonitor(bool);
+ 
+-#if OS(LINUX) || OS(FREEBSD)
++#if OS(LINUX) || OS(FREEBSD) || OS(QNX)
+     WTF_EXPORT_PRIVATE void triggerMemoryPressureEvent(bool isCritical);
+ #endif
+ 
+@@ -277,7 +277,7 @@ private:
+     Win32Handle m_lowMemoryHandle;
+ #endif
+ 
+-#if OS(LINUX) || OS(FREEBSD)
++#if OS(LINUX) || OS(FREEBSD) || OS(QNX)
+     RunLoop::Timer<MemoryPressureHandler> m_holdOffTimer;
+     void holdOffTimerFired();
+ #endif
+diff --git i/Source/WTF/wtf/PlatformEnable.h w/Source/WTF/wtf/PlatformEnable.h
+index f541ff99..b6f3eb38 100644
+--- i/Source/WTF/wtf/PlatformEnable.h
++++ w/Source/WTF/wtf/PlatformEnable.h
+@@ -591,8 +591,8 @@
+ #define ENABLE_WEBASSEMBLY 0
+ #undef ENABLE_WEBASSEMBLY_B3JIT
+ #define ENABLE_WEBASSEMBLY_B3JIT 0
+-#if (CPU(ARM_THUMB2) || CPU(MIPS)) && OS(LINUX)
+-/* On ARMv7 and MIPS on Linux the JIT is enabled unless explicitly disabled. */
++#if (CPU(ARM_THUMB2) || CPU(MIPS)) && (OS(LINUX) || OS(QNX))
++/* On ARMv7 and MIPS on Linux/QNX the JIT is enabled unless explicitly disabled. */
+ #if !defined(ENABLE_JIT)
+ #define ENABLE_JIT 1
+ #endif
+@@ -648,8 +648,8 @@
+ #define ENABLE_DFG_JIT 1
+ #endif
+ 
+-/* Enable the DFG JIT on ARMv7.  Only tested on iOS, Linux, and FreeBSD. */
+-#if (CPU(ARM_THUMB2) || CPU(ARM64)) && (OS(DARWIN) || OS(LINUX) || OS(FREEBSD))
++/* Enable the DFG JIT on ARMv7.  Only tested on iOS, Linux, FreeBSD, and QNX. */
++#if (CPU(ARM_THUMB2) || CPU(ARM64)) && (OS(DARWIN) || OS(LINUX) || OS(FREEBSD) || OS(QNX))
+ #define ENABLE_DFG_JIT 1
+ #endif
+ 
+diff --git i/Source/WTF/wtf/StackBounds.cpp w/Source/WTF/wtf/StackBounds.cpp
+index 824c1f3e..e57a3e88 100644
+--- i/Source/WTF/wtf/StackBounds.cpp
++++ w/Source/WTF/wtf/StackBounds.cpp
+@@ -22,7 +22,11 @@
+ #include <wtf/StackBounds.h>
+ 
+ #if OS(QNX)
++#include <devctl.h>
++#include <fcntl.h>
++#include <sys/procfs.h>
+ #include <sys/storage.h>
++#include <unistd.h>
+ #endif
+ 
+ #if OS(DARWIN)
+@@ -94,14 +98,29 @@ StackBounds StackBounds::newThreadStackBounds(PlatformThreadHandle thread)
+ 
+ StackBounds StackBounds::newThreadStackBounds(PlatformThreadHandle thread)
+ {
+-    // QNX has no pthread_getattr_np. Only the current thread asks for its own bounds:
+-    // its thread local storage sits at the top of its stack and records the stack base.
+-    RELEASE_ASSERT(thread == pthread_self());
+-    UNUSED_PARAM(thread);
+-    struct _thread_local_storage* tls = __tls();
+-    void* origin = tls;
+-    void* bound = tls->__stackaddr;
+-    return StackBounds { origin, bound };
++    if (thread == pthread_self()) {
++        struct _thread_local_storage* tls = __tls();
++        void* origin = tls;
++        void* bound = tls->__stackaddr;
++        return StackBounds { origin, bound };
++    }
++
++    int fd = open("/proc/self/as", O_RDONLY);
++    if (fd >= 0) {
++        procfs_status status;
++        memset(&status, 0, sizeof(status));
++        status.tid = thread;
++        int rc = devctl(fd, DCMD_PROC_TIDSTATUS, &status, sizeof(status), nullptr);
++        close(fd);
++        if (rc == EOK && status.stkbase && status.stksize) {
++            void* bound = reinterpret_cast<void*>(static_cast<uintptr_t>(status.stkbase));
++            void* origin = (status.tls > status.stkbase)
++                ? reinterpret_cast<void*>(static_cast<uintptr_t>(status.tls))
++                : static_cast<char*>(bound) + status.stksize;
++            return StackBounds { origin, bound };
++        }
++    }
++    return StackBounds { };
+ }
+ 
+ #else // !OS(OPENBSD) && !OS(QNX)
+diff --git i/Source/WTF/wtf/WordLock.cpp w/Source/WTF/wtf/WordLock.cpp
+index 38d9551d..3e7357bc 100644
+--- i/Source/WTF/wtf/WordLock.cpp
++++ w/Source/WTF/wtf/WordLock.cpp
+@@ -28,6 +28,9 @@
+ 
+ #include <condition_variable>
+ #include <mutex>
++#if OS(QNX)
++#include <pthread.h>
++#endif
+ #include <wtf/Threading.h>
+ 
+ namespace WTF {
+@@ -47,8 +50,26 @@ namespace {
+ struct ThreadData {
+     // The parking mechanism.
+     bool shouldPark { false };
++#if OS(QNX)
++    // GCC 9 std::mutex uses PTHREAD_MUTEX_INITIALIZER with a trivial destructor,
++    // which leaks QNX kernel sync objects when stack-allocated ThreadData is
++    // reused at the same address. Always init and destroy pthread primitives.
++    pthread_mutex_t parkingLock;
++    pthread_cond_t parkingCondition;
++    ThreadData()
++    {
++        pthread_mutex_init(&parkingLock, nullptr);
++        pthread_cond_init(&parkingCondition, nullptr);
++    }
++    ~ThreadData()
++    {
++        pthread_cond_destroy(&parkingCondition);
++        pthread_mutex_destroy(&parkingLock);
++    }
++#else
+     std::mutex parkingLock;
+     std::condition_variable parkingCondition;
++#endif
+ 
+     // The queue node.
+     ThreadData* nextInQueue { nullptr };
+@@ -142,11 +163,18 @@ NEVER_INLINE void WordLock::lockSlow()
+         // cleared as soon as the queue lock was released above, but it will happen while the
+         // releasing thread holds me's parkingLock.
+ 
++#if OS(QNX)
++        pthread_mutex_lock(&me.parkingLock);
++        while (me.shouldPark)
++            pthread_cond_wait(&me.parkingCondition, &me.parkingLock);
++        pthread_mutex_unlock(&me.parkingLock);
++#else
+         {
+             std::unique_lock<std::mutex> locker(me.parkingLock);
+             while (me.shouldPark)
+                 me.parkingCondition.wait(locker);
+         }
++#endif
+ 
+         ASSERT(!me.shouldPark);
+         ASSERT(!me.nextInQueue);
+@@ -232,6 +260,12 @@ NEVER_INLINE void WordLock::unlockSlow()
+ 
+     // We do this carefully because this may run either before or during the parkingLock critical
+     // section in lockSlow().
++#if OS(QNX)
++    pthread_mutex_lock(&queueHead->parkingLock);
++    queueHead->shouldPark = false;
++    pthread_cond_signal(&queueHead->parkingCondition);
++    pthread_mutex_unlock(&queueHead->parkingLock);
++#else
+     {
+         // Be sure to hold the lock across our call to notify_one() because a spurious wakeup could
+         // cause the thread at the head of the queue to exit and delete queueHead.
+@@ -242,6 +276,7 @@ NEVER_INLINE void WordLock::unlockSlow()
+         // waiting is queueHead.
+         queueHead->parkingCondition.notify_one();
+     }
++#endif
+ 
+     // The old queue head can now contend for the lock again. We're done!
+ }
+diff --git i/Source/WTF/wtf/linux/RealTimeThreads.cpp w/Source/WTF/wtf/linux/RealTimeThreads.cpp
+index 48e38b35..9cf4c4b1 100644
+--- i/Source/WTF/wtf/linux/RealTimeThreads.cpp
++++ w/Source/WTF/wtf/linux/RealTimeThreads.cpp
+@@ -119,6 +119,7 @@ void RealTimeThreads::setEnabled(bool enabled)
+ 
+ void RealTimeThreads::promoteThreadToRealTime(const Thread& thread)
+ {
++#if OS(LINUX)
+     ASSERT(isMainThread());
+ 
+     struct sched_param param;
+@@ -131,14 +132,21 @@ void RealTimeThreads::promoteThreadToRealTime(const Thread& thread)
+         LOG_ERROR("Failed to set thread %d as real time: %s", thread.id(), safeStrerror(error).data());
+ #endif
+     }
++#else
++    UNUSED_PARAM(thread);
++#endif
+ }
+ 
+ void RealTimeThreads::demoteThreadFromRealTime(const Thread& thread)
+ {
++#if OS(LINUX)
+     ASSERT(isMainThread());
+ 
+     struct sched_param param = { 0 };
+     sched_setscheduler(thread.id(), SCHED_OTHER | SCHED_RESET_ON_FORK, &param);
++#else
++    UNUSED_PARAM(thread);
++#endif
+ }
+ 
+ void RealTimeThreads::demoteAllThreadsFromRealTime()
+diff --git i/Source/WTF/wtf/unix/MemoryPressureHandlerUnix.cpp w/Source/WTF/wtf/unix/MemoryPressureHandlerUnix.cpp
+index 85a3ea06..f040f570 100644
+--- i/Source/WTF/wtf/unix/MemoryPressureHandlerUnix.cpp
++++ w/Source/WTF/wtf/unix/MemoryPressureHandlerUnix.cpp
+@@ -41,6 +41,8 @@
+ #include <sys/sysctl.h>
+ #include <sys/types.h>
+ #include <sys/user.h>
++#elif OS(QNX)
++#include <sys/stat.h>
+ #endif
+ 
+ namespace WTF {
+@@ -127,6 +129,11 @@ static size_t processMemoryUsage()
+         return 0;
+ 
+     return static_cast<size_t>(info.ki_rssize - info.ki_tsize) * pageSize;
++#elif OS(QNX)
++    struct stat st;
++    if (stat("/proc/self/as", &st) == 0 && st.st_size > 0)
++        return static_cast<size_t>(st.st_size);
++    return 0;
+ #else
+ #error "Missing a platform specific way of determining the memory usage"
+ #endif
+diff --git i/Source/WebCore/Modules/fetch/FetchBodyConsumer.cpp w/Source/WebCore/Modules/fetch/FetchBodyConsumer.cpp
+index 6cdf568e..1188d23e 100644
+--- i/Source/WebCore/Modules/fetch/FetchBodyConsumer.cpp
++++ w/Source/WebCore/Modules/fetch/FetchBodyConsumer.cpp
+@@ -40,6 +40,23 @@
+ #include <wtf/StringExtras.h>
+ #include <wtf/URLParser.h>
+ 
++#if OS(QNX)
++static const void* memmem(const void* haystack, size_t haystackLen, const void* needle, size_t needleLen)
++{
++    if (!needleLen)
++        return haystack;
++    if (needleLen > haystackLen)
++        return nullptr;
++    const uint8_t* h = static_cast<const uint8_t*>(haystack);
++    const uint8_t* n = static_cast<const uint8_t*>(needle);
++    for (size_t i = 0; i <= haystackLen - needleLen; ++i) {
++        if (h[i] == n[0] && !memcmp(h + i, n, needleLen))
++            return h + i;
++    }
++    return nullptr;
++}
++#endif
++
+ namespace WebCore {
+ 
+ static inline Ref<Blob> blobFromData(ScriptExecutionContext* context, Vector<uint8_t>&& data, const String& contentType)
+diff --git i/Source/WebCore/Modules/websockets/WebSocketHandshake.cpp w/Source/WebCore/Modules/websockets/WebSocketHandshake.cpp
+index c4538b98..ac6bbc6c 100644
+--- i/Source/WebCore/Modules/websockets/WebSocketHandshake.cpp
++++ w/Source/WebCore/Modules/websockets/WebSocketHandshake.cpp
+@@ -59,6 +59,23 @@
+ #include <wtf/text/WTFString.h>
+ #include <wtf/unicode/CharacterNames.h>
+ 
++#if OS(QNX)
++static const void* memmem(const void* haystack, size_t haystackLen, const void* needle, size_t needleLen)
++{
++    if (!needleLen)
++        return haystack;
++    if (needleLen > haystackLen)
++        return nullptr;
++    const uint8_t* h = static_cast<const uint8_t*>(haystack);
++    const uint8_t* n = static_cast<const uint8_t*>(needle);
++    for (size_t i = 0; i <= haystackLen - needleLen; ++i) {
++        if (h[i] == n[0] && !memcmp(h + i, n, needleLen))
++            return h + i;
++    }
++    return nullptr;
++}
++#endif
++
+ namespace WebCore {
+ 
+ static String resourceName(const URL& url)
+diff --git i/Source/WebCore/platform/graphics/freetype/FontCacheFreeType.cpp w/Source/WebCore/platform/graphics/freetype/FontCacheFreeType.cpp
+index 661ded74..a1781105 100644
+--- i/Source/WebCore/platform/graphics/freetype/FontCacheFreeType.cpp
++++ w/Source/WebCore/platform/graphics/freetype/FontCacheFreeType.cpp
+@@ -36,6 +36,9 @@
+ #include <cairo-ft.h>
+ #include <cairo.h>
+ #include <fontconfig/fcfreetype.h>
++#ifndef FC_FONT_FEATURES
++#define FC_FONT_FEATURES "fontfeatures"
++#endif
+ #include <wtf/Assertions.h>
+ #include <wtf/HashFunctions.h>
+ #include <wtf/HashMap.h>
+diff --git i/Source/WebCore/platform/graphics/freetype/FontCustomPlatformDataFreeType.cpp w/Source/WebCore/platform/graphics/freetype/FontCustomPlatformDataFreeType.cpp
+index 2b443fbb..dbb739b4 100644
+--- i/Source/WebCore/platform/graphics/freetype/FontCustomPlatformDataFreeType.cpp
++++ w/Source/WebCore/platform/graphics/freetype/FontCustomPlatformDataFreeType.cpp
+@@ -34,6 +34,10 @@
+ #include FT_MODULE_H
+ #include <mutex>
+ 
++#ifndef FC_FONT_FEATURES
++#define FC_FONT_FEATURES "fontfeatures"
++#endif
++
+ namespace WebCore {
+ 
+ static void releaseCustomFontData(void* data)
+diff --git i/Source/WebCore/platform/graphics/harfbuzz/ComplexTextControllerHarfBuzz.cpp w/Source/WebCore/platform/graphics/harfbuzz/ComplexTextControllerHarfBuzz.cpp
+index aade8a6f..bf4bf612 100644
+--- i/Source/WebCore/platform/graphics/harfbuzz/ComplexTextControllerHarfBuzz.cpp
++++ w/Source/WebCore/platform/graphics/harfbuzz/ComplexTextControllerHarfBuzz.cpp
+@@ -35,6 +35,10 @@
+ #include <hb-icu.h>
+ #include <hb-ot.h>
+ 
++#ifndef FC_FONT_FEATURES
++#define FC_FONT_FEATURES "fontfeatures"
++#endif
++
+ #if ENABLE(VARIATION_FONTS)
+ #include FT_MULTIPLE_MASTERS_H
+ #endif
+diff --git i/Source/WebCore/platform/graphics/libwpe/PlatformDisplayLibWPE.cpp w/Source/WebCore/platform/graphics/libwpe/PlatformDisplayLibWPE.cpp
+index 09867e35..7c094fd0 100644
+--- i/Source/WebCore/platform/graphics/libwpe/PlatformDisplayLibWPE.cpp
++++ w/Source/WebCore/platform/graphics/libwpe/PlatformDisplayLibWPE.cpp
+@@ -96,7 +96,7 @@ bool PlatformDisplayLibWPE::initialize(int hostFd)
+             }();
+ 
+         if (getPlatformDisplay)
+-            m_eglDisplay = getPlatformDisplay(eglPlatform, eglNativeDisplay, nullptr);
++            m_eglDisplay = getPlatformDisplay(eglPlatform, reinterpret_cast<void*>(static_cast<intptr_t>(eglNativeDisplay)), nullptr);
+     }
+ #endif
+ 
+diff --git i/Source/WebCore/platform/network/DNS.h w/Source/WebCore/platform/network/DNS.h
+index 787be0d0..8fe770b2 100644
+--- i/Source/WebCore/platform/network/DNS.h
++++ w/Source/WebCore/platform/network/DNS.h
+@@ -33,6 +33,7 @@
+ #include <winsock2.h>
+ #include <ws2tcpip.h>
+ #else
++#include <sys/socket.h>
+ #include <netinet/in.h>
+ #endif
+ 
+diff --git i/Source/WebCore/platform/sql/SQLiteDatabase.cpp w/Source/WebCore/platform/sql/SQLiteDatabase.cpp
+index 018a58e1..e8418ab3 100644
+--- i/Source/WebCore/platform/sql/SQLiteDatabase.cpp
++++ w/Source/WebCore/platform/sql/SQLiteDatabase.cpp
+@@ -169,6 +169,10 @@ bool SQLiteDatabase::open(const String& filename, OpenMode openMode)
+     return isOpen();
+ }
+ 
++#ifndef SQLITE_CHECKPOINT_TRUNCATE
++#define SQLITE_CHECKPOINT_TRUNCATE SQLITE_CHECKPOINT_RESTART
++#endif
++
+ static int walAutomaticTruncationHook(void* context, sqlite3* db, const char* dbName, int walPageCount)
+ {
+     UNUSED_PARAM(context);
+@@ -687,7 +691,11 @@ void SQLiteDatabase::releaseMemory()
+     if (!m_db)
+         return;
+ 
++#if SQLITE_VERSION_NUMBER >= 3007010
+     sqlite3_db_release_memory(m_db);
++#else
++    sqlite3_release_memory(INT_MAX);
++#endif
+ }
+ 
+ static Expected<sqlite3_stmt*, int> constructAndPrepareStatement(SQLiteDatabase& database, const char* query, size_t queryLength)
+diff --git i/Source/WebCore/platform/sql/SQLiteStatement.cpp w/Source/WebCore/platform/sql/SQLiteStatement.cpp
+index 725590c6..9b48a35c 100644
+--- i/Source/WebCore/platform/sql/SQLiteStatement.cpp
++++ w/Source/WebCore/platform/sql/SQLiteStatement.cpp
+@@ -316,7 +316,11 @@ Span<const uint8_t> SQLiteStatement::columnBlobAsSpan(int col)
+ 
+ bool SQLiteStatement::hasStartedStepping()
+ {
++#if SQLITE_VERSION_NUMBER >= 3007010
+     return sqlite3_stmt_busy(m_statement);
++#else
++    return false;
++#endif
+ }
+ 
+ bool SQLiteStatement::isReadOnly()
+diff --git i/Source/WebCore/rendering/shapes/ShapeOutsideInfo.cpp w/Source/WebCore/rendering/shapes/ShapeOutsideInfo.cpp
+index c1b8c4a3..0015076b 100644
+--- i/Source/WebCore/rendering/shapes/ShapeOutsideInfo.cpp
++++ w/Source/WebCore/rendering/shapes/ShapeOutsideInfo.cpp
+@@ -172,7 +172,7 @@ const Shape& ShapeOutsideInfo::computedShape() const
+     WritingMode writingMode = containingBlockStyle.writingMode();
+     auto margin = [&] {
+         auto shapeMargin = floatValueForLength(m_renderer.style().shapeMargin(), m_renderer.containingBlock() ? m_renderer.containingBlock()->contentWidth() : 0_lu);
+-        return isnan(shapeMargin) ? 0.0f : shapeMargin;
++        return std::isnan(shapeMargin) ? 0.0f : shapeMargin;
+     }();
+     float shapeImageThreshold = style.shapeImageThreshold();
+     const ShapeValue& shapeValue = *style.shapeOutside();
+diff --git i/Source/WebKit/Platform/IPC/unix/ConnectionUnix.cpp w/Source/WebKit/Platform/IPC/unix/ConnectionUnix.cpp
+index 746f3f6f..0da2052e 100644
+--- i/Source/WebKit/Platform/IPC/unix/ConnectionUnix.cpp
++++ w/Source/WebKit/Platform/IPC/unix/ConnectionUnix.cpp
+@@ -45,13 +45,29 @@
+ #include <gio/gio.h>
+ #endif
+ 
++#if defined(__QNXNTO__)
++#include <atomic>
++#include <map>
++#include <string>
++#include <sys/iomgr.h>
++#include <sys/stat.h>
++#include <sys/un.h>
++#include <wtf/Lock.h>
++
++namespace WebKit {
++bool qnxLookupShmPath(int fd, char* outPath, size_t outCap, bool* outOneShot);
++void qnxForgetShmPath(int fd);
++}
++#endif
++
+ #if OS(DARWIN)
+ #define MSG_NOSIGNAL 0
+ #endif
+ 
+-// Although it's available on Darwin, SOCK_SEQPACKET seems to work differently
+-// than in traditional Unix so fallback to STREAM on that platform.
+-#if defined(SOCK_SEQPACKET) && !OS(DARWIN)
++// Although it's available on Darwin and QNX headers, SOCK_SEQPACKET is not
++// supported for AF_UNIX socketpair on QNX 6.5 (and works differently on Darwin),
++// so fallback to SOCK_STREAM on those platforms.
++#if defined(SOCK_SEQPACKET) && !OS(DARWIN) && !defined(__QNXNTO__)
+ #define SOCKET_TYPE SOCK_SEQPACKET
+ #else
+ #if USE(GLIB)
+@@ -63,8 +79,136 @@
+ 
+ namespace IPC {
+ 
++#if defined(__QNXNTO__)
++static const size_t messageMaxSize = 16384;
++static const size_t attachmentMaxAmount = 64;
++
++static Lock s_qnxIpcLock;
++static std::map<int, std::string>& qnxListeningFds()
++{
++    static NeverDestroyed<std::map<int, std::string>> m;
++    return m.get();
++}
++static std::map<const Connection*, std::string>& qnxAcceptingConns()
++{
++    static NeverDestroyed<std::map<const Connection*, std::string>> m;
++    return m.get();
++}
++
++static bool qnxIsAccepting(const Connection* conn)
++{
++    Locker locker { s_qnxIpcLock };
++    return qnxAcceptingConns().find(conn) != qnxAcceptingConns().end();
++}
++
++static void qnxCleanupAccepting(const Connection* conn)
++{
++    std::string sockPath;
++    {
++        Locker locker { s_qnxIpcLock };
++        auto it = qnxAcceptingConns().find(conn);
++        if (it != qnxAcceptingConns().end()) {
++            sockPath = it->second;
++            qnxAcceptingConns().erase(it);
++        }
++    }
++    if (!sockPath.empty())
++        unlink(sockPath.c_str());
++}
++
++static void qnxTuneSocketBuffers(int fd)
++{
++    int sz = 65536;
++    setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sz, sizeof(sz));
++    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sz, sizeof(sz));
++}
++
++static const char* qnxIpcTmpDir()
++{
++    const char* d = getenv("TMPDIR");
++    if (!d || !d[0] || strlen(d) > 80)
++        d = getenv("XDG_RUNTIME_DIR");
++    if (!d || !d[0] || strlen(d) > 80)
++        d = "/var/tmp";
++    return d;
++}
++
++Connection::SocketPair qnxCreateIPCConnectionPair()
++{
++    static std::atomic<uint32_t> s_seq { 0 };
++    uint32_t seq = ++s_seq;
++    pid_t pid = getpid();
++    const char* dir = qnxIpcTmpDir();
++
++    char sockPath[104];
++    char tokPath[128];
++    snprintf(sockPath, sizeof(sockPath), "%s/w%ld_%u.s", dir, static_cast<long>(pid), seq);
++    snprintf(tokPath, sizeof(tokPath), "%s/w%ld_%u.k", dir, static_cast<long>(pid), seq);
++    unlink(sockPath);
++    unlink(tokPath);
++
++    int ls = socket(AF_UNIX, SOCK_STREAM, 0);
++    RELEASE_ASSERT(ls != -1);
++    setCloseOnExec(ls);
++    qnxTuneSocketBuffers(ls);
++
++    struct sockaddr_un sa;
++    memset(&sa, 0, sizeof(sa));
++    sa.sun_family = AF_UNIX;
++    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", sockPath);
++    RELEASE_ASSERT(bind(ls, reinterpret_cast<struct sockaddr*>(&sa), sizeof(sa)) == 0);
++    RELEASE_ASSERT(listen(ls, 1) == 0);
++
++    int tw = open(tokPath, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
++    RELEASE_ASSERT(tw != -1);
++    size_t plen = strlen(sockPath) + 1;
++    ssize_t wn = write(tw, sockPath, plen);
++    RELEASE_ASSERT(wn == static_cast<ssize_t>(plen));
++    closeWithRetry(tw);
++
++    int tr = open(tokPath, O_RDONLY | O_CLOEXEC);
++    RELEASE_ASSERT(tr != -1);
++
++    {
++        Locker locker { s_qnxIpcLock };
++        qnxListeningFds()[ls] = sockPath;
++    }
++    return Connection::SocketPair { ls, tr };
++}
++
++extern "C" void qnx_create_ipc_connection_pair(int* outServer, int* outClient)
++{
++    auto pair = qnxCreateIPCConnectionPair();
++    *outServer = pair.server;
++    *outClient = pair.client;
++}
++
++static bool qnxResolveFdToPath(int fd, char* outPath, size_t outCap, bool* outOneShot)
++{
++    if (outOneShot)
++        *outOneShot = false;
++    if (WebKit::qnxLookupShmPath(fd, outPath, outCap, outOneShot))
++        return true;
++
++    struct _fdinfo fi;
++    memset(&fi, 0, sizeof(fi));
++    outPath[0] = '\0';
++    if (iofdinfo(fd, _FDINFO_FLAG_LOCALPATH, &fi, outPath, static_cast<int>(outCap)) > 0 && outPath[0])
++        return true;
++
++    struct stat st;
++    if (fstat(fd, &st) == 0 && S_ISCHR(st.st_mode)) {
++        snprintf(outPath, outCap, "/dev/null");
++        return true;
++    }
++
++    WTFLogAlways("QNX IPC: cannot resolve path for attachment fd %d (errno=%d)", fd, errno);
++    return false;
++}
++#else
+ static const size_t messageMaxSize = 4096;
+ static const size_t attachmentMaxAmount = 254;
++#endif
+ 
+ class AttachmentInfo {
+     WTF_MAKE_FAST_ALLOCATED;
+@@ -102,17 +246,81 @@ public:
+     void setNull() { m_isNull = true; }
+     bool isNull() const { return m_isNull; }
+ 
++#if defined(__QNXNTO__)
++    void setPath(const char* path, bool oneShotUnlink)
++    {
++        snprintf(m_path, sizeof(m_path), "%s", path ? path : "");
++        m_oneShotUnlink = oneShotUnlink ? 1 : 0;
++    }
++    const char* path() const { return m_path; }
++    bool isOneShotUnlink() const { return m_oneShotUnlink != 0; }
++#endif
++
+ private:
+     // The AttachmentInfo will be copied using memcpy, so all members must be trivially copyable.
+     Attachment::Type m_type;
+     bool m_isNull;
+     size_t m_size;
++#if defined(__QNXNTO__)
++    uint8_t m_oneShotUnlink;
++    char m_path[128];
++#endif
+ };
+ 
+ static_assert(sizeof(MessageInfo) + sizeof(AttachmentInfo) * attachmentMaxAmount <= messageMaxSize, "messageMaxSize is too small.");
+ 
+ void Connection::platformInitialize(Identifier identifier)
+ {
++#if defined(__QNXNTO__)
++    bool isListening = false;
++    std::string listenPath;
++    {
++        Locker locker { s_qnxIpcLock };
++        auto it = qnxListeningFds().find(identifier);
++        if (it != qnxListeningFds().end()) {
++            isListening = true;
++            listenPath = it->second;
++            qnxListeningFds().erase(it);
++            qnxAcceptingConns()[this] = listenPath;
++        }
++    }
++    if (!isListening && identifier >= 0) {
++        struct stat st;
++        if (fstat(identifier, &st) == 0 && S_ISREG(st.st_mode)) {
++            char sockPath[104] = { 0 };
++            ssize_t rn = pread(identifier, sockPath, sizeof(sockPath) - 1, 0);
++            char tokPath[128] = { 0 };
++            struct _fdinfo fi;
++            memset(&fi, 0, sizeof(fi));
++            bool hasTokPath = (iofdinfo(identifier, _FDINFO_FLAG_LOCALPATH, &fi, tokPath, sizeof(tokPath)) > 0 && tokPath[0]);
++            closeWithRetry(identifier);
++            if (hasTokPath)
++                unlink(tokPath);
++            if (rn > 0 && sockPath[0]) {
++                int sock = socket(AF_UNIX, SOCK_STREAM, 0);
++                RELEASE_ASSERT(sock != -1);
++                setCloseOnExec(sock);
++                qnxTuneSocketBuffers(sock);
++                struct sockaddr_un sa;
++                memset(&sa, 0, sizeof(sa));
++                sa.sun_family = AF_UNIX;
++                snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", sockPath);
++                int rc;
++                do {
++                    rc = connect(sock, reinterpret_cast<struct sockaddr*>(&sa), sizeof(sa));
++                } while (rc == -1 && errno == EINTR);
++                if (rc != 0)
++                    WTFLogAlways("QNX IPC: connect(%s) failed: %s", sockPath, safeStrerror(errno).data());
++                identifier = sock;
++            } else {
++                WTFLogAlways("QNX IPC: invalid socket token file");
++                identifier = -1;
++            }
++        } else {
++            qnxTuneSocketBuffers(identifier);
++        }
++    }
++#endif
+     m_socketDescriptor = identifier;
+ #if USE(GLIB)
+     m_socket = adoptGRef(g_socket_new_from_fd(m_socketDescriptor, nullptr));
+@@ -123,6 +331,9 @@ void Connection::platformInitialize(Identifier identifier)
+ 
+ void Connection::platformInvalidate()
+ {
++#if defined(__QNXNTO__)
++    qnxCleanupAccepting(this);
++#endif
+ #if USE(GLIB)
+     // In the GLib platform the socket descriptor is owned by GSocket.
+     m_socket = nullptr;
+@@ -198,17 +409,43 @@ bool Connection::processMessage()
+     RefPtr<WebKit::SharedMemory> oolMessageBody;
+ 
+     size_t fdIndex = 0;
++#if defined(__QNXNTO__)
++    (void)fdIndex;
++    auto openQnxAttachmentFd = [](const AttachmentInfo& info, bool writable) -> int {
++        const char* p = info.path();
++        if (!p || !p[0])
++            return -1;
++        int fd = ::open(p, (writable ? O_RDWR : O_RDONLY) | O_CLOEXEC);
++        if (fd == -1 && writable)
++            fd = ::open(p, O_RDONLY | O_CLOEXEC);
++        if (fd == -1)
++            WTFLogAlways("QNX IPC: open(%s) failed: %s", p, safeStrerror(errno).data());
++        if (info.isOneShotUnlink())
++            unlink(p);
++        return fd;
++    };
++#endif
+     for (size_t i = 0; i < attachmentCount; ++i) {
+         int fd = -1;
+         switch (attachmentInfo[i].type()) {
+         case Attachment::MappedMemoryType:
+-            if (!attachmentInfo[i].isNull())
++            if (!attachmentInfo[i].isNull()) {
++#if defined(__QNXNTO__)
++                fd = openQnxAttachmentFd(attachmentInfo[i], true);
++#else
+                 fd = m_fileDescriptors[fdIndex++];
++#endif
++            }
+             attachments[attachmentCount - i - 1] = Attachment(fd, attachmentInfo[i].size());
+             break;
+         case Attachment::SocketType:
+-            if (!attachmentInfo[i].isNull())
++            if (!attachmentInfo[i].isNull()) {
++#if defined(__QNXNTO__)
++                fd = openQnxAttachmentFd(attachmentInfo[i], false);
++#else
+                 fd = m_fileDescriptors[fdIndex++];
++#endif
++            }
+             attachments[attachmentCount - i - 1] = Attachment(fd);
+             break;
+         case Attachment::CustomWriterType:
+@@ -230,7 +467,12 @@ bool Connection::processMessage()
+         }
+ 
+         WebKit::SharedMemory::Handle handle;
++#if defined(__QNXNTO__)
++        int oolFd = openQnxAttachmentFd(attachmentInfo[attachmentCount], true);
++        handle.adoptAttachment(IPC::Attachment(oolFd, attachmentInfo[attachmentCount].size()));
++#else
+         handle.adoptAttachment(IPC::Attachment(m_fileDescriptors[attachmentFileDescriptorCount - 1], attachmentInfo[attachmentCount].size()));
++#endif
+ 
+         oolMessageBody = WebKit::SharedMemory::map(handle, WebKit::SharedMemory::Protection::ReadOnly);
+         if (!oolMessageBody) {
+@@ -258,6 +500,7 @@ bool Connection::processMessage()
+     } else
+         m_readBuffer.shrink(0);
+ 
++#if !defined(__QNXNTO__)
+     if (attachmentFileDescriptorCount) {
+         if (m_fileDescriptors.size() > attachmentFileDescriptorCount) {
+             memmove(m_fileDescriptors.data(), m_fileDescriptors.data() + attachmentFileDescriptorCount, (m_fileDescriptors.size() - attachmentFileDescriptorCount) * sizeof(int));
+@@ -265,6 +508,9 @@ bool Connection::processMessage()
+         } else
+             m_fileDescriptors.shrink(0);
+     }
++#else
++    (void)attachmentFileDescriptorCount;
++#endif
+ 
+ 
+     return true;
+@@ -272,6 +518,22 @@ bool Connection::processMessage()
+ 
+ static ssize_t readBytesFromSocket(int socketDescriptor, Vector<uint8_t>& buffer, Vector<int>& fileDescriptors)
+ {
++#if defined(__QNXNTO__)
++    (void)fileDescriptors;
++    size_t previousBufferSize = buffer.size();
++    buffer.grow(buffer.capacity());
++    while (true) {
++        ssize_t bytesRead = recv(socketDescriptor, buffer.data() + previousBufferSize, buffer.size() - previousBufferSize, MSG_NOSIGNAL);
++        if (bytesRead < 0) {
++            if (errno == EINTR)
++                continue;
++            buffer.shrink(previousBufferSize);
++            return -1;
++        }
++        buffer.shrink(previousBufferSize + bytesRead);
++        return bytesRead;
++    }
++#else
+     struct msghdr message;
+     memset(&message, 0, sizeof(message));
+ 
+@@ -335,6 +597,7 @@ static ssize_t readBytesFromSocket(int socketDescriptor, Vector<uint8_t>& buffer
+     }
+ 
+     return -1;
++#endif
+ }
+ 
+ void Connection::readyReadHandler()
+@@ -382,6 +645,54 @@ bool Connection::open()
+     RefPtr<Connection> protectedThis(this);
+     m_isConnected = true;
+ #if USE(GLIB)
++#if defined(__QNXNTO__)
++    if (qnxIsAccepting(this)) {
++        m_readSocketMonitor.start(m_socket.get(), G_IO_IN, m_connectionQueue->runLoop(), [protectedThis] (GIOCondition condition) -> gboolean {
++            if (condition & (G_IO_HUP | G_IO_ERR | G_IO_NVAL)) {
++                protectedThis->connectionDidClose();
++                return G_SOURCE_REMOVE;
++            }
++            int accepted = -1;
++            do {
++                accepted = accept(protectedThis->m_socketDescriptor, nullptr, nullptr);
++            } while (accepted == -1 && errno == EINTR);
++            if (accepted == -1) {
++                if (errno == EAGAIN || errno == EWOULDBLOCK)
++                    return G_SOURCE_CONTINUE;
++                protectedThis->connectionDidClose();
++                return G_SOURCE_REMOVE;
++            }
++            setCloseOnExec(accepted);
++            setNonBlock(accepted);
++            qnxTuneSocketBuffers(accepted);
++            qnxCleanupAccepting(protectedThis.get());
++            protectedThis->m_connectionQueue->dispatch([protectedThis, accepted] {
++                protectedThis->m_readSocketMonitor.stop();
++                if (!protectedThis->m_isConnected) {
++                    closeWithRetry(accepted);
++                    return;
++                }
++                protectedThis->m_socketDescriptor = accepted;
++                protectedThis->m_socket = adoptGRef(g_socket_new_from_fd(accepted, nullptr));
++                protectedThis->m_readSocketMonitor.start(protectedThis->m_socket.get(), G_IO_IN, protectedThis->m_connectionQueue->runLoop(), [protectedThis] (GIOCondition cond) -> gboolean {
++                    if (cond & G_IO_HUP || cond & G_IO_ERR || cond & G_IO_NVAL) {
++                        protectedThis->connectionDidClose();
++                        return G_SOURCE_REMOVE;
++                    }
++                    if (cond & G_IO_IN) {
++                        protectedThis->readyReadHandler();
++                        return G_SOURCE_CONTINUE;
++                    }
++                    return G_SOURCE_REMOVE;
++                });
++                protectedThis->sendOutgoingMessages();
++                protectedThis->readyReadHandler();
++            });
++            return G_SOURCE_REMOVE;
++        });
++        return true;
++    }
++#endif
+     m_readSocketMonitor.start(m_socket.get(), G_IO_IN, m_connectionQueue->runLoop(), [protectedThis] (GIOCondition condition) -> gboolean {
+         if (condition & G_IO_HUP || condition & G_IO_ERR || condition & G_IO_NVAL) {
+             protectedThis->connectionDidClose();
+@@ -429,6 +740,10 @@ bool Connection::open()
+ 
+ bool Connection::platformCanSendOutgoingMessages() const
+ {
++#if defined(__QNXNTO__)
++    if (qnxIsAccepting(this))
++        return false;
++#endif
+     return !m_pendingOutputMessage;
+ }
+ 
+@@ -485,6 +800,7 @@ bool Connection::sendOutputMessage(UnixMessage& outputMessage)
+ 
+     auto& attachments = outputMessage.attachments();
+     if (!attachments.isEmpty()) {
++#if !defined(__QNXNTO__)
+         int* fdPtr = 0;
+ 
+         size_t attachmentFDBufferLength = std::count_if(attachments.begin(), attachments.end(),
+@@ -506,9 +822,12 @@ bool Connection::sendOutputMessage(UnixMessage& outputMessage)
+ 
+             fdPtr = reinterpret_cast<int*>(CMSG_DATA(cmsg));
+         }
++#endif
+ 
+         attachmentInfo.resize(attachments.size());
++#if !defined(__QNXNTO__)
+         int fdIndex = 0;
++#endif
+         for (size_t i = 0; i < attachments.size(); ++i) {
+             attachmentInfo[i].setType(attachments[i].type());
+ 
+@@ -518,8 +837,16 @@ bool Connection::sendOutputMessage(UnixMessage& outputMessage)
+                 FALLTHROUGH;
+             case Attachment::SocketType:
+                 if (attachments[i].fileDescriptor() != -1) {
++#if defined(__QNXNTO__)
++                    char pathBuf[128] = { 0 };
++                    bool oneShot = false;
++                    if (!qnxResolveFdToPath(attachments[i].fileDescriptor(), pathBuf, sizeof(pathBuf), &oneShot))
++                        return false;
++                    attachmentInfo[i].setPath(pathBuf, oneShot);
++#else
+                     ASSERT(fdPtr);
+                     fdPtr[fdIndex++] = attachments[i].fileDescriptor();
++#endif
+                 } else
+                     attachmentInfo[i].setNull();
+                 break;
+@@ -545,6 +872,68 @@ bool Connection::sendOutputMessage(UnixMessage& outputMessage)
+ 
+     message.msg_iovlen = iovLength;
+ 
++#if defined(__QNXNTO__)
++    (void)attachmentFDBuffer;
++    size_t totalBytes = 0;
++    for (int i = 0; i < iovLength; ++i)
++        totalBytes += iov[i].iov_len;
++    Vector<uint8_t> flatBuf;
++    flatBuf.reserveInitialCapacity(totalBytes);
++    for (int i = 0; i < iovLength; ++i)
++        flatBuf.append(static_cast<const uint8_t*>(iov[i].iov_base), iov[i].iov_len);
++
++    size_t sentBytes = 0;
++    while (sentBytes < totalBytes) {
++        ssize_t n = ::send(m_socketDescriptor, flatBuf.data() + sentBytes, totalBytes - sentBytes, MSG_NOSIGNAL);
++        if (n > 0) {
++            sentBytes += static_cast<size_t>(n);
++            continue;
++        }
++        if (n == -1 && errno == EINTR)
++            continue;
++        if (n == -1 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
++            if (sentBytes == 0) {
++                m_pendingOutputMessage = makeUnique<UnixMessage>(WTFMove(outputMessage));
++                m_writeSocketMonitor.start(m_socket.get(), G_IO_OUT, m_connectionQueue->runLoop(), [this, protectedThis = Ref { *this }] (GIOCondition condition) -> gboolean {
++                    if (condition & G_IO_OUT) {
++                        ASSERT(m_pendingOutputMessage);
++                        m_connectionQueue->dispatch([this, protectedThis = Ref { *this }] {
++                            m_writeSocketMonitor.stop();
++                            auto message = WTFMove(m_pendingOutputMessage);
++                            if (m_isConnected) {
++                                sendOutputMessage(*message);
++                                sendOutgoingMessages();
++                            }
++                        });
++                    }
++                    return G_SOURCE_REMOVE;
++                });
++                return false;
++            }
++            struct pollfd pfd;
++            pfd.fd = m_socketDescriptor;
++            pfd.events = POLLOUT;
++            pfd.revents = 0;
++            if (poll(&pfd, 1, 5000) <= 0) {
++                connectionDidClose();
++                return false;
++            }
++            continue;
++        }
++        if (errno == EPIPE || errno == ECONNRESET) {
++            connectionDidClose();
++            return false;
++        }
++        if (m_isConnected)
++            WTFLogAlways("Error sending IPC message: %s", safeStrerror(errno).data());
++        return false;
++    }
++
++    for (auto& attachment : attachments) {
++        if (attachment.type() == Attachment::MappedMemoryType && attachment.fileDescriptor() != -1)
++            WebKit::qnxForgetShmPath(attachment.fileDescriptor());
++    }
++#else
+     while (sendmsg(m_socketDescriptor, &message, MSG_NOSIGNAL) == -1) {
+         if (errno == EINTR)
+             continue;
+@@ -593,6 +982,7 @@ bool Connection::sendOutputMessage(UnixMessage& outputMessage)
+             WTFLogAlways("Error sending IPC message: %s", safeStrerror(errno).data());
+         return false;
+     }
++#endif
+ 
+     if (hasCustomWriterAttachments) {
+         for (auto& attachment : attachments) {
+diff --git i/Source/WebKit/Platform/unix/SharedMemoryUnix.cpp w/Source/WebKit/Platform/unix/SharedMemoryUnix.cpp
+index c9240b92..ba79e88c 100644
+--- i/Source/WebKit/Platform/unix/SharedMemoryUnix.cpp
++++ w/Source/WebKit/Platform/unix/SharedMemoryUnix.cpp
+@@ -55,8 +55,84 @@
+ #include "ArgumentCoders.h"
+ #endif
+ 
++#if defined(__QNXNTO__)
++#include <atomic>
++#include <map>
++#include <string>
++#include <wtf/Lock.h>
++#endif
++
+ namespace WebKit {
+ 
++#if defined(__QNXNTO__)
++struct QnxShmEntry {
++    std::string shmName; /* e.g. "/WK2Shm.1234.1" */
++    bool handedOut { false };
++};
++
++static Lock s_qnxShmLock;
++static std::map<std::pair<uint64_t, uint64_t>, QnxShmEntry>& qnxShmMap()
++{
++    static NeverDestroyed<std::map<std::pair<uint64_t, uint64_t>, QnxShmEntry>> map;
++    return map.get();
++}
++
++static bool qnxStatKey(int fd, std::pair<uint64_t, uint64_t>& outKey)
++{
++    struct stat st;
++    if (fd < 0 || fstat(fd, &st) != 0)
++        return false;
++    outKey = { static_cast<uint64_t>(st.st_dev), static_cast<uint64_t>(st.st_ino) };
++    return true;
++}
++
++static int qnxCreateNamedShm(std::string& outName)
++{
++    static std::atomic<uint32_t> s_seq { 0 };
++    pid_t pid = getpid();
++    for (int tries = 0; tries < 32; ++tries) {
++        uint32_t seq = ++s_seq;
++        char buf[64];
++        snprintf(buf, sizeof(buf), "/WK2Shm.%ld.%u", static_cast<long>(pid), seq);
++        int fd;
++        do {
++            fd = shm_open(buf, O_CREAT | O_EXCL | O_RDWR, S_IRUSR | S_IWUSR);
++        } while (fd == -1 && errno == EINTR);
++        if (fd != -1) {
++            outName = buf;
++            return fd;
++        }
++        if (errno != EEXIST)
++            return -1;
++    }
++    return -1;
++}
++
++bool qnxLookupShmPath(int fd, char* outPath, size_t outCap, bool* outOneShot)
++{
++    std::pair<uint64_t, uint64_t> key;
++    if (!qnxStatKey(fd, key))
++        return false;
++    Locker locker { s_qnxShmLock };
++    auto it = qnxShmMap().find(key);
++    if (it == qnxShmMap().end())
++        return false;
++    snprintf(outPath, outCap, "/dev/shmem%s", it->second.shmName.c_str());
++    if (outOneShot)
++        *outOneShot = true;
++    return true;
++}
++
++void qnxForgetShmPath(int fd)
++{
++    std::pair<uint64_t, uint64_t> key;
++    if (!qnxStatKey(fd, key))
++        return;
++    Locker locker { s_qnxShmLock };
++    qnxShmMap().erase(key);
++}
++#endif
++
+ SharedMemory::Handle::Handle()
+ {
+ }
+@@ -146,7 +222,17 @@ static int createSharedMemory()
+     }
+ #endif
+ 
+-#if HAVE(SHM_ANON)
++#if defined(__QNXNTO__)
++    std::string shmName;
++    fileDescriptor = qnxCreateNamedShm(shmName);
++    if (fileDescriptor != -1) {
++        std::pair<uint64_t, uint64_t> key;
++        if (qnxStatKey(fileDescriptor, key)) {
++            Locker locker { s_qnxShmLock };
++            qnxShmMap()[key] = QnxShmEntry { shmName, false };
++        }
++    }
++#elif HAVE(SHM_ANON)
+     do {
+         fileDescriptor = shm_open(SHM_ANON, O_CREAT | O_RDWR, S_IRUSR | S_IWUSR);
+     } while (fileDescriptor == -1 && errno == EINTR);
+@@ -228,8 +314,25 @@ SharedMemory::~SharedMemory()
+         return;
+ 
+     munmap(m_data, m_size);
+-    if (m_fileDescriptor)
++    if (m_fileDescriptor) {
++#if defined(__QNXNTO__)
++        std::pair<uint64_t, uint64_t> key;
++        if (qnxStatKey(m_fileDescriptor.value(), key)) {
++            std::string toUnlink;
++            {
++                Locker locker { s_qnxShmLock };
++                auto it = qnxShmMap().find(key);
++                if (it != qnxShmMap().end() && !it->second.handedOut) {
++                    toUnlink = it->second.shmName;
++                    qnxShmMap().erase(it);
++                }
++            }
++            if (!toUnlink.empty())
++                shm_unlink(toUnlink.c_str());
++        }
++#endif
+         closeWithRetry(m_fileDescriptor.value());
++    }
+ }
+ 
+ bool SharedMemory::createHandle(Handle& handle, Protection)
+@@ -240,6 +343,55 @@ bool SharedMemory::createHandle(Handle& handle, Protection)
+     // FIXME: Handle the case where the passed Protection is ReadOnly.
+     // See https://bugs.webkit.org/show_bug.cgi?id=131542.
+ 
++#if defined(__QNXNTO__)
++    std::pair<uint64_t, uint64_t> key;
++    if (qnxStatKey(m_fileDescriptor.value(), key)) {
++        bool needCopy = false;
++        bool isTrackedShm = false;
++        {
++            Locker locker { s_qnxShmLock };
++            auto it = qnxShmMap().find(key);
++            if (it != qnxShmMap().end()) {
++                isTrackedShm = true;
++                char fullPath[96];
++                snprintf(fullPath, sizeof(fullPath), "/dev/shmem%s", it->second.shmName.c_str());
++                if (!it->second.handedOut && access(fullPath, F_OK) == 0)
++                    it->second.handedOut = true;
++                else
++                    needCopy = true;
++            }
++        }
++        if (isTrackedShm && needCopy) {
++            std::string newName;
++            int newFd = qnxCreateNamedShm(newName);
++            if (newFd == -1)
++                return false;
++            while (ftruncate(newFd, m_size) == -1) {
++                if (errno != EINTR) {
++                    closeWithRetry(newFd);
++                    shm_unlink(newName.c_str());
++                    return false;
++                }
++            }
++            void* newMap = mmap(nullptr, m_size, PROT_READ | PROT_WRITE, MAP_SHARED, newFd, 0);
++            if (newMap == MAP_FAILED) {
++                closeWithRetry(newFd);
++                shm_unlink(newName.c_str());
++                return false;
++            }
++            memcpy(newMap, m_data, m_size);
++            munmap(newMap, m_size);
++            std::pair<uint64_t, uint64_t> newKey;
++            if (qnxStatKey(newFd, newKey)) {
++                Locker locker { s_qnxShmLock };
++                qnxShmMap()[newKey] = QnxShmEntry { newName, true };
++            }
++            handle.m_attachment = IPC::Attachment(newFd, m_size);
++            return true;
++        }
++    }
++#endif
++
+     int duplicatedHandle = dupCloseOnExec(m_fileDescriptor.value());
+     if (duplicatedHandle == -1) {
+         ASSERT_NOT_REACHED();
+diff --git i/Source/WebKit/Shared/AuxiliaryProcess.cpp w/Source/WebKit/Shared/AuxiliaryProcess.cpp
+index b88e6dbb..4551bd0d 100644
+--- i/Source/WebKit/Shared/AuxiliaryProcess.cpp
++++ w/Source/WebKit/Shared/AuxiliaryProcess.cpp
+@@ -211,10 +211,21 @@ void AuxiliaryProcess::shutDown()
+     terminate();
+ }
+ 
++#if defined(__QNXNTO__)
++extern "C" void qnx_create_ipc_connection_pair(int* outServer, int* outClient);
++#endif
++
+ std::optional<std::pair<IPC::Connection::Identifier, IPC::Attachment>> AuxiliaryProcess::createIPCConnectionPair()
+ {
+ #if USE(UNIX_DOMAIN_SOCKETS)
++#if defined(__QNXNTO__)
++    int serverFd = -1;
++    int clientFd = -1;
++    qnx_create_ipc_connection_pair(&serverFd, &clientFd);
++    IPC::Connection::SocketPair socketPair { serverFd, clientFd };
++#else
+     IPC::Connection::SocketPair socketPair = IPC::Connection::createPlatformConnection();
++#endif
+     return std::make_pair(socketPair.server, IPC::Attachment { socketPair.client });
+ #elif OS(DARWIN)
+     // Create the listening port.
+diff --git i/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp w/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp
+index 622cdc08..311f1e40 100644
+--- i/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp
++++ w/Source/WebKit/Shared/glib/ProcessExecutablePathGLib.cpp
+@@ -32,7 +32,7 @@
+ 
+ namespace WebKit {
+ 
+-#if ENABLE(DEVELOPER_MODE)
++#if ENABLE(DEVELOPER_MODE) || OS(QNX)
+ static String getExecutablePath()
+ {
+     CString executablePath = FileSystem::currentExecutablePath();
+@@ -44,7 +44,7 @@ static String getExecutablePath()
+ 
+ static String findWebKitProcess(const char* processName)
+ {
+-#if ENABLE(DEVELOPER_MODE)
++#if ENABLE(DEVELOPER_MODE) || OS(QNX)
+     static const char* execDirectory = g_getenv("WEBKIT_EXEC_PATH");
+     if (execDirectory) {
+         String processPath = FileSystem::pathByAppendingComponent(FileSystem::stringFromFileSystemRepresentation(execDirectory), processName);
+diff --git i/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp w/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
+index 09f534a8..f2c070f1 100644
+--- i/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
++++ w/Source/WebKit/UIProcess/Launcher/glib/ProcessLauncherGLib.cpp
+@@ -34,6 +34,11 @@
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <glib.h>
++#if OS(QNX)
++#include <spawn.h>
++#include <unistd.h>
++extern char** environ;
++#endif
+ #include <wtf/FileSystem.h>
+ #include <wtf/RunLoop.h>
+ #include <wtf/UniStdExtras.h>
+@@ -127,6 +132,29 @@ void ProcessLauncher::launchProcess()
+ #endif
+     argv[i++] = nullptr;
+ 
++#if OS(QNX)
++    // QNX forbids fork() in multithreaded processes, and GSubprocessLauncher
++    // falls back from posix_spawn() to fork() when closing inherited fds.
++    // Spawn directly with QNX's native posix_spawn(); socketPair.server
++    // already has FD_CLOEXEC and socketPair.client is inherited by the child.
++    pid_t pid = 0;
++    int spawnErr = posix_spawn(&pid, argv[0], nullptr, nullptr, argv, environ);
++    close(socketPair.client);
++    if (spawnErr != 0 || pid <= 0)
++        g_error("Unable to spawn a new child process (%s): %s", argv[0], strerror(spawnErr));
++
++    m_processIdentifier = pid;
++    RELEASE_ASSERT(m_processIdentifier);
++    g_child_watch_add(pid, [](GPid childPid, gint, gpointer) {
++        g_spawn_close_pid(childPid);
++    }, nullptr);
++
++    RunLoop::main().dispatch([protectedThis = Ref { *this }, this, serverSocket = socketPair.server] {
++        didFinishLaunchingProcess(m_processIdentifier, serverSocket);
++    });
++    return;
++#endif
++
+     // Warning: do not set a child setup function, because we want GIO to be able to spawn with
+     // posix_spawn() rather than fork()/exec(), in order to better accomodate applications that use
+     // a huge amount of memory or address space in the UI process, like Eclipse.
+diff --git i/Source/cmake/OptionsWPE.cmake w/Source/cmake/OptionsWPE.cmake
+index 7892d9be..f17b26e4 100644
+--- i/Source/cmake/OptionsWPE.cmake
++++ w/Source/cmake/OptionsWPE.cmake
+@@ -296,7 +296,11 @@ SET_AND_EXPOSE_TO_BUILD(USE_GCRYPT TRUE)
+ SET_AND_EXPOSE_TO_BUILD(USE_LIBEPOXY TRUE)
+ SET_AND_EXPOSE_TO_BUILD(USE_LIBWPE TRUE)
+ SET_AND_EXPOSE_TO_BUILD(USE_OPENGL_ES TRUE)
+-SET_AND_EXPOSE_TO_BUILD(HAVE_OPENGL_ES_3 TRUE)
++if (CMAKE_SYSTEM_NAME STREQUAL "QNX")
++    SET_AND_EXPOSE_TO_BUILD(HAVE_OPENGL_ES_3 FALSE)
++else ()
++    SET_AND_EXPOSE_TO_BUILD(HAVE_OPENGL_ES_3 TRUE)
++endif ()
+ SET_AND_EXPOSE_TO_BUILD(USE_WPE_RENDERER TRUE)
+ SET_AND_EXPOSE_TO_BUILD(USE_XDGMIME TRUE)
+ 

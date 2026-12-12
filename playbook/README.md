@@ -14,7 +14,7 @@
 | **Debloat** | 20 apps removed with `scripts/pb_cgi.py Uninstall <id>`: App World, Music Store, PressReader, Weather, Print To Go, Accessories Store, Help, and all 14 BlackBerry Bridge apps. Keep `sys.bbbridge`, a hidden service the Browser uses. | [notes/session-notes-2026-10-02.md](notes/session-notes-2026-10-02.md) |
 | **Browser TLS** | The system TLS library is OpenSSL 1.0.0e (TLS 1.0), so most HTTPS sites fail. We rebuilt **OpenSSL 1.0.2u** as a drop-in `libssl.so.2`/`libcrypto.so.2` (verified TLS 1.2 on `howsmyssl.com`, Wikipedia, GitHub, Google) and merged 201 stock + Mozilla root CAs directly into persistent `/var/certmgr/web/user_trusted/`. `scripts/tls-switch.sh` layers OpenSSL 1.0.2u in RAM and restarts the AIR process; `RLogging.cgi` and `root.sh` re-apply it automatically on every re-root. OpenSSL 1.0.2u is the ABI ceiling for the stock Browser (`libwebkitplatform.so.0.1` and `libcurl.so.2` directly import OpenSSL 1.0.x symbols); TLS 1.3 and post-quantum (ML-KEM) require either the WPE WebKit port or a TLS proxy. | same, section "TLS upgrade" |
 | **Android apps** | The runtime is **Android 2.3.3 (API 10)** and runs **pure-Java apps only**: any APK that bundles native `.so` libraries fails, which rules out Firefox and VLC. **Chroma Doze 3.7.1** (white noise) works. APKs are converted to `.bar` with BlackBerry's `apk2bar` and installed with `scripts/pb_install.py`. | [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md#android-apps) |
-| **Modern browser engine** | Early port of WPE WebKit 2.36.8. JavaScriptCore (`jsc` + `libJavaScriptCore.so.1` + ICU 71) cross-compiles with Psyden's GCC 9.3 and **verified running on real PlayBook hardware** (ES6, `Intl.DateTimeFormat`, 50k-object GC, 50k recursion). Next: ARMv7 JIT and OpenSSL 3.x / GLib / libsoup. | [notes/playbook-webkit-port-handoff.md](notes/playbook-webkit-port-handoff.md), [plan](notes/porting-webkit-to-playbook-plan.md) |
+| **PB Browser (modern browser)** | Standalone WPE WebKit 2.36.8 browser with ARMv7 JIT, OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), HTTP/2, PowerVR SGX540 GLES 2.0 compositing, 60 fps smooth touch scrolling, and virtual keyboard support. Installed as a native Home Screen app (`PB Browser`). | [PB-BROWSER-BUILD-GUIDE.md](PB-BROWSER-BUILD-GUIDE.md), [notes/playbook-webkit-port-handoff.md](notes/playbook-webkit-port-handoff.md) |
 | **BB10's Android 4.3 on the PlayBook?** | Offline analysis only: same package design, but 17 missing libraries and 353 unresolved symbols. A long shot. | session notes, section "BB10 Android 4.3 runtime"; scripts in `analysis/bb10rt/` |
 
 ## Lessons that cost us the most time
@@ -30,7 +30,7 @@
 ## Open problems
 
 1. **Root and OpenSSL 1.0.2u overlay are still tethered across reboots.** Re-rooting after reboot is now fixed and re-applies TLS 1.2 automatically via `RLogging.cgi` in ~14 seconds (and the 201 root CAs persist on disk). Offline inspection of `/base` and `/scripts/startup.sh` confirmed PlayBook 2.1 has no BB10-style `autostart.conf` or RCFS/package-mount bypass, and hooking `start-android-core.sh` did not fire from unsigned Chroma Doze after reboot because stock `launcher-secure` blocks unsigned apps first. Zero-laptop persistence would need a BlackBerry-signed Android `.bar` trigger or a modified `/base` QNX6FS image (see [../common/root-methods.md](../common/root-methods.md)).
-2. **Full WPE WebKit browser still to build.** `jsc` runs on hardware (C_LOOP interpreter). Next steps: enable ARMv7 JIT and cross-build OpenSSL 3.x, GLib, libsoup, and the Screen/EGL backend.
+2. **PB Browser runtime lives in `/var/pb-browser/` and requires root.** Everything works cleanly across reopens, but like the TLS 1.2 overlay it depends on the tethered root setup after a reboot. See [PB-BROWSER-BUILD-GUIDE.md](PB-BROWSER-BUILD-GUIDE.md).
 
 ## Files
 
@@ -46,7 +46,8 @@
 | `scripts/on-boot-root.sh` | Experimental once-per-boot root/TLS hook tested via `start-android-core.sh` (requires a signed Android app trigger; blocked by stock `launcher-secure` for unsigned apps) |
 | `root-kit-hardening.diff` | Our security and stability fixes to Psyden's root kit (`/accounts/devuser`): closes port 9090, key-only SSH, `umask 002` in `restart-launcher.sh`, and runs `tls-switch.sh` before `restart-launcher.sh` |
 | `openssl/build.sh`, `shim/`, `test/tlstest.c` | Reproducible OpenSSL 1.0.2u build, a missing-header shim, and an HTTPS test through the system libcurl |
-| `webkit/patches/`, `webkit/qnx-compat/`, `webkit/playbook-toolchain.cmake` | The WebKit port |
+| `PB-BROWSER-BUILD-GUIDE.md` | Full capabilities, architecture, step-by-step build/deploy instructions, and QNX 6.5 pitfall reference for PB Browser |
+| `webkit/patches/`, `webkit/pb-browser/`, `webkit/qnx-compat/`, `webkit/playbook-toolchain.cmake`, `webkit/playbook-meson.cross.in` | WPE WebKit 2.36.8 / GLib / libsoup QNX 6.5 patches and PB Browser C sources |
 | `layout/2026-10-03/`, `layout/2026-12-11-installed-apps.txt`, `layout/devmode-icon-86.png`, `layout/fast-icon-86.png` | Home-screen layout files from the navigator, saved 55-app baseline list, and 86x86 shortcut icons |
 | `analysis/` | Diff of Psyden's image against official, permission snapshots, BB10 runtime analysis scripts |
 | `notes/` | Full write-ups and dated session notes |
@@ -72,6 +73,6 @@ Everything here is built from public downloads. Put them where the table says (t
 
 **Android apps:** `ANDROID_HOME=<sdk-with-build-tools-23.0.3> apk2bar app.apk -t bars -os 2.1`, then `scripts/pb_install.py`. The `-os 2.1` matters. Details: [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md#android-apps).
 
-**WebKit (JavaScriptCore):** follow "Rebuild from scratch" in [notes/playbook-webkit-port-handoff.md](notes/playbook-webkit-port-handoff.md). Apply `webkit/patches/0001-*.patch` to a fresh `wpewebkit-2.36.8` tarball and build with `webkit/playbook-toolchain.cmake`. About 15 minutes on 18 cores.
+**PB Browser (WPE WebKit 2.36.8):** follow [PB-BROWSER-BUILD-GUIDE.md](PB-BROWSER-BUILD-GUIDE.md). Apply `webkit/patches/0001-*.patch` through `0004-*.patch` to upstream tarballs and build with `webkit/playbook-toolchain.cmake` and `webkit/playbook-meson.cross.in`. About 15-20 minutes on a multi-core Linux host.
 
 **Known gap:** we unpacked the 2012 Native SDK installer by hand and didn't record the exact steps. Its 32-bit host tools then needed 32-bit glibc, zlib and gcc-libs (Arch: `lib32-glibc lib32-zlib lib32-gcc-libs`) and `patchelf --no-sort`.
