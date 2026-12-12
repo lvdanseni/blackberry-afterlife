@@ -39,6 +39,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.TimeZone;
 
 /**
  * Clean-room PlayBook-styled dynamic Android 4.3 Home Launcher.
@@ -78,6 +79,12 @@ public class LauncherActivity extends Activity {
     private final BroadcastReceiver mPkgReceiver = new BroadcastReceiver() {
         public void onReceive(Context context, Intent intent) {
             reloadApps();
+        }
+    };
+
+    private final BroadcastReceiver mTimeReceiver = new BroadcastReceiver() {
+        public void onReceive(Context context, Intent intent) {
+            updateClock();
         }
     };
 
@@ -144,6 +151,11 @@ public class LauncherActivity extends Activity {
         filter.addDataScheme("package");
         registerReceiver(mPkgReceiver, filter);
 
+        IntentFilter timeFilter = new IntentFilter();
+        timeFilter.addAction("android.intent.action.TIMEZONE_CHANGED");
+        timeFilter.addAction("android.intent.action.TIME_SET");
+        registerReceiver(mTimeReceiver, timeFilter);
+
         reloadApps();
     }
 
@@ -163,6 +175,10 @@ public class LauncherActivity extends Activity {
         super.onDestroy();
         try {
             unregisterReceiver(mPkgReceiver);
+        } catch (IllegalArgumentException ignored) {
+        }
+        try {
+            unregisterReceiver(mTimeReceiver);
         } catch (IllegalArgumentException ignored) {
         }
     }
@@ -317,6 +333,9 @@ public class LauncherActivity extends Activity {
     }
 
     private void updateClock() {
+        TimeZone tz = TimeZone.getDefault();
+        mTimeFmt.setTimeZone(tz);
+        mDateFmt.setTimeZone(tz);
         Date now = new Date();
         if (mClockText != null) mClockText.setText(mTimeFmt.format(now));
         if (mDateText != null) mDateText.setText(mDateFmt.format(now));

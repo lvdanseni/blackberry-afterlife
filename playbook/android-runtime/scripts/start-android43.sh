@@ -75,9 +75,52 @@ while [ $i -lt 65 ]; do
     sleep 1
     i=$((i + 1))
 done
-echo "85|WAKING DISPLAY..." > /tmp/android43_stage
+echo "85|SYNCING CLOCK & DISPLAY..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage
 sleep 3
+
+# 7. Map PlayBook's POSIX TZ string (e.g. EST05EDT04,M3.2.0/2,M11.1.0/2) to an
+# Android tzdata ID. BB10's QNXSettingsSync pushes the raw POSIX string from
+# /pps/services/clock/status, which Java TimeZone rejects and falls back to UTC.
+PB_TZ=""
+if [ -r /pps/services/clock/status ]; then
+    PB_TZ=$(sed -n 's/^timezonechange:[^:]*://p' /pps/services/clock/status | sed -n '1p')
+fi
+AND_TZ=""
+case "$PB_TZ" in
+    EST05EDT*|EST5EDT*) AND_TZ="EST5EDT" ;;
+    CST06CDT*|CST6CDT*) AND_TZ="CST6CDT" ;;
+    MST07MDT*|MST7MDT*) AND_TZ="MST7MDT" ;;
+    PST08PDT*|PST8PDT*) AND_TZ="PST8PDT" ;;
+    EST05|EST5)         AND_TZ="EST" ;;
+    MST07|MST7)         AND_TZ="MST" ;;
+    HST*)               AND_TZ="HST" ;;
+    CET*)               AND_TZ="CET" ;;
+    EET*)               AND_TZ="EET" ;;
+    WET*)               AND_TZ="WET" ;;
+    MET*)               AND_TZ="MET" ;;
+    UTC*|GMT*)          AND_TZ="UTC" ;;
+    *)
+        OFF=$(date +%z 2>/dev/null)
+        SIGN=$(echo "$OFF" | sed 's/^\([+-]\).*/\1/')
+        HRS=$(echo "$OFF" | sed 's/^[+-]0*\([0-9][0-9]*\)..$/\1/')
+        MINS=$(echo "$OFF" | sed 's/^[+-]..\([0-9][0-9]\)$/\1/')
+        if [ "$MINS" = "00" ] && [ -n "$HRS" ]; then
+            if [ "$HRS" = "0" ]; then
+                AND_TZ="UTC"
+            elif [ "$SIGN" = "-" ]; then
+                AND_TZ="Etc/GMT+$HRS"
+            elif [ "$SIGN" = "+" ]; then
+                AND_TZ="Etc/GMT-$HRS"
+            fi
+        fi
+        ;;
+esac
+if [ -n "$AND_TZ" ]; then
+    /var/bb10rt/a43 /system/bin/setprop persist.sys.timezone "$AND_TZ" >/dev/null 2>&1
+    /var/bb10rt/a43 am broadcast -a android.intent.action.TIMEZONE_CHANGED --es time-zone "$AND_TZ" >/dev/null 2>&1
+fi
+
 if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q "mScreenOn=false"; then
     /var/bb10rt/a43 input keyevent 26 >/dev/null 2>&1
 fi
