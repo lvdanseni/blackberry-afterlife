@@ -31,6 +31,21 @@ chmod 444 /pps/services/networking/status 2>/dev/null
 /bin/ln -sPf /var/bb10rt/native/system /system
 /bin/ln -sPf /var/bb10rt/data /data
 
+# 3b. Register PlayBook OMAP4430 IVA-HD Ducati H.264 decoder in media_codecs.xml (idempotent)
+MC_XML=/var/bb10rt/native/system/etc/media_codecs.xml
+if [ -f "$MC_XML" ] && [ -f /var/bb10rt/shims/libstagefrighthw.so ]; then
+    if ! grep -q "OMX.playbook.video.decoder.avc" "$MC_XML"; then
+        [ -f "${MC_XML}.orig" ] || cp "$MC_XML" "${MC_XML}.orig"
+        awk '{
+            print
+            if (!done && $0 ~ /<Decoders>/) {
+                print "        <MediaCodec name=\"OMX.playbook.video.decoder.avc\" type=\"video/avc\" />"
+                done = 1
+            }
+        }' "$MC_XML" > "${MC_XML}.tmp" && mv "${MC_XML}.tmp" "$MC_XML"
+    fi
+fi
+
 # Ensure logs and writable app dirs exist
 mkdir -p /var/bb10rt/logs
 : > /var/bb10rt/logs/slog2.log

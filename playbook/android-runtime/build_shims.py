@@ -1079,12 +1079,46 @@ static void hook_libchost_got(void *h) {
     }
 }
 
+/*
+ * BB10's libhwplatform.so checks confstr(_CS_MACHINE) for "London" (OMAP4470)
+ * -> 0x1000 or "MSM*" (Qualcomm) -> 0x2000+, failing on PlayBook's
+ * "OMAP4430_ES2.2_HS_Winchester_Rev:07". Returning 0x1000 (TI OMAP4) lets
+ * libstagefrighthw.so load PlayBook's native TI Ducati libOMX_Core.so.1.
+ */
+int __bb10_get_platform(void) __asm__("_ZN7android12get_platformEv");
+int __bb10_get_platform(void) {
+    return 0x1000;
+}
+
+/*
+ * BB10's retainMediaServerSystemCapabilities() locks down mediaserver's QNX
+ * procmgr abilities (dropping abilities needed for dlopen on PlayBook's kernel),
+ * causing dlopen(libstagefrighthw.so) and dlopen(libstagefright_soft_*.so) to
+ * fail inside mediaserver. Keep the abilities granted by bb10_exec instead.
+ */
+int retainMediaServerSystemCapabilities(void) {
+    return 0;
+}
+
 void *dlopen(const char *path, int mode) {
     typedef void *(*fn_t)(const char *, int);
     static fn_t real_fn = NULL;
     if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "dlopen");
     if (!real_fn) return NULL;
     void *h = real_fn(path, mode);
+    if (!h && path && path[0] != '/' && strchr(path, '/') == NULL) {
+        static const char *dirs[] = {
+            "/var/bb10rt/shims",
+            "/var/bb10rt/native/system/lib",
+            "/usr/lib",
+            NULL
+        };
+        char full[256];
+        for (int i = 0; dirs[i] && !h; i++) {
+            snprintf(full, sizeof(full), "%s/%s", dirs[i], path);
+            h = real_fn(full, mode);
+        }
+    }
     if (h && path && strstr(path, "libchost.so") != NULL) {
         hook_libchost_got(h);
     }
@@ -1554,6 +1588,7 @@ def main():
     run([
         CC, *CFLAGS, *LDFLAGS,
         "-Wl,-soname,libbb10_compat.so.1",
+        "-Wl,-rpath,/var/bb10rt/shims:/var/bb10rt/native/system/lib:/usr/lib:/lib",
         "-Wl,--allow-shlib-undefined",
         compat_src, "-lm", "-o", compat_so,
     ], env)
@@ -1580,6 +1615,15 @@ def main():
         CC, *CFLAGS, *LDFLAGS,
         "-Wl,-soname,libaudio_manager.so.1",
         am_src, "-o", am_so,
+    ], env)
+
+    # 2c. Build clean-room PlayBook OMAP4430 IVA-HD Ducati OMX plugin (libstagefrighthw.so)
+    omx_src = os.path.join(HERE, "src", "playbook_omx_dce.c")
+    omx_so = os.path.join(OUT_LIB, "libstagefrighthw.so")
+    run([
+        CC, *CFLAGS, *LDFLAGS,
+        "-Wl,-soname,libstagefrighthw.so",
+        omx_src, "-o", omx_so,
     ], env)
 
     # 3. Build stubs for the remaining 15 missing BB10 libraries
