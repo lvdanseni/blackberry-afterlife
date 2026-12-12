@@ -19,13 +19,20 @@ EOF
     sleep 2
 fi
 
-# 2. Wire PlayBook audio and Wi-Fi PPS paths into QNX pathspace
+# 2. Wire PlayBook audio, Wi-Fi, and camera PPS paths into QNX pathspace
 /bin/ln -sPf /dev/snd/pcmC0D1p /dev/snd/defaultp
 /bin/ln -sPf /dev/snd/pcmC0D0c /dev/snd/defaultc
 /bin/ln -sPf /dev/snd/pcmC0D1p /dev/snd/default
 /bin/ln -sPf /pps/services/networking/interfaces/ti0 /pps/services/networking/interfaces/wlan0
 chmod 464 /pps/services/wifi/status 2>/dev/null
 chmod 444 /pps/services/networking/status 2>/dev/null
+touch /pps/services/android/camera 2>/dev/null
+chmod 666 /pps/services/android/camera 2>/dev/null
+chmod 666 /pps/services/geolocation/control 2>/dev/null
+echo 'status:json:{"location_manager_location_on":true,"location_manager_location_gnss_on":true,"location_manager_battery_save_on":false}' > /pps/services/geolocation/status 2>/dev/null
+chmod 666 /pps/services/geolocation/status 2>/dev/null
+chmod 666 /pps/services/bluetooth/control /pps/services/bluetooth/settings /pps/services/bluetooth/status 2>/dev/null
+chmod 777 /pps/services/bluetooth/remote_devices 2>/dev/null
 
 # 3. Point /system and /data to staged Android 4.3 trees (RAM-only)
 /bin/ln -sPf /var/bb10rt/native/system /system
@@ -44,6 +51,20 @@ if [ -f "$MC_XML" ] && [ -f /var/bb10rt/shims/libstagefrighthw.so ]; then
             }
         }' "$MC_XML" > "${MC_XML}.tmp" && mv "${MC_XML}.tmp" "$MC_XML"
     fi
+fi
+
+# 3c. Grant Android BLUETOOTH processes PlayBook's bt_remotedevices GID (301)
+# so com.android.bluetooth can read remote device names/CoD/RSSI under /pps/services/bluetooth/remote_devices
+PLAT_XML=/var/bb10rt/native/system/etc/permissions/platform.xml
+if [ -f "$PLAT_XML" ] && ! grep -q 'gid="301"' "$PLAT_XML"; then
+    [ -f "${PLAT_XML}.orig" ] || cp "$PLAT_XML" "${PLAT_XML}.orig"
+    awk '{
+        print
+        if (!done && $0 ~ /permission\.BLUETOOTH"/) {
+            print "        <group gid=\"301\" />"
+            done = 1
+        }
+    }' "$PLAT_XML" > "${PLAT_XML}.tmp" && mv "${PLAT_XML}.tmp" "$PLAT_XML"
 fi
 
 # Ensure logs and writable app dirs exist
@@ -139,6 +160,8 @@ fi
 if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q "mScreenOn=false"; then
     /var/bb10rt/a43 input keyevent 26 >/dev/null 2>&1
 fi
+# Route ACTION_VIEW_DOWNLOADS to clean-room PBLauncher DownloadsActivity instead of crashing DownloadProviderUi
+/var/bb10rt/a43 pm disable com.android.providers.downloads.ui >/dev/null 2>&1
 echo "95|OPENING ANDROID 4.3 HOME..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage
 /var/bb10rt/a43 am start -n com.local.pblauncher/.LauncherActivity >/dev/null 2>&1

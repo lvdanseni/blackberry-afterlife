@@ -1100,6 +1100,31 @@ int retainMediaServerSystemCapabilities(void) {
     return 0;
 }
 
+void _ZN7android10copy_frameEPhS0_jjjxxi(
+    uint8_t *src, uint8_t *dst,
+    uint32_t w, uint32_t h,
+    uint32_t src_stride,
+    int64_t uv_offset, int64_t uv_stride,
+    int dst_stride);
+
+static void hook_camera_got(void *h) {
+    static int hooked = 0;
+    if (!h || hooked) return;
+    void *real_cf = dlsym(h, "_ZN7android10copy_frameEPhS0_jjjxxi");
+    if (!real_cf || real_cf == (void *)&_ZN7android10copy_frameEPhS0_jjjxxi) return;
+    Dl_info di;
+    memset(&di, 0, sizeof(di));
+    if (!dladdr(real_cf, &di) || !di.dli_fbase) return;
+    void **slot = (void **)((char *)di.dli_fbase + 0x41748);
+    void *cur = *slot;
+    uintptr_t base = (uintptr_t)di.dli_fbase;
+    if (cur == real_cf || ((uintptr_t)cur >= base + 0x14e00 && (uintptr_t)cur < base + 0x17000)) {
+        *slot = (void *)&_ZN7android10copy_frameEPhS0_jjjxxi;
+        hooked = 1;
+        compat_log("bb10_compat: hooked camera.default.so copy_frame GOT (base=%p orig=%p)", di.dli_fbase, cur);
+    }
+}
+
 void *dlopen(const char *path, int mode) {
     typedef void *(*fn_t)(const char *, int);
     static fn_t real_fn = NULL;
@@ -1121,6 +1146,9 @@ void *dlopen(const char *path, int mode) {
     }
     if (h && path && strstr(path, "libchost.so") != NULL) {
         hook_libchost_got(h);
+    }
+    if (h && path && strstr(path, "camera.default.so") != NULL) {
+        hook_camera_got(h);
     }
     return h;
 }
@@ -1359,17 +1387,281 @@ int ictrl_dispatch_event(void *ev_ptr) {
 }
 int clipboard_write_time(void *a, void *b) { return 0; }
 
+/*
+ * PlayBook 2.1 libcamapi.so.1 compatibility wrappers for BB10 camera.default.so.
+ *
+ * PlayBook 2.1 libcamapi.so.1 accepts CAMERA_IMGPROP keys 0..18 and private
+ * keys 0x40000000..0x4000000b, but returns EINVAL (22) for BB10-added keys
+ * (19=CREATEWINDOW, 21, 24). BB10's BBCamera2 also rounds rear photo height
+ * down to a multiple of 16 (2592x1456 and 2592x1936), which fails PlayBook
+ * camera2-omap's exact integer aspect-ratio check against 1024x576 (1458)
+ * and 800x600 (1944). Filter unknown keys and restore exact aspect heights.
+ */
+static void *camapi_sym(const char *name) {
+    void *fn = dlsym(RTLD_NEXT, name);
+    if (!fn) {
+        void *h = dlopen("/usr/lib/libcamapi.so.1", RTLD_LAZY | RTLD_GLOBAL);
+        if (h) fn = dlsym(h, name);
+    }
+    return fn;
+}
+
+static int camapi_filter_set_props(const char *fn_name, int is_photo_out, int handle, va_list ap) {
+    typedef int (*set_prop_fn)(int, ...);
+    set_prop_fn real_fn = (set_prop_fn)camapi_sym(fn_name);
+    if (!real_fn) return -1;
+
+    int has_w = 0, has_h = 0;
+    uint32_t w = 0, h = 0;
+    int has_fps = 0, has_minfps = 0;
+    double fps = 0.0, minfps = 0.0;
+    int has_grp = 0, has_wid = 0;
+    const char *grp = NULL, *wid = NULL;
+    int other_keys[16];
+    uint32_t other_vals[16];
+    int n_other = 0;
+    int has_bdiv = 0;
+    double bdiv = 0.0;
+    int skipped = 0;
+
+    for (int iter = 0; iter < 32; iter++) {
+        int key = va_arg(ap, int);
+        if (key == -1) break;
+        if (key == 3) {
+            fps = va_arg(ap, double);
+            has_fps = 1;
+        } else if (key == 17) {
+            minfps = va_arg(ap, double);
+            has_minfps = 1;
+        } else if (key == 14) {
+            bdiv = va_arg(ap, double);
+            has_bdiv = 1;
+        } else if (key == 11) {
+            grp = va_arg(ap, const char *);
+            has_grp = 1;
+        } else if (key == 12) {
+            wid = va_arg(ap, const char *);
+            has_wid = 1;
+        } else {
+            uint32_t val = va_arg(ap, uint32_t);
+            if (key == 1) { w = val; has_w = 1; }
+            else if (key == 2) { h = val; has_h = 1; }
+            else if (key > 18 && key < 0x40000000) {
+                skipped++;
+            } else if (n_other < 16) {
+                other_keys[n_other] = key;
+                other_vals[n_other] = val;
+                n_other++;
+            }
+        }
+    }
+
+    if (is_photo_out && has_w && has_h && w == 2592) {
+        if (h == 1456) { h = 1458; compat_log("bb10_compat: %s adjusted 2592x1456 -> 2592x1458", fn_name); }
+        else if (h == 1936) { h = 1944; compat_log("bb10_compat: %s adjusted 2592x1936 -> 2592x1944", fn_name); }
+    }
+    if (skipped > 0) {
+        compat_log("bb10_compat: %s filtered %d BB10-only imgprop key(s)", fn_name, skipped);
+    }
+
+    int rc = 0;
+    if (has_grp && has_wid) {
+        rc = real_fn(handle, 11, grp, 12, wid, -1);
+        if (rc != 0) return rc;
+    } else if (has_grp) {
+        rc = real_fn(handle, 11, grp, -1);
+        if (rc != 0) return rc;
+    } else if (has_wid) {
+        rc = real_fn(handle, 12, wid, -1);
+        if (rc != 0) return rc;
+    }
+
+    if (has_w && has_h) {
+        rc = real_fn(handle, 1, w, 2, h, -1);
+        if (rc != 0) return rc;
+    } else if (has_w) {
+        rc = real_fn(handle, 1, w, -1);
+        if (rc != 0) return rc;
+    } else if (has_h) {
+        rc = real_fn(handle, 2, h, -1);
+        if (rc != 0) return rc;
+    }
+
+    if (has_fps && has_minfps) {
+        rc = real_fn(handle, 3, fps, 17, minfps, -1);
+        if (rc != 0) return rc;
+    } else if (has_fps) {
+        rc = real_fn(handle, 3, fps, -1);
+        if (rc != 0) return rc;
+    } else if (has_minfps) {
+        rc = real_fn(handle, 17, minfps, -1);
+        if (rc != 0) return rc;
+    }
+
+    if (has_bdiv) {
+        rc = real_fn(handle, 14, bdiv, -1);
+        if (rc != 0) return rc;
+    }
+
+    for (int i = 0; i < n_other; i++) {
+        rc = real_fn(handle, other_keys[i], other_vals[i], -1);
+        if (rc != 0) return rc;
+    }
+    return 0;
+}
+
+int _camera_set_photovf_property(int handle, ...) {
+    va_list ap;
+    va_start(ap, handle);
+    int rc = camapi_filter_set_props("_camera_set_photovf_property", 0, handle, ap);
+    va_end(ap);
+    return rc;
+}
+
+int _camera_set_videovf_property(int handle, ...) {
+    va_list ap;
+    va_start(ap, handle);
+    int rc = camapi_filter_set_props("_camera_set_videovf_property", 0, handle, ap);
+    va_end(ap);
+    return rc;
+}
+
+int _camera_set_photo_property(int handle, ...) {
+    va_list ap;
+    va_start(ap, handle);
+    int rc = camapi_filter_set_props("_camera_set_photo_property", 1, handle, ap);
+    va_end(ap);
+    return rc;
+}
+
+int _camera_set_video_property(int handle, ...) {
+    va_list ap;
+    va_start(ap, handle);
+    int rc = camapi_filter_set_props("_camera_set_video_property", 0, handle, ap);
+    va_end(ap);
+    return rc;
+}
+
 int _camera_get_physical_property(void *a, void *b, void *c) { return -1; }
-int camera_config_focus_assist(void *a, void *b) { return -1; }
+int camera_config_focus_assist(void *a, void *b) { return 0; }
 int camera_init_video_encoder(void *a, void *b, void *c) { return -1; }
 int camera_meta_get_face_id(void *a, void *b) { return -1; }
 int camera_meta_get_face_region(void *a, void *b) { return -1; }
 int camera_meta_get_face_score(void *a, void *b) { return -1; }
 int camera_meta_iterate_metadata(void *a, void *b, void *c) { return -1; }
 int camera_set_resource_pid(void *a, int pid) { return 0; }
-int camera_set_vf_mode(void *a, int mode) { return -1; }
+int camera_set_vf_mode(void *a, int mode) { return 0; }
 int camera_start_encode(void *a) { return -1; }
 int camera_stop_encode(void *a) { return -1; }
+
+/*
+ * Camera preview SurfaceTexture compatibility for PlayBook's 2013 SGX540
+ * wsegl-screen.so:
+ *   BB10's camera.default.so requests format 0x21 (33, QNX NV12) via
+ *   Surface::setBuffersFormat(33) and copies NV12 frames via
+ *   android::copy_frame(). PlayBook's wsegl-screen.so rejects
+ *   SCREEN_FORMAT_NV12 (12) pixmaps in eglCreateImageKHR with
+ *   EGL_BAD_PARAMETER (0x300c). Remap format 33 -> 1 (RGBA_8888) at
+ *   Surface::setBuffersFormat and BufferQueue::dequeueBuffer, and convert
+ *   NV12 -> RGBA8888/BGRA8888 in android::copy_frame().
+ */
+int _ZN7android7Surface16setBuffersFormatEi(void *self, int format) {
+    typedef int (*fn_t)(void *, int);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "_ZN7android7Surface16setBuffersFormatEi");
+    if (format == 33) {
+        compat_log("bb10_compat: Surface::setBuffersFormat(33/NV12 -> 1/RGBA_8888)");
+        format = 1;
+    }
+    return real_fn ? real_fn(self, format) : -1;
+}
+
+int _ZN7android11BufferQueue13dequeueBufferEPiPNS_2spINS_5FenceEEEjjjj(
+    void *self, int *outBuf, void *outFence,
+    uint32_t w, uint32_t h, uint32_t format, uint32_t usage)
+{
+    typedef int (*fn_t)(void *, int *, void *, uint32_t, uint32_t, uint32_t, uint32_t);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "_ZN7android11BufferQueue13dequeueBufferEPiPNS_2spINS_5FenceEEEjjjj");
+    if (format == 33) {
+        format = 1;
+    }
+    return real_fn ? real_fn(self, outBuf, outFence, w, h, format, usage) : -1;
+}
+
+int _Z31gralloc_format_to_native_formati(int fmt) {
+    if (fmt == 33) {
+        return 8; /* SCREEN_FORMAT_RGBA8888 */
+    }
+    typedef int (*fn_t)(int);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "_Z31gralloc_format_to_native_formati");
+    return real_fn ? real_fn(fmt) : -1;
+}
+
+int _Z18get_bpp_for_formati(int fmt) {
+    if (fmt == 33) {
+        return 4;
+    }
+    typedef int (*fn_t)(int);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "_Z18get_bpp_for_formati");
+    return real_fn ? real_fn(fmt) : 4;
+}
+
+static inline uint8_t clamp_u8(int v) {
+    return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
+}
+
+static int g_copy_frame_logged = 0;
+
+void _ZN7android10copy_frameEPhS0_jjjxxi(
+    uint8_t *src, uint8_t *dst,
+    uint32_t w, uint32_t h,
+    uint32_t src_stride,
+    int64_t uv_offset, int64_t uv_stride,
+    int dst_stride)
+{
+    if (!src || !dst || w == 0 || h == 0) return;
+    if (!g_copy_frame_logged) {
+        g_copy_frame_logged = 1;
+        compat_log("bb10_compat: copy_frame NV12->RGBA %ux%u src_s=%u uv_off=%lld uv_s=%lld dst_s=%d",
+                   w, h, src_stride, (long long)uv_offset, (long long)uv_stride, dst_stride);
+    }
+    int64_t min_uv = (int64_t)h * (int64_t)src_stride;
+    int64_t uvo = (uv_offset > min_uv) ? uv_offset : min_uv;
+    const uint8_t *uv_base = src + uvo;
+    uint32_t uvs = (uv_stride > 0) ? (uint32_t)uv_stride : src_stride;
+    uint32_t dst_row_bytes = (uint32_t)(dst_stride > 0 ? dst_stride : (int)w) * 4u;
+
+    for (uint32_t y = 0; y < h; y++) {
+        const uint8_t *yp = src + (size_t)y * src_stride;
+        const uint8_t *uvp = uv_base + (size_t)(y >> 1) * uvs;
+        uint8_t *dp = dst + (size_t)y * dst_row_bytes;
+        for (uint32_t x = 0; x < w; x += 2) {
+            int u = (int)uvp[x] - 128;
+            int v = (int)uvp[x + 1] - 128;
+            int r_off = (359 * v) >> 8;
+            int g_off = (-88 * u - 183 * v) >> 8;
+            int b_off = (454 * u) >> 8;
+
+            int y0 = (int)yp[x];
+            dp[0] = clamp_u8(y0 + b_off);
+            dp[1] = clamp_u8(y0 + g_off);
+            dp[2] = clamp_u8(y0 + r_off);
+            dp[3] = 255;
+
+            if (x + 1 < w) {
+                int y1 = (int)yp[x + 1];
+                dp[4] = clamp_u8(y1 + b_off);
+                dp[5] = clamp_u8(y1 + g_off);
+                dp[6] = clamp_u8(y1 + r_off);
+                dp[7] = 255;
+            }
+            dp += 8;
+        }
+    }
+}
 """
 
 AUDIO_MANAGER_C = r"""
@@ -1626,10 +1918,27 @@ def main():
         omx_src, "-o", omx_so,
     ], env)
 
-    # 3. Build stubs for the remaining 15 missing BB10 libraries
+    # 2d. Build clean-room PlayBook geolocation shim (liblocation_manager.so.1)
+    loc_src = os.path.join(HERE, "src", "playbook_location.c")
+    loc_so = os.path.join(OUT_LIB, "liblocation_manager.so.1")
+    run([
+        CC, *CFLAGS, *LDFLAGS,
+        "-Wl,-soname,liblocation_manager.so.1",
+        loc_src, "-o", loc_so,
+    ], env)
+
+    # 2e. Build clean-room PlayBook classic Bluetooth shim (libbtapi.so.1)
+    bt_src = os.path.join(HERE, "src", "playbook_bt.c")
+    bt_so = os.path.join(OUT_LIB, "libbtapi.so.1")
+    run([
+        CC, *CFLAGS, *LDFLAGS,
+        "-Wl,-soname,libbtapi.so.1",
+        bt_src, "-o", bt_so,
+    ], env)
+
+    # 3. Build stubs for the remaining 13 missing BB10 libraries
     unres = parse_unresolved_by_lib()
     stub_libs = [
-        "liblocation_manager.so.1",
         "libcsm.so.1",
         "libpng16.so.0",
         "libsensor.so.1",
@@ -1642,7 +1951,6 @@ def main():
         "libcontext.so.1",
         "libnfc.so.1",
         "libtrackpad_converter.so.1",
-        "libbtapi.so.1",
         "libPushService.so.1",
     ]
     return_zero = {

@@ -55,6 +55,14 @@ public final class R {
 package android.os;
 public class Bundle {}
 """,
+    "android/os/Environment.java": """
+package android.os;
+import java.io.File;
+public class Environment {
+    public static String DIRECTORY_DOWNLOADS = "Download";
+    public static File getExternalStoragePublicDirectory(String type) { return null; }
+}
+""",
     "android/os/Handler.java": """
 package android.os;
 public class Handler {
@@ -65,8 +73,10 @@ public class Handler {
 """,
     "android/net/Uri.java": """
 package android.net;
+import java.io.File;
 public abstract class Uri {
     public static Uri parse(String uriString) { return null; }
+    public static Uri fromFile(File file) { return null; }
 }
 """,
     "android/util/DisplayMetrics.java": """
@@ -99,6 +109,7 @@ package android.content;
 import android.net.Uri;
 public class Intent {
     public static final String ACTION_MAIN = "android.intent.action.MAIN";
+    public static final String ACTION_VIEW = "android.intent.action.VIEW";
     public static final String ACTION_PACKAGE_ADDED = "android.intent.action.PACKAGE_ADDED";
     public static final String ACTION_PACKAGE_REMOVED = "android.intent.action.PACKAGE_REMOVED";
     public static final String ACTION_PACKAGE_REPLACED = "android.intent.action.PACKAGE_REPLACED";
@@ -111,6 +122,7 @@ public class Intent {
     public Intent addCategory(String category) { return this; }
     public Intent setComponent(ComponentName component) { return this; }
     public Intent setData(Uri data) { return this; }
+    public Intent setDataAndType(Uri data, String type) { return this; }
     public Intent setFlags(int flags) { return this; }
 }
 """,
@@ -347,6 +359,7 @@ public class Activity extends Context {
     protected void onDestroy() {}
     public void onBackPressed() {}
     public void setContentView(View view) {}
+    public void finish() {}
 }
 """,
 }
@@ -447,6 +460,70 @@ def sign_apk_v1_android43(unsigned_apk, signed_apk, cert_pem, key_pem):
         zout.writestr("META-INF/CERT.RSA", rsa_bytes)
 
 
+def make_downloads_icon_png():
+    """Generate a clean-room 86x86 blue rounded-tile Downloads icon PNG."""
+    import struct
+    import zlib
+    w = h = 86
+    r = 16
+    rows = []
+    for y in range(h):
+        row = bytearray([0])
+        for x in range(w):
+            # Rounded square mask
+            dx = 0
+            dy = 0
+            if x < r:
+                dx = r - x
+            elif x >= w - r:
+                dx = x - (w - 1 - r)
+            if y < r:
+                dy = r - y
+            elif y >= h - r:
+                dy = y - (h - 1 - r)
+            if dx * dx + dy * dy > r * r:
+                row.extend((0, 0, 0, 0))
+                continue
+            # Smooth vertical blue/teal gradient matching PBLauncher
+            t = y / (h - 1.0)
+            cr = int(28 + (14 - 28) * t)
+            cg = int(130 + (82 - 130) * t)
+            cb = int(206 + (148 - 206) * t)
+            # Subtle top border highlight
+            if y == 1 or (y < 3 and x > r and x < w - r):
+                cr = min(255, cr + 40)
+                cg = min(255, cg + 40)
+                cb = min(255, cb + 40)
+            # White downward arrow shaft + triangle + tray bar
+            in_shaft = (36 <= x <= 49) and (18 <= y <= 46)
+            in_head = (42 <= y <= 60) and (abs(x - 42.5) <= (60 - y) * 1.15)
+            in_tray = ((22 <= x <= 63) and (64 <= y <= 70)) or (
+                (22 <= x <= 28 or 57 <= x <= 63) and (56 <= y <= 70)
+            )
+            if in_shaft or in_head or in_tray:
+                row.extend((255, 255, 255, 255))
+            else:
+                row.extend((cr, cg, cb, 255))
+        rows.append(bytes(row))
+
+    def chunk(tag, data):
+        return (
+            struct.pack(">I", len(data))
+            + tag
+            + data
+            + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+        )
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    raw = zlib.compress(b"".join(rows), 9)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", ihdr)
+        + chunk(b"IDAT", raw)
+        + chunk(b"IEND", b"")
+    )
+
+
 def main():
     if not os.path.exists(FRAMEWORK_RES):
         sys.exit(f"Missing framework-res.apk at {FRAMEWORK_RES} (set BB10_FRAMEWORK_RES)")
@@ -469,11 +546,14 @@ def main():
 
     run(java_prefix + ["javac", "--release", "8", "-Xlint:-options", "-d", STUB_CLS] + stub_files)
 
-    # 2. Compile LauncherActivity.java against stubs
-    app_java = os.path.join(LAUNCHER_DIR, "src/com/local/pblauncher/LauncherActivity.java")
+    # 2. Compile LauncherActivity.java and DownloadsActivity.java against stubs
+    app_javas = [
+        os.path.join(LAUNCHER_DIR, "src/com/local/pblauncher/LauncherActivity.java"),
+        os.path.join(LAUNCHER_DIR, "src/com/local/pblauncher/DownloadsActivity.java"),
+    ]
     run(java_prefix + [
         "javac", "--release", "8", "-Xlint:-options",
-        "-cp", STUB_CLS, "-d", APP_CLS, app_java,
+        "-cp", STUB_CLS, "-d", APP_CLS, *app_javas,
     ])
     downgrade_classfile_to_java7(APP_CLS)
 
@@ -481,12 +561,16 @@ def main():
     dex_path = os.path.join(WORK_DIR, "classes.dex")
     run(java_prefix + [DX, "--dex", f"--output={dex_path}", APP_CLS])
 
-    # 4. Generate clean-room Android robot launcher icon using package_bar.py helper
+    # 4. Generate clean-room launcher & Downloads icons
     sys.path.insert(0, HERE)
     import package_bar
     icon_path = os.path.join(RES_DIR, "drawable-mdpi/ic_launcher.png")
     with open(icon_path, "wb") as f:
         f.write(package_bar.make_icon_png())
+
+    dl_icon_path = os.path.join(RES_DIR, "drawable-mdpi/ic_downloads.png")
+    with open(dl_icon_path, "wb") as f:
+        f.write(make_downloads_icon_png())
 
     # 5. Package manifest + resources via aapt
     unsigned_apk = os.path.join(WORK_DIR, "PBLauncher.unsigned.apk")

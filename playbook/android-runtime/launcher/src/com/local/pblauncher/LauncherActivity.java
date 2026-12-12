@@ -62,6 +62,8 @@ public class LauncherActivity extends Activity {
     private static final String[][] EXTRA_MAIN_ACTIVITIES = new String[][] {
         // Built-in Android 4.3 Sound Recorder declares ACTION_MAIN without CATEGORY_LAUNCHER
         { "com.android.soundrecorder", "com.android.soundrecorder.SoundRecorder" },
+        // Clean-room Downloads viewer replacing BB10's signature-mismatched DownloadProviderUi
+        { "com.local.pblauncher", "com.local.pblauncher.DownloadsActivity" },
     };
 
     private static final String[] BUILTIN_ORDER = new String[] {
