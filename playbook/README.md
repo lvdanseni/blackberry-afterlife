@@ -42,7 +42,8 @@
 | `scripts/pb_flash_pw.py` | Runs `bb10mt`, answers the device-password prompt, and stops if a password attempt is used up |
 | `scripts/tls-switch.sh` | Applies the OpenSSL 1.0.2u and CA overlay on the device and restarts the AIR server |
 | `scripts/android-perms-fix.sh` | Restores official modes on the Android runtime while keeping `sys.android.*`, `native/`, `native/scripts/`, and `start-android-core.sh` reachable/writable for re-rooting |
-| `scripts/restore-layout.sh` | Restores the saved 5-dock + 11-app single-page home-screen layout (`layout/2026-10-03/`), writes persistent `/var/etc/default_dock` and `/var/etc/default_order`, installs the **Dev Mode** and **fast.com** home-screen shortcuts, and updates Browser bookmarks |
+| `scripts/restore-layout.sh` | Restores the saved 5-dock + 11-app single-page home-screen layout (`layout/2026-10-03/`), writes persistent `/var/etc/default_dock` and `/var/etc/default_order`, installs the **Dev Mode** and **fast.com** home-screen shortcuts, updates Browser bookmarks, and syncs time/timezone from the laptop |
+| `scripts/sync-time.sh` | Syncs the PlayBook's UTC clock, RTC, POSIX `_CS_TIMEZONE`, and PPS `tzDatabaseId` to the connected laptop's current time and timezone |
 | `scripts/on-boot-root.sh` | Experimental once-per-boot root/TLS hook tested via `start-android-core.sh` (requires a signed Android app trigger; blocked by stock `launcher-secure` for unsigned apps) |
 | `root-kit-hardening.diff` | Our security and stability fixes to Psyden's root kit (`/accounts/devuser`): closes port 9090, key-only SSH, `umask 002` in `restart-launcher.sh`, and runs `tls-switch.sh` before `restart-launcher.sh` |
 | `openssl/build.sh`, `shim/`, `test/tlstest.c` | Reproducible OpenSSL 1.0.2u build, a missing-header shim, and an HTTPS test through the system libcurl |

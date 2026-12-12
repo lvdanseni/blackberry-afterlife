@@ -141,3 +141,6 @@ ssh -o BatchMode=yes playbook "mkdir -p $BROWSER_DATA"
 scp -O "$TMPDB" "playbook:$BROWSER_DATA/browser-v1.0.db"
 rm -f "$TMPDB"
 ssh -o BatchMode=yes playbook "chown 100001000:10000 $BROWSER_DATA/browser-v1.0.db && chmod 644 $BROWSER_DATA/browser-v1.0.db"
+
+# 8. Sync PlayBook clock and timezone to the host laptop.
+"$SCRIPT_DIR/sync-time.sh" playbook
