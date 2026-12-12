@@ -64,6 +64,25 @@ public class LauncherActivity extends Activity {
         { "com.android.soundrecorder", "com.android.soundrecorder.SoundRecorder" },
     };
 
+    private static final String[] BUILTIN_ORDER = new String[] {
+        "com.android.browser",
+        "com.android.calculator2",
+        "com.android.quicksearchbox",
+        "com.android.soundrecorder",
+        "com.android.gallery3d",
+        "com.android.videoeditor",
+        "com.android.contacts",
+        "com.android.development",
+        "com.android.settings",
+    };
+
+    private static int builtinRank(String pkg) {
+        for (int i = 0; i < BUILTIN_ORDER.length; i++) {
+            if (BUILTIN_ORDER[i].equals(pkg)) return i;
+        }
+        return BUILTIN_ORDER.length;
+    }
+
     private LinearLayout mContentLayout;
     private TextView mClockText;
     private TextView mDateText;
@@ -410,7 +429,14 @@ public class LauncherActivity extends Activity {
             }
         };
         Collections.sort(userApps, byLabel);
-        Collections.sort(sysApps, byLabel);
+        Collections.sort(sysApps, new Comparator<AppEntry>() {
+            public int compare(AppEntry a, AppEntry b) {
+                int ra = builtinRank(a.pkg);
+                int rb = builtinRank(b.pkg);
+                if (ra != rb) return ra - rb;
+                return a.label.compareToIgnoreCase(b.label);
+            }
+        });
 
         mContentLayout.removeAllViews();
 
