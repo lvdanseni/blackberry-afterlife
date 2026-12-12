@@ -59,6 +59,11 @@ public class LauncherActivity extends Activity {
         HIDDEN_PACKAGES.add("com.android.providers.downloads.ui");
     }
 
+    private static final String[][] EXTRA_MAIN_ACTIVITIES = new String[][] {
+        // Built-in Android 4.3 Sound Recorder declares ACTION_MAIN without CATEGORY_LAUNCHER
+        { "com.android.soundrecorder", "com.android.soundrecorder.SoundRecorder" },
+    };
+
     private LinearLayout mContentLayout;
     private TextView mClockText;
     private TextView mDateText;
@@ -374,6 +379,28 @@ public class LauncherActivity extends Activity {
                 sysApps.add(entry);
             } else {
                 userApps.add(entry);
+            }
+        }
+
+        // Include built-in ACTION_MAIN utilities that omit CATEGORY_LAUNCHER
+        for (int i = 0; i < EXTRA_MAIN_ACTIVITIES.length; i++) {
+            String epkg = EXTRA_MAIN_ACTIVITIES[i][0];
+            String ecls = EXTRA_MAIN_ACTIVITIES[i][1];
+            String key = epkg + "/" + ecls;
+            if (seen.contains(key)) continue;
+            Intent extra = new Intent(Intent.ACTION_MAIN);
+            extra.setComponent(new ComponentName(epkg, ecls));
+            List<ResolveInfo> extraInfos = pm.queryIntentActivities(extra, 0);
+            if (extraInfos != null && !extraInfos.isEmpty()) {
+                ResolveInfo ri = extraInfos.get(0);
+                ActivityInfo ai = ri.activityInfo;
+                if (ai != null) {
+                    seen.add(key);
+                    CharSequence cs = ri.loadLabel(pm);
+                    String label = (cs != null && cs.length() > 0) ? cs.toString() : "Sound Recorder";
+                    Drawable icon = ri.loadIcon(pm);
+                    sysApps.add(new AppEntry(label, ai.packageName, ai.name, icon, true));
+                }
             }
         }
 
