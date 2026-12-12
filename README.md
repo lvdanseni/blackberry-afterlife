@@ -32,7 +32,7 @@ Both run QNX and share BlackBerry's flashing protocol, so these parts are common
 - **The flasher.** Both are flashed with [bb10mt](https://github.com/bb10root/bb10mt), using the same Linux setup (udev rule, libfuse2) and the same "start the listener first, then plug in" trick to catch the bootloader. See [common/](common/).
 - **Firmware formats.** Both use the same autoloader and `.signed` image layout (`common/al_inspect.py` reads them).
 - **Rooting mechanics.** Both devices hijack the Android runtime's `start-android-core.sh`, but BB10 has a user-partition boot hook while PlayBook Tablet OS 2.1 does not. See [common/root-methods.md](common/root-methods.md).
-- **Android runtimes.** We analysed whether the Leap's Android 4.3 runtime could run on the PlayBook. The verdict: a long shot (17 missing libraries, 353 unresolved symbols). Scripts are in `playbook/analysis/bb10rt/`.
+- **Android runtimes.** We are porting the Leap's Android 4.3 runtime onto the PlayBook using clean-room QNX shims and relocation patches. Phases 0, 1, and core Phase 2 are verified on hardware: full Android 4.3 boot (`BOOT_COMPLETED`, 60+ Binder services), hardware PowerVR SGX 540 `SurfaceFlinger` + `OpenGLRenderer`, ARMv7 NDK `.so` execution, and a pixel-verified 1024x600 Calculator render. Remaining in Phase 2: host QNX `screen` parent window for live LCD visibility/touch and third-party APK sideloading. See [playbook/android-runtime/README.md](playbook/android-runtime/README.md).
 
 Everything else is device-specific, which is why each device has its own folder.
 

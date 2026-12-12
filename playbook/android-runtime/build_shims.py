@@ -1,0 +1,651 @@
+#!/usr/bin/env python3
+"""Build QNX ARMv7 shims, stubs, and helper binaries for running BB10's Android 4.3 runtime on PlayBook."""
+import os
+import re
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLAYBOOK_DIR = os.path.abspath(os.path.join(HERE, ".."))
+UNRESOLVED_TXT = os.path.join(PLAYBOOK_DIR, "analysis/bb10rt/unresolved.txt")
+QNX_TARGET = os.environ.get(
+    "QNX_TARGET",
+    os.path.join(PLAYBOOK_DIR, "sdk/psyden-gcc9/playbook-gcc9/qnx650"),
+)
+QNX_HOST = os.environ.get(
+    "QNX_HOST",
+    os.path.join(QNX_TARGET, "x86_64-linux"),
+)
+CC = os.path.join(QNX_TARGET, "bin/arm-blackberry-qnx8eabi-gcc")
+
+OUT_SRC = os.path.join(HERE, "out", "gen-src")
+OUT_LIB = os.path.join(HERE, "out", "shims")
+OUT_BIN = os.path.join(HERE, "out", "bin")
+os.makedirs(OUT_SRC, exist_ok=True)
+os.makedirs(OUT_LIB, exist_ok=True)
+os.makedirs(OUT_BIN, exist_ok=True)
+
+CFLAGS = [
+    "-march=armv7-a",
+    "-mtune=cortex-a9",
+    "-mfpu=neon",
+    "-mfloat-abi=softfp",
+    "-O2",
+    "-fPIC",
+    "-Wall",
+    "-Wextra",
+    "-Wno-unused-parameter",
+]
+LDFLAGS = ["-shared", "-static-libgcc"]
+
+SLOG2_C = r"""
+#include <errno.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+typedef struct slog2_buf {
+    char name[64];
+    uint8_t verbosity;
+} slog2_buf_t;
+
+typedef slog2_buf_t *slog2_buffer_t;
+
+typedef struct {
+    const char *buffer_name;
+    int num_pages;
+} slog2_buffer_config_t;
+
+typedef struct {
+    int num_buffers;
+    const char *buffer_set_name;
+    uint8_t verbosity_level;
+    slog2_buffer_config_t buffer_config[4];
+} slog2_buffer_set_config_t;
+
+static slog2_buf_t g_default_storage = { "default", 5 };
+static slog2_buffer_t g_default_buf = &g_default_storage;
+static slog2_buf_t g_pool[32];
+static int g_pool_used = 0;
+
+static void slog2_emit(slog2_buffer_t buf, uint16_t code, uint8_t severity, const char *msg) {
+    char line[1024];
+    const char *bname = (buf && buf->name[0]) ? buf->name : "slog2";
+    int n = snprintf(line, sizeof(line), "[%d:%s:s%u:c%u] %s\n",
+                     (int)getpid(), bname, (unsigned)severity, (unsigned)code,
+                     msg ? msg : "(null)");
+    if (n <= 0) return;
+    if ((size_t)n >= sizeof(line)) n = (int)sizeof(line) - 1;
+
+    const char *to_stderr = getenv("BB10RT_SLOG2_STDERR");
+    if (to_stderr && to_stderr[0] == '1') {
+        (void)write(2, line, (size_t)n);
+    }
+    const char *logpath = getenv("BB10RT_SLOG2_FILE");
+    if (!logpath || !logpath[0]) logpath = "/var/bb10rt/logs/slog2.log";
+    int fd = open(logpath, O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (fd >= 0) {
+        (void)write(fd, line, (size_t)n);
+        close(fd);
+    }
+}
+
+int slog2_register(slog2_buffer_set_config_t *config, slog2_buffer_t *handles, uint32_t flags) {
+    if (!config || !handles || config->num_buffers <= 0) {
+        errno = EINVAL;
+        return -1;
+    }
+    int count = config->num_buffers;
+    if (count > 4) count = 4;
+    for (int i = 0; i < count; i++) {
+        slog2_buf_t *b = &g_pool[g_pool_used++ & 31];
+        const char *nm = config->buffer_config[i].buffer_name;
+        if (!nm || !nm[0]) nm = config->buffer_set_name;
+        if (!nm || !nm[0]) nm = "bb10";
+        snprintf(b->name, sizeof(b->name), "%s", nm);
+        b->verbosity = config->verbosity_level ? config->verbosity_level : 5;
+        handles[i] = b;
+    }
+    return 0;
+}
+
+slog2_buffer_t slog2_set_default_buffer(slog2_buffer_t buffer) {
+    slog2_buffer_t prev = g_default_buf;
+    if (buffer) g_default_buf = buffer;
+    return prev;
+}
+
+int slog2_reset(void) {
+    g_default_buf = &g_default_storage;
+    return 0;
+}
+
+int slog2_set_verbosity(slog2_buffer_t buffer, uint8_t verbosity) {
+    slog2_buffer_t b = buffer ? buffer : g_default_buf;
+    if (b) b->verbosity = verbosity;
+    return 0;
+}
+
+uint8_t slog2_get_verbosity(slog2_buffer_t buffer) {
+    slog2_buffer_t b = buffer ? buffer : g_default_buf;
+    return b ? b->verbosity : 5;
+}
+
+int vslog2f(slog2_buffer_t buffer, uint16_t code, uint8_t severity, const char *format, va_list arglist) {
+    char msg[768];
+    if (format) {
+        vsnprintf(msg, sizeof(msg), format, arglist);
+    } else {
+        msg[0] = '\0';
+    }
+    slog2_emit(buffer ? buffer : g_default_buf, code, severity, msg);
+    return 0;
+}
+
+int slog2f(slog2_buffer_t buffer, uint16_t code, uint8_t severity, const char *format, ...) {
+    va_list ap;
+    va_start(ap, format);
+    int r = vslog2f(buffer, code, severity, format, ap);
+    va_end(ap);
+    return r;
+}
+
+int slog2c(slog2_buffer_t buffer, uint16_t code, uint8_t severity, const char *data) {
+    slog2_emit(buffer ? buffer : g_default_buf, code, severity, data);
+    return 0;
+}
+"""
+
+COMPAT_C = r"""
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <math.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <time.h>
+#include <ucontext.h>
+#include <unistd.h>
+
+static void compat_log(const char *fmt, ...) {
+    typedef int (*vslog2f_fn)(void *, uint16_t, uint8_t, const char *, va_list);
+    static vslog2f_fn fn = NULL;
+    if (!fn) fn = (vslog2f_fn)dlsym(RTLD_DEFAULT, "vslog2f");
+    if (!fn) return;
+    va_list ap;
+    va_start(ap, fmt);
+    fn(NULL, 0, 4, fmt, ap);
+    va_end(ap);
+}
+
+/* Optional SIGSEGV register/stack dumper when BB10RT_TRAP_SEGV=1 */
+static void bb10_segv_handler(int sig, siginfo_t *si, void *uctx) {
+    ucontext_t *uc = (ucontext_t *)uctx;
+    fprintf(stderr, "\n=== BB10RT SIGSEGV sig=%d addr=%p ===\n", sig, si ? si->si_addr : NULL);
+    if (uc) {
+        unsigned int *g = uc->uc_mcontext.cpu.gpr;
+        fprintf(stderr, "r0=%08x r1=%08x r2=%08x r3=%08x\n", g[0], g[1], g[2], g[3]);
+        fprintf(stderr, "r4=%08x r5=%08x r6=%08x r7=%08x\n", g[4], g[5], g[6], g[7]);
+        fprintf(stderr, "r8=%08x r9=%08x sl=%08x fp=%08x\n", g[8], g[9], g[10], g[11]);
+        fprintf(stderr, "ip=%08x sp=%08x lr=%08x pc=%08x\n", g[12], g[13], g[14], g[15]);
+        unsigned int *sp = (unsigned int *)g[13];
+        fprintf(stderr, "stack (%08x):\n", g[13]);
+        for (int i = 0; i < 32; i += 4) {
+            fprintf(stderr, "  +%02x: %08x %08x %08x %08x\n",
+                    i * 4, sp[i], sp[i + 1], sp[i + 2], sp[i + 3]);
+        }
+    }
+    fflush(stderr);
+    _exit(139);
+}
+
+__attribute__((constructor))
+static void bb10_install_trap(void) {
+    const char *t = getenv("BB10RT_TRAP_SEGV");
+    if (!t || t[0] != '1') return;
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = bb10_segv_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, NULL);
+}
+
+/* --- ARM EABI & QNX libc/forensics gaps found by LD_BIND_NOW on PlayBook --- */
+
+int __aeabi_idiv0(int r) { return r; }
+long long __aeabi_ldiv0(long long r) { return r; }
+
+int slogf(int opcode, int severity, const char *fmt, ...) {
+    typedef int (*vslog2f_fn)(void *, uint16_t, uint8_t, const char *, va_list);
+    static vslog2f_fn fn = NULL;
+    if (!fn) fn = (vslog2f_fn)dlsym(RTLD_DEFAULT, "vslog2f");
+    if (!fn) return 0;
+    va_list ap;
+    va_start(ap, fmt);
+    int r = fn(NULL, (uint16_t)opcode, (uint8_t)severity, fmt, ap);
+    va_end(ap);
+    return r;
+}
+
+int forensics_logworthy_async(void *a, void *b, void *c, void *d) { return 0; }
+
+/* Optional root-retention helper for binder daemon if non-root dup_chid is denied */
+int setreuid(uid_t ruid, uid_t euid) {
+    const char *kr = getenv("BB10RT_KEEP_ROOT");
+    if (kr && kr[0] == '1') return 0;
+    typedef int (*fn_t)(uid_t, uid_t);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "setreuid");
+    return real_fn ? real_fn(ruid, euid) : -1;
+}
+
+/*
+ * BB10's init and installd run as android_root (UID 800 on PlayBook, mapped
+ * to 0 by libbionic) rather than real QNX root, so chown() to Android app UIDs
+ * fails with EPERM on QNX6FS. When chown fails with EPERM under android_root,
+ * widen permissions (0777 for dirs, 0666 for files) so target Android app UIDs
+ * (system=810, apps=1000x) can read/write their own /data/data/<pkg> dirs.
+ */
+static void relax_for_app_uid(const char *path) {
+    struct stat st;
+    if (!path || stat(path, &st) != 0) return;
+    typedef int (*chmod_fn_t)(const char *, mode_t);
+    static chmod_fn_t real_chmod = NULL;
+    if (!real_chmod) real_chmod = (chmod_fn_t)dlsym(RTLD_NEXT, "chmod");
+    if (!real_chmod) return;
+    real_chmod(path, S_ISDIR(st.st_mode) ? 0777 : 0666);
+}
+
+int chown(const char *path, uid_t owner, gid_t group) {
+    typedef int (*fn_t)(const char *, uid_t, gid_t);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "chown");
+    int r = real_fn ? real_fn(path, owner, group) : -1;
+    if (r != 0 && errno == EPERM && (geteuid() == 0 || geteuid() == 800)) {
+        relax_for_app_uid(path);
+        errno = 0;
+        return 0;
+    }
+    return r;
+}
+
+int lchown(const char *path, uid_t owner, gid_t group) {
+    typedef int (*fn_t)(const char *, uid_t, gid_t);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "lchown");
+    int r = real_fn ? real_fn(path, owner, group) : -1;
+    if (r != 0 && errno == EPERM && (geteuid() == 0 || geteuid() == 800)) {
+        relax_for_app_uid(path);
+        errno = 0;
+        return 0;
+    }
+    return r;
+}
+
+int fchown(int fd, uid_t owner, gid_t group) {
+    typedef int (*fn_t)(int, uid_t, gid_t);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "fchown");
+    int r = real_fn ? real_fn(fd, owner, group) : -1;
+    if (r != 0 && errno == EPERM && (geteuid() == 0 || geteuid() == 800)) {
+        errno = 0;
+        return 0;
+    }
+    return r;
+}
+
+int chmod(const char *path, mode_t mode) {
+    typedef int (*fn_t)(const char *, mode_t);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "chmod");
+    if (path && (geteuid() == 0 || geteuid() == 800) &&
+        (strncmp(path, "/data/data/", 11) == 0 || strncmp(path, "/data/user/", 11) == 0)) {
+        struct stat st;
+        if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+            mode |= 0777;
+        }
+    }
+    int r = real_fn ? real_fn(path, mode) : -1;
+    if (r != 0 && errno == EPERM && (geteuid() == 0 || geteuid() == 800)) { errno = 0; return 0; }
+    return r;
+}
+
+/*
+ * BB10 QNX 6.6 added advice=5 (POSIX_MADV_DISCARD), used by Dalvik's
+ * dvmHeapBitmapZero() and dvmHeapSource to discard and zero-fill anonymous
+ * pages. PlayBook's 2014 QNX 6.6.0 kernel returns EINVAL for advice=5, leaving
+ * stale GC mark bits set across collections and crashing scanObject().
+ * Emulate advice=5 via MAP_PRIVATE|MAP_ANON|MAP_FIXED on page-aligned interior
+ * ranges (releases physical RAM and guarantees demand-zero) plus memset on any
+ * unaligned edges. Must be loaded via LD_PRELOAD so it interposes before libc.
+ */
+int posix_madvise(void *addr, size_t len, int advice) {
+    if (advice == 5) {
+        if (!addr || len == 0) return 0;
+        uintptr_t start = (uintptr_t)addr;
+        uintptr_t end = start + len;
+        uintptr_t p_start = (start + 4095u) & ~(uintptr_t)4095u;
+        uintptr_t p_end = end & ~(uintptr_t)4095u;
+        if (p_start < p_end) {
+            if (p_start > start) memset((void *)start, 0, p_start - start);
+            void *r = mmap((void *)p_start, p_end - p_start,
+                           PROT_READ | PROT_WRITE,
+                           MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
+            if (r == MAP_FAILED) {
+                memset((void *)p_start, 0, p_end - p_start);
+            }
+            if (end > p_end) memset((void *)p_end, 0, end - p_end);
+        } else {
+            memset(addr, 0, len);
+        }
+        return 0;
+    }
+    typedef int (*fn_t)(void *, size_t, int);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "posix_madvise");
+    return real_fn ? real_fn(addr, len, advice) : 0;
+}
+
+/* --- QNX 6.6 libc / procmgr / nbutil / math compat --- */
+
+int procmgr_timer_tolerance(pid_t pid, const uint64_t *ntime, uint64_t *otime) {
+    if (otime) *otime = 0;
+    return 0;
+}
+
+uint32_t arc4random(void) {
+    uint32_t val = 0;
+    int fd = open("/dev/urandom", O_RDONLY);
+    if (fd >= 0) {
+        ssize_t n = read(fd, &val, sizeof(val));
+        close(fd);
+        if (n == (ssize_t)sizeof(val)) return val;
+    }
+    static uint32_t state = 0;
+    if (state == 0) state = (uint32_t)time(NULL) ^ ((uint32_t)getpid() << 16) ^ 0x9e3779b9u;
+    state ^= state << 13;
+    state ^= state >> 17;
+    state ^= state << 5;
+    return state;
+}
+
+/* Minimal pipe-backed inotify stub so FileObserver poll/select blocks cleanly */
+static int g_inotify_wd = 1;
+static int g_inotify_wfd[16];
+static int g_inotify_rfd[16];
+static int g_inotify_cnt = 0;
+
+int inotify_init(void) {
+    int p[2];
+    if (pipe(p) != 0) return -1;
+    fcntl(p[0], F_SETFD, FD_CLOEXEC);
+    fcntl(p[1], F_SETFD, FD_CLOEXEC);
+    if (g_inotify_cnt < 16) {
+        g_inotify_rfd[g_inotify_cnt] = p[0];
+        g_inotify_wfd[g_inotify_cnt] = p[1];
+        g_inotify_cnt++;
+    }
+    return p[0];
+}
+
+int inotify_add_watch(int fd, const char *pathname, uint32_t mask) {
+    if (fd < 0 || !pathname) {
+        errno = EINVAL;
+        return -1;
+    }
+    return g_inotify_wd++;
+}
+
+int inotify_rm_watch(int fd, int wd) { return 0; }
+
+float _FSinx(float x, unsigned int qoff, int sm) {
+    float r = (qoff & 1u) ? cosf(x) : sinf(x);
+    if (qoff & 2u) r = -r;
+    return r;
+}
+
+/* --- Newer libpps.so.1 helpers --- */
+
+int pps_decoder_push_array(void *decoder, const char *name) {
+    typedef int (*fn_t)(void *, const char *);
+    static fn_t fn = NULL;
+    if (!fn) fn = (fn_t)dlsym(RTLD_DEFAULT, "pps_decoder_push");
+    return fn ? fn(decoder, name) : -1;
+}
+
+int pps_encoder_set_option(void *encoder, int opt, int val) { return 0; }
+int pps_encoder_add_from_decoder(void *encoder, const char *name, void *decoder) { return 0; }
+
+/* --- Newer QNX msgserver helpers (used by mediaserver / camera) --- */
+
+void *msgserver_create(void *a, void *b, void *c) {
+    compat_log("bb10_compat stub: msgserver_create");
+    errno = ENOSYS;
+    return NULL;
+}
+
+int msgserver_add(void *srv, void *a, void *b, void *c) {
+    compat_log("bb10_compat stub: msgserver_add");
+    errno = ENOSYS;
+    return -1;
+}
+
+int msgserver_thread_loop(void *srv) {
+    compat_log("bb10_compat stub: msgserver_thread_loop");
+    errno = ENOSYS;
+    return -1;
+}
+
+/* --- Missing libscreen.so.1 session/device/property helpers (Phase 2) --- */
+
+/*
+ * BB10's libframebuffer_screen.so queries SCREEN_PROPERTY_DPI (115 / 0x73),
+ * which PlayBook's libscreen.so.1 rejects with ENOTSUP (48). Interpose and
+ * return PlayBook's physical 7" 1024x600 density (170 DPI).
+ */
+int screen_get_display_property_iv(void *disp, int pname, int *param) {
+    if (pname == 115 /* SCREEN_PROPERTY_DPI */) {
+        if (param) *param = 170;
+        return 0;
+    }
+    typedef int (*fn_t)(void *, int, int *);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "screen_get_display_property_iv");
+    return real_fn ? real_fn(disp, pname, param) : -1;
+}
+
+int screen_create_session_type(void **pses, void *ctx, int type) {
+    compat_log("bb10_compat stub: screen_create_session_type(type=%d)", type);
+    if (pses) *pses = NULL;
+    errno = ENOSYS;
+    return -1;
+}
+
+int screen_destroy_session(void *ses) { return 0; }
+
+int screen_get_device_property_cv(void *dev, int pname, int len, char *param) {
+    compat_log("bb10_compat stub: screen_get_device_property_cv(pname=%d)", pname);
+    if (param && len > 0) param[0] = '\0';
+    errno = ENOSYS;
+    return -1;
+}
+
+int screen_notify(void *ctx, int type, void *obj, void *ev) { return 0; }
+int screen_set_session_property_iv(void *ses, int pname, const int *param) { return 0; }
+int screen_set_session_property_pv(void *ses, int pname, void **param) { return 0; }
+
+/* --- Missing libasound / libcamapi / libinput_client / libclipboard symbols --- */
+
+int snd_mixer_open_pcm(void **handle, int card, int dev, int subdev, int mode) {
+    errno = ENOSYS;
+    return -ENOSYS;
+}
+
+int snd_pcm_plugin_set_enable(void *handle, int plugin) { return 0; }
+int ictrl_cursor_changed(void *a, void *b) { return 0; }
+int clipboard_write_time(void *a, void *b) { return 0; }
+
+int _camera_get_physical_property(void *a, void *b, void *c) { return -1; }
+int camera_config_focus_assist(void *a, void *b) { return -1; }
+int camera_init_video_encoder(void *a, void *b, void *c) { return -1; }
+int camera_meta_get_face_id(void *a, void *b) { return -1; }
+int camera_meta_get_face_region(void *a, void *b) { return -1; }
+int camera_meta_get_face_score(void *a, void *b) { return -1; }
+int camera_meta_iterate_metadata(void *a, void *b, void *c) { return -1; }
+int camera_set_resource_pid(void *a, int pid) { return 0; }
+int camera_set_vf_mode(void *a, int mode) { return -1; }
+int camera_start_encode(void *a) { return -1; }
+int camera_stop_encode(void *a) { return -1; }
+"""
+
+
+def parse_unresolved_by_lib():
+    libs = {}
+    cur = None
+    with open(UNRESOLVED_TXT) as f:
+        for line in f:
+            m = re.match(r"^##\s+([^\s:]+):", line)
+            if m:
+                cur = m.group(1)
+                if "(inferred)" in line or cur.startswith("CORE"):
+                    cur = None
+                continue
+            if cur and line.startswith("  syms: "):
+                libs.setdefault(cur, set()).update(line.strip()[6:].split())
+    return libs
+
+
+def run(cmd, env):
+    print("+", " ".join(cmd))
+    subprocess.run(cmd, check=True, env=env)
+
+
+def main():
+    env = os.environ.copy()
+    env["QNX_TARGET"] = QNX_TARGET
+    env["QNX_HOST"] = QNX_HOST
+    env.setdefault("QNX_ABI", "arm-blackberry-qnx8eabi")
+    env.setdefault("QNX_INC", os.path.join(QNX_TARGET, "include"))
+    env.setdefault("QNX_BIN", os.path.join(QNX_TARGET, "bin"))
+    env.setdefault("QNX_PREBUILT", os.path.join(QNX_TARGET, env["QNX_ABI"]))
+    env.setdefault("QNX_PREBUILT_BIN", os.path.join(QNX_HOST, env["QNX_ABI"], "bin"))
+    env.setdefault("QNX_PREBUILT_LIBEXEC", os.path.join(QNX_HOST, env["QNX_ABI"], "lib"))
+    env.setdefault("QNX_PREBUILT_GCCLIB", os.path.join(env["QNX_PREBUILT_LIBEXEC"], "gcc", env["QNX_ABI"], "9.3.0"))
+
+    # 1. Build libbb10_compat.so.1
+    compat_src = os.path.join(OUT_SRC, "bb10_compat.c")
+    compat_so = os.path.join(OUT_LIB, "libbb10_compat.so.1")
+    with open(compat_src, "w") as f:
+        f.write(COMPAT_C)
+    run([
+        CC, *CFLAGS, *LDFLAGS,
+        "-Wl,-soname,libbb10_compat.so.1",
+        "-Wl,--allow-shlib-undefined",
+        compat_src, "-lm", "-o", compat_so,
+    ], env)
+
+    # 2. Build libslog2.so.1 (pulls in libbb10_compat.so.1 for every BB10 ELF)
+    slog2_src = os.path.join(OUT_SRC, "slog2.c")
+    slog2_so = os.path.join(OUT_LIB, "libslog2.so.1")
+    with open(slog2_src, "w") as f:
+        f.write(SLOG2_C)
+    run([
+        CC, *CFLAGS, *LDFLAGS,
+        "-Wl,-soname,libslog2.so.1",
+        "-Wl,--no-as-needed",
+        slog2_src, compat_so,
+        "-o", slog2_so,
+    ], env)
+
+    # 3. Build stubs for the remaining 16 missing BB10 libraries
+    unres = parse_unresolved_by_lib()
+    stub_libs = [
+        "libaudio_manager.so.1",
+        "liblocation_manager.so.1",
+        "libcsm.so.1",
+        "libpng16.so.0",
+        "libsensor.so.1",
+        "libresarb.so.1",
+        "libVoiceServices.so.1",
+        "libgeo_search.so.1",
+        "libtracelog.so.1",
+        "libbb_a11y_rt.so.1",
+        "libbb_a11y_at.so.1",
+        "libcontext.so.1",
+        "libnfc.so.1",
+        "libtrackpad_converter.so.1",
+        "libbtapi.so.1",
+        "libPushService.so.1",
+    ]
+    return_zero = {
+        "audio_manager_wait_for_initialization",
+        "ccl_init",
+        "ccl_shutdown",
+        "bb_a11y_bridge_initialize",
+        "resarb_register",
+        "resarb_deregister",
+        "resarb_begin",
+        "resarb_end",
+        "sensor_exists",
+        "TrackpadAlgoInit",
+    }
+
+    for lib in stub_libs:
+        syms = sorted(unres.get(lib, set()))
+        c_lines = [
+            "#include <errno.h>",
+            "#include <stdint.h>",
+            f"/* Auto-generated stub for {lib} ({len(syms)} symbols) */",
+        ]
+        for s in syms:
+            ret = "0" if s in return_zero else "-1"
+            safe_id = "stub_" + re.sub(r"[^A-Za-z0-9_]", "_", s)
+            c_lines.append(
+                f'int {safe_id}(void) __asm__("{s}");\n'
+                f"int {safe_id}(void) {{ errno = ENOSYS; return {ret}; }}"
+            )
+        if not syms:
+            c_lines.append("int __bb10rt_empty_stub(void) { return 0; }")
+        src_path = os.path.join(OUT_SRC, lib + ".c")
+        so_path = os.path.join(OUT_LIB, lib)
+        with open(src_path, "w") as f:
+            f.write("\n".join(c_lines) + "\n")
+        run([CC, *CFLAGS, *LDFLAGS, f"-Wl,-soname,{lib}", src_path, "-o", so_path], env)
+
+    # 4. Build helper binaries (bb10_exec, test_ndk)
+    bin_flags = [
+        "-march=armv7-a", "-mtune=cortex-a9", "-mfpu=neon", "-mfloat-abi=softfp",
+        "-O2", "-static-libgcc", "-Wall", "-Wextra",
+    ]
+    for name in ("bb10_exec", "test_ndk"):
+        run([
+            CC, *bin_flags,
+            os.path.join(HERE, "src", name + ".c"),
+            "-o", os.path.join(OUT_BIN, name),
+        ], env)
+
+    # Verify zero libgcc_s.so.1 dependencies
+    print("\n=== Built shims verification ===")
+    for fn in sorted(os.listdir(OUT_LIB)):
+        p = os.path.join(OUT_LIB, fn)
+        out = subprocess.run(["readelf", "-d", p], capture_output=True, text=True).stdout
+        needed = re.findall(r"NEEDED.*\[(.*)\]", out)
+        print(f"  {fn:30s} ({os.path.getsize(p):6d} B) NEEDED={needed}")
+        if "libgcc_s.so.1" in needed:
+            print("ERROR: libgcc_s.so.1 dependency found in", fn, file=sys.stderr)
+            sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

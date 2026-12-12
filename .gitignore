@@ -36,6 +36,8 @@ playbook/webkit/pb-browser/pb_trace.c
 
 # Copies of BlackBerry system files pulled off the device
 playbook/device-backups/
+playbook/android-runtime/out/
+playbook/android-runtime/work/
 playbook/analysis/crash-core/
 playbook/analysis/bb10rt/*
 !playbook/analysis/bb10rt/*.py
