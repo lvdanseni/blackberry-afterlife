@@ -792,6 +792,30 @@ int snd_mixer_open_pcm(void **handle, void *pcm) {
 }
 
 int snd_pcm_plugin_set_enable(void *handle, int plugin) { return 0; }
+
+/*
+ * PlayBook's SGX540 libIMGegl.so stalls for 1 second on cross-context
+ * eglClientWaitSyncKHR() calls (notably Android 4.3 WebView's GL tile queue:
+ * "BufferQueue: dequeueBuffer: timeout waiting for fence"). Flush commands and
+ * cap the wait at 16 ms, treating EGL_TIMEOUT_EXPIRED_KHR (0x30F5) as
+ * EGL_CONDITION_SATISFIED_KHR (0x30F6).
+ */
+int eglClientWaitSyncKHR(void *dpy, void *sync, int flags, uint64_t timeout) {
+    typedef int (*fn_t)(void *, void *, int, uint64_t);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "eglClientWaitSyncKHR");
+    if (!real_fn) {
+        void *h = dlopen("libEGL.so", RTLD_LAZY | RTLD_LOCAL);
+        if (!h) h = dlopen("/var/bb10rt/native/system/lib/libEGL.so", RTLD_LAZY | RTLD_LOCAL);
+        if (h) real_fn = (fn_t)dlsym(h, "eglClientWaitSyncKHR");
+    }
+    if (!real_fn) return 0x30F6; /* EGL_CONDITION_SATISFIED_KHR */
+    uint64_t capped = (timeout > 16000000ULL) ? 16000000ULL : timeout;
+    int r = real_fn(dpy, sync, flags | 1 /* EGL_SYNC_FLUSH_COMMANDS_BIT_KHR */, capped);
+    if (r == 0x30F5) return 0x30F6;
+    return r;
+}
+
 int ictrl_cursor_changed(void *a, void *b) { return 0; }
 int clipboard_write_time(void *a, void *b) { return 0; }
 
@@ -811,29 +835,81 @@ int camera_stop_encode(void *a) { return -1; }
 AUDIO_MANAGER_C = r"""
 #include <errno.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 /*
  * Clean-room libaudio_manager.so.1 shim for PlayBook.
  * Satisfies BB10 audio.primary.default.so and audio_policy.default.so so
  * AudioFlinger and AudioPolicyService initialize and stream PCM through
- * PlayBook's native QNX libasound.so.2 (/dev/snd/pcmPreferredp + mixerC0D0).
+ * PlayBook's native QNX libasound.so.2 (/dev/snd/pcmPreferredp + mixerC0D0),
+ * while reading/writing real speaker volume through PlayBook's audioman PPS
+ * interface (/pps/services/audio/status and /pps/services/audio/control).
  */
-static double g_output_level = 80.0;
+static double g_output_level = 55.0;
 static double g_voice_level = 80.0;
 static int g_input_mute = 0;
 static int g_btsco_status = 0;
 static unsigned int g_next_handle = 1;
 
+static int pps_headphone_connected(void) {
+    FILE *f = fopen("/pps/services/audio/devices/headphone", "r");
+    if (!f) return 0;
+    char line[128];
+    int conn = 0;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, "connected:b:true", 16) == 0) {
+            conn = 1;
+            break;
+        }
+    }
+    fclose(f);
+    return conn;
+}
+
+static double pps_read_volume(const char *dev_name, double fallback) {
+    FILE *f = fopen("/pps/services/audio/status", "r");
+    if (!f) return fallback;
+    char key[64];
+    snprintf(key, sizeof(key), "output.%s.volume:n:", dev_name);
+    size_t klen = strlen(key);
+    char line[256];
+    double val = fallback;
+    while (fgets(line, sizeof(line), f)) {
+        if (strncmp(line, key, klen) == 0) {
+            val = atof(line + klen);
+            break;
+        }
+    }
+    fclose(f);
+    return val;
+}
+
+static void pps_write_volume(const char *dev_name, double level) {
+    if (level < 0.0) level = 0.0;
+    if (level > 100.0) level = 100.0;
+    FILE *f = fopen("/pps/services/audio/control", "w");
+    if (!f) return;
+    fprintf(f, "msg::set_output_level\nid::1\ndat:json:{\"name\":\"%s\",\"level\":%.2f}\n",
+            dev_name, level);
+    fclose(f);
+}
+
 int audio_manager_wait_for_initialization(void) { return 0; }
 
 int audio_manager_get_default_device(int *dev) {
-    if (dev) *dev = 0; /* AUDIO_MANAGER_DEVICE_MAIN (PlayBook speakers) */
+    if (dev) *dev = pps_headphone_connected() ? 1 : 0; /* 0=speaker, 1=headphone */
     return 0;
 }
 
 int audio_manager_is_device_connected(int dev, uint8_t *connected) {
-    if (connected) *connected = (dev == 0) ? 1 : 0;
+    if (connected) {
+        if (dev == 0) *connected = 1;
+        else if (dev == 1 || dev == 2) *connected = (uint8_t)pps_headphone_connected();
+        else *connected = 0;
+    }
     return 0;
 }
 
@@ -860,14 +936,18 @@ int audio_manager_get_voice_service_status(int service, int *status) {
 }
 
 int audio_manager_get_output_level(int dev, double *level) {
-    (void)dev;
+    const char *name = (dev == 1 || (dev == 255 && pps_headphone_connected())) ? "headphone" : "speaker";
+    g_output_level = pps_read_volume(name, g_output_level);
     if (level) *level = g_output_level;
     return 0;
 }
 
 int audio_manager_set_output_level(int dev, double level) {
-    (void)dev;
+    const char *name = (dev == 1 || (dev == 255 && pps_headphone_connected())) ? "headphone" : "speaker";
+    if (level < 0.0) level = 0.0;
+    if (level > 100.0) level = 100.0;
     g_output_level = level;
+    pps_write_volume(name, level);
     return 0;
 }
 
@@ -1055,7 +1135,7 @@ def main():
         "-march=armv7-a", "-mtune=cortex-a9", "-mfpu=neon", "-mfloat-abi=softfp",
         "-O2", "-static-libgcc", "-Wall", "-Wextra",
     ]
-    for name in ("bb10_exec", "test_ndk"):
+    for name in ("bb10_exec", "test_ndk", "android43_ctl"):
         run([
             CC, *bin_flags,
             os.path.join(HERE, "src", name + ".c"),

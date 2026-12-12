@@ -44,8 +44,9 @@ chmod 666 /var/bb10rt/logs/slog2.log /var/bb10rt/logs/p2-logcat.txt
 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/binder </dev/null >/dev/null 2>&1 &
 sleep 2
 
-# 5. Start logcat and Android 4.3 init with libbb10_compat.so.1 preloaded
-/var/bb10rt/native/system/bin/logcat -v brief >/var/bb10rt/logs/p2-logcat.txt 2>&1 &
+# 5. Start logcat, host command dispatcher, and Android 4.3 init with libbb10_compat.so.1 preloaded
+/var/bb10rt/native/system/bin/logcat -v brief </dev/null >/var/bb10rt/logs/p2-logcat.txt 2>&1 &
+[ -x /var/bb10rt/android43_ctl ] && /var/bb10rt/android43_ctl </dev/null >/dev/null 2>&1 &
 LD_PRELOAD=/var/bb10rt/shims/libbb10_compat.so.1 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/init </dev/null >/var/bb10rt/logs/init-p2.log 2>&1 &
 
 # 6. Wait for boot, then wake Android PowerManager if it booted asleep
