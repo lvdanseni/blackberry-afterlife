@@ -1,19 +1,18 @@
 diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/opt/www/cgi/RLogging.cgi devuser-hardened/opt/www/cgi/RLogging.cgi
 --- devuser-orig/opt/www/cgi/RLogging.cgi	2026-10-02 17:06:31.152969367 -0400
 +++ devuser-hardened/opt/www/cgi/RLogging.cgi	2026-12-13 11:32:00.000000000 -0500
-@@ -10,10 +10,9 @@
+@@ -10,10 +10,7 @@
  
      touch /tmp/######ROOTED######
  
 -    mount -t qnx6 /accounts/devuser/fs1.qnx6 /q
-+    touch /tmp/pb-on-boot-root.done
- 
+-
 -    slay qconn
 -    /base/usr/sbin/qconn port=9090 &
  
      ln -sPf /accounts/devuser/.ssh /root/.ssh
      ln -sPf /accounts/devuser/.profile /root/.profile
-@@ -25,15 +24,25 @@
+@@ -25,15 +22,24 @@
  
      /accounts/devuser/symlink.sh > /dev/null 2>&1 < /dev/null &
      sleep 2
@@ -22,7 +21,6 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/opt/www/cgi/RLoggi
      sleep 1.5
  else
      cp -R /accounts/devuser/.ssh /root/
-+    touch /tmp/pb-on-boot-root.done
      sleep 0.5
  fi
  
@@ -95,7 +93,7 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/root.sh devuser-ha
  
      ln -sPf /accounts/devuser/.ssh /root/.ssh
  
-@@ -39,4 +37,12 @@
+@@ -39,4 +37,17 @@
  
  # 2. Start the watchdog process in the background
  # (Change this path if you saved the watchdog script somewhere else)
@@ -103,10 +101,15 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/root.sh devuser-ha
 \ No newline at end of file
 +/accounts/devuser/sshd-watchdog.sh &
 +
-+# 3. Re-apply the OpenSSL 1.0.2u / CA overlay for the Browser (non-persistent; idempotent; log: /accounts/devuser/tls-new/switch.log)
++# 3. Stop unused PlayBook daemons to keep 1 GB RAM free (reclaims ~40 MB)
++for svc in ema printd ebm pim; do
++    /base/scripts/startup.sh "$svc" stop >/dev/null 2>&1 || true
++done
++
++# 4. Re-apply the OpenSSL 1.0.2u / CA overlay for the Browser (non-persistent; idempotent; log: /accounts/devuser/tls-new/switch.log)
 +cd / && on -d /bin/sh /accounts/devuser/tls-new/tls-switch.sh
 +
-+# 4. Start on-demand Android 4.3 launcher watcher (one-tap launch from PlayBook Home Screen)
++# 5. Start on-demand Android 4.3 launcher watcher (one-tap launch from PlayBook Home Screen)
 +if [ -x /var/bb10rt/android43_ctl ] && ! pidin -F "%n" | grep -q "android43_ctl"; then
 +    cd / && on -d /var/bb10rt/android43_ctl </dev/null >/dev/null 2>&1
 +fi

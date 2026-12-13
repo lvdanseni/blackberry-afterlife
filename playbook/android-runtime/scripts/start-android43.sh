@@ -9,6 +9,18 @@ export ANDROID_PLAYER_HOME=/var/bb10rt/phase2
 export ANDROID_ROOT=/system
 export ANDROID_DATA=/data
 
+# 0. Self-heal permissions and phase2 asset symlinks that reset on fresh flash or cold boot
+chmod 1777 /tmp 2>/dev/null
+for sub in images system sbin scripts; do
+    [ -e "/var/bb10rt/phase2/$sub" ] || ln -sf "/var/bb10rt/native/$sub" "/var/bb10rt/phase2/$sub" 2>/dev/null
+done
+for cfg in /var/bb10rt/phase2/*.cfg /var/bb10rt/native/*.cfg /var/bb10rt/native/system/build.cfg; do
+    if [ -f "$cfg" ]; then
+        chown 0:0 "$cfg" 2>/dev/null
+        chmod 644 "$cfg" 2>/dev/null
+    fi
+done
+
 # 1. Launch the PlayBook host window BAR if not already running
 if ! pidin -F "%n" | grep -q "android43_host"; then
     cat <<EOF > /pps/system/navigator/control

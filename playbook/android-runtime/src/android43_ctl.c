@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -145,6 +146,10 @@ static void perform_clean_shutdown(void) {
 int main(void) {
     signal(SIGTERM, on_term_signal);
     signal(SIGINT, on_term_signal);
+
+    /* PlayBook creates RAM /tmp as 0755 on every boot; sandboxed android43_host
+     * (dev1) and PBLauncher need sticky world-write to drop trigger/cmd files. */
+    chmod("/tmp", 01777);
 
     unlink(CMD_FILE);
     unlink(STOP_FILE);

@@ -149,6 +149,7 @@ def main():
         zf.writestr("META-INF/MANIFEST.MF", MANIFEST)
         zf.writestr("native/icon.png", make_icon_png())
         zi = zipfile.ZipInfo("native/android43_host")
+        zi.create_system = 3
         zi.external_attr = 0o100755 << 16
         zf.writestr(zi, open(BIN, "rb").read())
     print(f"Packaged {OUT_BAR} ({os.path.getsize(OUT_BAR)} bytes)")
