@@ -100,20 +100,29 @@ It is still a 2011 tablet with 1 GB of RAM, so it will not replace a modern iPad
 
 ## Quick Start
 
-### 1. First-time flash, root, and hardening (Linux only)
-Everything is built from public downloads (see [Reproducing from scratch](#reproducing-from-scratch) below).
+### 1. First-time flash, harden, and full restore (Linux only, 5 commands)
+Everything is built from public downloads (see [Reproducing from scratch](#reproducing-from-scratch) below). Once the prerequisites are in place, the whole revival is five commands:
 
-1. **Flash official 2.1.0.1917, then Psyden's ROOT V1.4 image** over USB using `bb10mt` (start `bb10mt` first, then plug in the powered-off PlayBook). `bb10mt`'s `"Signature send error"` on the root image is harmless on the PlayBook's 2011 bootrom.
-2. **Enable Development Mode** on the tablet (*Settings -> Security -> Development Mode*) and set USB Connections to *Connect to Mac*.
-3. **Run Psyden's root script:**
+1. **Flash Psyden's `ROOT V1.4` image** (unplug, power completely off, plug back in when prompted; `"Signature send error"` is harmless on PlayBook):
    ```sh
-   python3 third-party/psyden/PlayBook-root-setup-V3.py --ip 169.254.0.1 --password <device-password>
+   playbook/scripts/flash-playbook.sh
    ```
-4. **Install your SSH key and harden the root kit immediately:** apply [root-kit-hardening.diff](root-kit-hardening.diff) to `/accounts/devuser` on the PlayBook and replace `/accounts/devuser/.ssh/authorized_keys2` with your own key. This closes port 9090, enforces key-only SSH, and auto-applies the TLS 1.2 upgrade and Android 4.3 launcher daemon on every future re-root.
-5. **Remove the 20 dead cloud apps** using `scripts/pb_cgi.py Uninstall <id>` (always use `-` instead of `.` in package IDs, and keep `sys.bbbridge`).
-6. **Sync clock & timezone:** `common/scripts/sync-time.sh playbook` (or `playbook/scripts/sync-time.sh`).
+2. **Enable Development Mode** on the tablet (*Settings -> Security -> Development Mode*, set a device password) and set *Settings -> Storage & Sharing -> USB Connections* to **Connect to Mac**.
+3. **Root, harden, debloat, and upgrade stock Browser TLS 1.2** (installs your SSH key, closes port 9090, removes `/q` mount, trims unused daemons, resets third-party URLs, fixes `sys.android` permissions while keeping `start-android-core.sh` `0777`, removes 20 dead cloud apps, stages OpenSSL 1.0.2u + 236 CAs, and syncs clock):
+   ```sh
+   PB_PASSWORD=<device-password> playbook/scripts/setup-playbook.sh playbook
+   ```
+4. **Deploy AL Browser and Android 4.3** (builds any missing artifacts, stages `/var/albrowser` and `/var/bb10rt` with tuned `48m`/`64m` heaps, `phase2/images`, `build.cfg` `0644`, `qnx_settings.db`, VLC Ducati prefs, and installs PBLauncher + any APKs you pass):
+   ```sh
+   common/al-browser/deploy.sh playbook
+   PB_PASSWORD=<device-password> playbook/android-runtime/deploy.sh playbook path/to/vlc.apk path/to/koreader.apk path/to/opencamera.apk path/to/chromadoze.apk
+   ```
+5. **Apply Home Screen layout and verify everything** (puts AL Browser in dock slot #1, Android 4.3 + shortcuts in grid, and runs the 19-point read-only health check):
+   ```sh
+   playbook/scripts/restore-layout.sh && playbook/scripts/check-health.sh playbook
+   ```
 
-Full step-by-step flashing and initial rooting instructions are in [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md).
+Full step-by-step flashing and initial rooting background is in [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md).
 
 ### 2. Re-rooting after a reboot (tethered, ~15 seconds)
 Root on Tablet OS 2.1 is **tethered**: rebooting resets RAM overlays and turns Development Mode off. Stock `launcher-secure` verifies `sys.android`'s `MANIFEST.MF` on first launch after a cold boot and blocks all unsigned `.bar` apps, so neither a standalone "Root" app nor a persistent `start-android-core.sh` edit can run before tethered re-root. After a reboot:
@@ -180,7 +189,7 @@ Build guides for each component:
 | `PB-BROWSER-BUILD-GUIDE.md`, `webkit/` | WPE WebKit 2.36.8 / GLib / libsoup QNX 6.5 cross-compile patches and original PB Browser sources (superseded by shared [../common/al-browser/](../common/al-browser/)) |
 | `openssl/` | Reproducible OpenSSL 1.0.2u build script, QNX shim, and HTTPS test |
 | `root-kit-hardening.diff` | Security and stability patch for Psyden's root kit (`/accounts/devuser`) |
-| `scripts/` | Linux and on-device helpers (`pb_cgi.py`, `pb_install.py`, `pb_door.py`, `pb_flash_pw.py`, `tls-switch.sh`, `android-perms-fix.sh`, `restore-layout.sh`, `sync-time.sh` wrapper) |
+| `scripts/` | One-command setup and verification (`flash-playbook.sh`, `setup-playbook.sh`, `check-health.sh`, `restore-layout.sh`, `tls-switch.sh`, `android-perms-fix.sh`, `pb_cgi.py`, `pb_install.py`, `pb_door.py`, `pb_flash_pw.py`, `sync-time.sh` wrapper) |
 | `layout/` | Saved home-screen layout, 55-app baseline list, and 86x86 shortcut icons |
 | `notes/` | [engineering-notes.md](notes/engineering-notes.md) (consolidated pitfalls & technical fixes) and [rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) |
 | `analysis/` | Static ELF analysis scripts (`bb10rt/`), firmware diffs (`image-diff/`), and symbol lists |

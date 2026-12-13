@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# One-command deployer for the BB10 Android 4.3 runtime port on a rooted PlayBook.
+# Builds any missing shims/BAR/APK outputs, tunes init.cfg/default.cfg for 1 GB RAM
+# (48m/64m Dalvik heaps), stages /var/bb10rt/ with all required permissions and
+# phase2/images symlinks, installs android43-host.bar, boots Android 4.3, installs
+# PBLauncher + any APK paths passed as extra arguments, and configures qnx_settings.db,
+# screen_off_timeout, and VLC Ducati hardware decode prefs.
+#
+# Usage:
+#   PB_PASSWORD=yourpw playbook/android-runtime/deploy.sh [ssh-host] [extra.apk ...]
+# Defaults: ssh-host=playbook, PB_IP=169.254.0.1
+set -euo pipefail
+
+HOST="${1:-playbook}"
+shift || true
+EXTRA_APKS=("$@")
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+PB_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+OUT="$SCRIPT_DIR/out"
+BB10_NATIVE="${BB10_NATIVE:-$PB_ROOT/analysis/bb10rt/bb10-apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native}"
+PB_IP="${PB_IP:-169.254.0.1}"
+
+if [ ! -d "$BB10_NATIVE/system" ]; then
+    echo "ERROR: BB10 sys.android native tree not found at $BB10_NATIVE" >&2
+    echo "Extract sys.android from your BB10 10.3.3 firmware first (see playbook/android-runtime/README.md)." >&2
+    exit 1
+fi
+
+if [ -z "${PB_PASSWORD:-}" ]; then
+    read -r -s -p "PlayBook Development Mode password (for installing android43-host.bar): " PB_PASSWORD
+    echo ""
+fi
+export PB_PASSWORD PB_IP
+
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+
+echo "=== 1. Ensuring all shims, patched syslibs, BAR, PBLauncher, keymaps, and CAs are built ==="
+[ -f "$OUT/shims/libbb10_compat.so.1" ] && [ -f "$OUT/bin/android43_ctl" ] || python3 "$SCRIPT_DIR/build_shims.py"
+[ -f "$OUT/patched_syslib/libdvm.so" ] || python3 "$SCRIPT_DIR/patch_rel32.py"
+[ -f "$OUT/android43-host.bar" ] || python3 "$SCRIPT_DIR/package_bar.py"
+[ -f "$OUT/PBLauncher.apk" ] || python3 "$SCRIPT_DIR/build_launcher.py"
+[ -f "$OUT/keymaps/BlackBerry.kl" ] || python3 "$SCRIPT_DIR/gen_keymaps.py"
+[ -d "$OUT/cacerts" ] || python3 "$SCRIPT_DIR/sync_cacerts.py"
+
+echo "=== 2. Assembling PlayBook-tuned /var/bb10rt archive ==="
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+mkdir -p "$STAGE/bb10rt/phase2" "$STAGE/bb10rt/shims" "$STAGE/bb10rt/logs" "$STAGE/bb10rt/data/misc/keychain/cacerts-added"
+
+cp -a "$BB10_NATIVE" "$STAGE/bb10rt/native"
+cp "$OUT/patched_syslib/"*.so "$STAGE/bb10rt/native/system/lib/"
+cp "$OUT/keymaps/BlackBerry.kl" "$STAGE/bb10rt/native/system/usr/keylayout/BlackBerry.kl"
+cp "$OUT/keymaps/BlackBerry.kcm" "$STAGE/bb10rt/native/system/usr/keychars/BlackBerry.kcm"
+
+cp "$OUT/shims/"*.so* "$STAGE/bb10rt/shims/"
+cp "$OUT/bin/bb10_exec" "$OUT/bin/android43_ctl" "$OUT/bin/pb_grab" "$STAGE/bb10rt/"
+cp "$SCRIPT_DIR/scripts/a43" "$SCRIPT_DIR/scripts/start-android43.sh" "$SCRIPT_DIR/scripts/stop-android43.sh" "$STAGE/bb10rt/"
+cp "$OUT/PBLauncher.apk" "$STAGE/bb10rt/"
+cp "$OUT/cacerts/"*.0 "$STAGE/bb10rt/data/misc/keychain/cacerts-added/"
+
+# Tune default.cfg and init.cfg for PlayBook's 1 GB non-overcommit QNX RAM (48m/64m heaps)
+cp "$STAGE/bb10rt/native/default.cfg" "$STAGE/bb10rt/phase2/default.cfg"
+cat <<'EOF' >> "$STAGE/bb10rt/phase2/default.cfg"
+dalvik.vm.heapgrowthlimit=48m
+dalvik.vm.heapsize=64m
+ro.qnx.vm.heapgrowthlimit.low=48m
+ro.qnx.vm.heapgrowthlimit=48m
+ro.qnx.vm.heapgrowthlimit.high=48m
+ro.qnx.vm.heapsize.low=64m
+ro.qnx.vm.heapsize=64m
+ro.qnx.vm.heapsize.high=64m
+EOF
+
+python3 - "$STAGE/bb10rt/native/init.cfg" "$STAGE/bb10rt/phase2/init.cfg" <<'PY'
+import sys
+txt = open(sys.argv[1]).read()
+txt = txt.replace(
+    "    #export GRAPHICS_ROOT /usr/lib/graphics/omap4430",
+    "    export GRAPHICS_ROOT /usr/lib/graphics/omap4430\n"
+    "    export LD_LIBRARY_PATH /var/bb10rt/shims:/system/lib:/system/vendor/lib:/usr/lib/graphics/omap4430:/proc/boot:/lib:/usr/lib:/lib/dll\n"
+    "    export LD_PRELOAD /var/bb10rt/shims/libbb10_compat.so.1",
+)
+for old, new in [
+    ("setprop ro.qnx.vm.heapgrowthlimit.low 128m", "setprop ro.qnx.vm.heapgrowthlimit.low 48m"),
+    ("setprop ro.qnx.vm.heapgrowthlimit 256m", "setprop ro.qnx.vm.heapgrowthlimit 48m"),
+    ("setprop ro.qnx.vm.heapgrowthlimit.high 384m", "setprop ro.qnx.vm.heapgrowthlimit.high 48m"),
+    ("setprop ro.qnx.vm.heapsize.low 128m", "setprop ro.qnx.vm.heapsize.low 64m"),
+    ("setprop ro.qnx.vm.heapsize 256m", "setprop ro.qnx.vm.heapsize 64m"),
+    ("setprop ro.qnx.vm.heapsize.high 384m", "setprop ro.qnx.vm.heapsize.high 64m"),
+]:
+    assert old in txt, f"Expected line missing in init.cfg: {old}"
+    txt = txt.replace(old, new)
+open(sys.argv[2], "w").write(txt)
+PY
+
+cp "$STAGE/bb10rt/phase2/init.cfg" "$STAGE/bb10rt/native/init.cfg"
+cp "$STAGE/bb10rt/phase2/default.cfg" "$STAGE/bb10rt/native/default.cfg"
+
+(cd "$STAGE" && zip -0 -q -r -y bb10rt.zip bb10rt)
+
+echo "=== 3. Uploading /var/bb10rt to $HOST ==="
+timeout 150 scp -O "${SSH_OPTS[@]}" "$STAGE/bb10rt.zip" "$HOST:/tmp/bb10rt.zip"
+
+timeout 100 ssh "${SSH_OPTS[@]}" "$HOST" '
+set -e
+if [ -x /var/bb10rt/stop-android43.sh ]; then
+    /var/bb10rt/stop-android43.sh >/dev/null 2>&1 || true
+fi
+for p in $(pidin arg | awk "/android43_ctl/ && !/awk/ {print \$1}"); do
+    kill -9 "$p" 2>/dev/null || true
+done
+rm -rf /var/bb10rt
+unzip -oq /tmp/bb10rt.zip -d /var
+rm -f /tmp/bb10rt.zip
+
+# Symlink phase2 assets (required for EditText cursor PNGs in images/bucket_8/)
+for sub in images system sbin scripts; do
+    ln -sf "/var/bb10rt/native/$sub" "/var/bb10rt/phase2/$sub"
+done
+
+# Permissions: executables, 0644 root:nto on ALL .cfg files (including build.cfg!), sticky /tmp
+chmod 1777 /tmp
+chmod 755 /var/bb10rt/bb10_exec /var/bb10rt/android43_ctl /var/bb10rt/pb_grab /var/bb10rt/a43 /var/bb10rt/start-android43.sh /var/bb10rt/stop-android43.sh
+chmod 755 /var/bb10rt/shims/*.so*
+chmod 755 /var/bb10rt/native/system/bin/* /var/bb10rt/native/system/xbin/* 2>/dev/null || true
+find /var/bb10rt/native /var/bb10rt/phase2 -name "*.cfg" -o -name "*.prop" | while read f; do
+    chown 0:0 "$f"
+    chmod 644 "$f"
+done
+mkdir -p /var/bb10rt/data/dalvik-cache /var/bb10rt/data/app /var/bb10rt/data/data /var/bb10rt/data/local/tmp /var/bb10rt/logs
+chmod -R 777 /var/bb10rt/data /var/bb10rt/logs
+chmod 644 /var/bb10rt/data/misc/keychain/cacerts-added/*.0
+
+cd / && on -d /var/bb10rt/android43_ctl </dev/null >/dev/null 2>&1
+sleep 1
+pidin arg | grep "[a]ndroid43_ctl"
+'
+
+echo "=== 4. Installing android43-host.bar ==="
+timeout 30 python3 "$PB_ROOT/scripts/pb_install.py" "$OUT/android43-host.bar"
+timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'chmod 755 /apps/com.local.android43.*/native/android43_host'
+
+echo "=== 5. Booting Android 4.3 (first boot builds dalvik-cache, ~60-90s) ==="
+timeout 160 ssh "${SSH_OPTS[@]}" "$HOST" '
+cd / && /bin/sh /var/bb10rt/start-android43.sh </dev/null >/tmp/a43-boot.log 2>&1 &
+i=0
+while [ $i -lt 140 ]; do
+    [ -f /tmp/android43_ready ] && break
+    sleep 2
+    i=$((i + 2))
+done
+echo "Boot ready in ${i}s (stage: $(cat /tmp/android43_stage 2>/dev/null || echo none))"
+grep -E "ro\.build\.id|Boot is finished" /var/bb10rt/logs/p2-logcat.txt | sed -n "1,5p" || true
+'
+
+echo "=== 6. Installing PBLauncher + extra APKs ==="
+timeout 60 ssh "${SSH_OPTS[@]}" "$HOST" '/var/bb10rt/a43 pm install -r /var/bb10rt/PBLauncher.apk'
+for apk in "${EXTRA_APKS[@]}"; do
+    base="$(basename "$apk")"
+    echo "  Installing $base..."
+    timeout 60 scp -O "${SSH_OPTS[@]}" "$apk" "$HOST:/tmp/$base"
+    timeout 90 ssh "${SSH_OPTS[@]}" "$HOST" "/var/bb10rt/a43 pm install -r '/tmp/$base' && rm -f '/tmp/$base'"
+done
+
+echo "=== 7. Configuring hide_backbar=1 (qnx_settings.db), screen_off_timeout, and VLC prefs ==="
+timeout 30 ssh "${SSH_OPTS[@]}" "$HOST" '/var/bb10rt/stop-android43.sh --keep-ctl'
+
+TMPQ="$STAGE/qnx_settings.db"
+if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'test -f /var/bb10rt/data/data/com.android.systemui/databases/qnx_settings.db'; then
+    timeout 15 scp -O "${SSH_OPTS[@]}" "$HOST:/var/bb10rt/data/data/com.android.systemui/databases/qnx_settings.db" "$TMPQ"
+fi
+python3 - "$TMPQ" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("""CREATE TABLE IF NOT EXISTS qnx_settings (
+    _id INTEGER PRIMARY KEY AUTOINCREMENT,
+    package TEXT UNIQUE,
+    hide_backbar INTEGER DEFAULT 0,
+    hide_titlebar INTEGER DEFAULT 0,
+    fullscreen INTEGER DEFAULT 0)""")
+for pkg in [
+    "com.local.pblauncher",
+    "com.android.settings",
+    "org.videolan.vlc",
+    "org.koreader.launcher",
+    "net.sourceforge.opencamera",
+]:
+    con.execute("INSERT OR REPLACE INTO qnx_settings (package, hide_backbar, hide_titlebar, fullscreen) VALUES (?, 1, 1, 1)", (pkg,))
+con.commit()
+con.close()
+PY
+timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'mkdir -p /var/bb10rt/data/data/com.android.systemui/databases && rm -f /var/bb10rt/data/data/com.android.systemui/databases/qnx_settings.db-journal'
+timeout 15 scp -O "${SSH_OPTS[@]}" "$TMPQ" "$HOST:/var/bb10rt/data/data/com.android.systemui/databases/qnx_settings.db"
+
+TMPS="$STAGE/settings.db"
+if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'test -f /var/bb10rt/data/data/com.android.providers.settings/databases/settings.db'; then
+    timeout 15 scp -O "${SSH_OPTS[@]}" "$HOST:/var/bb10rt/data/data/com.android.providers.settings/databases/settings.db" "$TMPS"
+    python3 - "$TMPS" <<'PY'
+import sqlite3, sys
+con = sqlite3.connect(sys.argv[1])
+con.execute("INSERT OR REPLACE INTO system (name, value) VALUES ('screen_off_timeout', '2147483647')")
+con.commit()
+con.close()
+PY
+    timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'rm -f /var/bb10rt/data/data/com.android.providers.settings/databases/settings.db-journal'
+    timeout 15 scp -O "${SSH_OPTS[@]}" "$TMPS" "$HOST:/var/bb10rt/data/data/com.android.providers.settings/databases/settings.db"
+fi
+
+timeout 20 ssh "${SSH_OPTS[@]}" "$HOST" '
+set -e
+chmod 666 /var/bb10rt/data/data/com.android.systemui/databases/qnx_settings.db 2>/dev/null || true
+chmod 666 /var/bb10rt/data/data/com.android.providers.settings/databases/settings.db 2>/dev/null || true
+if [ -d /var/bb10rt/data/data/org.videolan.vlc ]; then
+    mkdir -p /var/bb10rt/data/data/org.videolan.vlc/shared_prefs
+    cat <<EOF > /var/bb10rt/data/data/org.videolan.vlc/shared_prefs/org.videolan.vlc_preferences.xml
+<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<map>
+    <string name="opengl">0</string>
+    <string name="hardware_acceleration">1</string>
+    <string name="deblocking">-1</string>
+    <boolean name="first_run" value="false" />
+    <boolean name="onboarding_done" value="true" />
+</map>
+EOF
+    chmod -R 777 /var/bb10rt/data/data/org.videolan.vlc/shared_prefs
+fi
+echo "OK: Android 4.3 deployed cleanly. Tap the Android 4.3 icon on your PlayBook Home Screen."
+'

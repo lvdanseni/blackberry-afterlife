@@ -101,9 +101,13 @@ python3 playbook/android-runtime/build_launcher.py
 # 5. Generate PlayBook keymaps (out/keymaps/) and 2026 Mozilla CA bundle (out/cacerts/)
 python3 playbook/android-runtime/gen_keymaps.py
 python3 playbook/android-runtime/sync_cacerts.py
+# 6. Deploy everything to a rooted PlayBook in one command (stages /var/bb10rt with
+#    48m/64m heaps, phase2/images, 0644 .cfg perms, android43-host.bar, PBLauncher,
+#    qnx_settings.db, screen_off_timeout, VLC prefs, and any extra APKs you pass)
+PB_PASSWORD=<device-password> playbook/android-runtime/deploy.sh playbook [extra.apk ...]
 ```
 
-Stage `out/shims/`, `out/patched_syslib/`, `out/bin/{bb10_exec,android43_ctl}`, and `scripts/{a43,start-android43.sh,stop-android43.sh}` under `/var/bb10rt/` on the PlayBook, install `out/android43-host.bar` with `../scripts/pb_install.py`, and install `out/PBLauncher.apk` with `/var/bb10rt/a43 pm install -r`.
+Running `playbook/android-runtime/deploy.sh` also runs steps 1-5 automatically if any output in `out/` is missing. Afterward, verify with `playbook/scripts/check-health.sh playbook`.
 
 ---
 
@@ -111,6 +115,7 @@ Stage `out/shims/`, `out/patched_syslib/`, `out/bin/{bb10_exec,android43_ctl}`, 
 
 | File | Purpose |
 | --- | --- |
+| `deploy.sh` | One-command deployer: builds missing outputs, tunes `48m`/`64m` heaps, stages `/var/bb10rt/` + `phase2/images` + `0644` `.cfg` perms, installs `android43-host.bar` + `PBLauncher.apk` + extra APKs, and configures `qnx_settings.db`, `screen_off_timeout`, and VLC prefs |
 | `build_shims.py` | Cross-compiles all 19 shims/stubs (`libbb10_compat`, `libslog2`, `libaudio_manager`, `libstagefrighthw`, `liblocation_manager`, `libbtapi`, 13 stubs) + `bb10_exec`, `test_ndk`, `android43_ctl`, `android43_host`, and `pb_grab` into `out/` (git-ignored) |
 | `src/playbook_omx_dce.c` | Clean-room Android 4.3 `libstagefrighthw.so` (`OMX.playbook.video.decoder.{avc,mpeg4,h263,mpeg2,vc1}`) over PlayBook's OMAP4430 IVA-HD Ducati DSP (`libdce.so.1` + 2D TILER) with dual-core ARM NEON conversion |
 | `src/playbook_location.c` | Clean-room 29-symbol `liblocation_manager.so.1` GPS/Location shim over `/pps/services/geolocation/control` |
