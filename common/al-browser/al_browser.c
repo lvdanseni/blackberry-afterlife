@@ -141,7 +141,9 @@ static uint32_t now_ms(void)
 
 static bool is_bb10_os(void)
 {
-    return access("/base/usr/lib", F_OK) == 0;
+    /* Both BB10 (QNX 8.0) and PlayBook (QNX 6.5) have /base/usr/lib;
+     * only BB10 ships IANA zoneinfo under /base/usr/share/zoneinfo. */
+    return access("/base/usr/share/zoneinfo", F_OK) == 0;
 }
 
 static double compute_zoom_for_mode(const struct al_app *app)

@@ -2,14 +2,21 @@
 # Stop BB10 Android 4.3 processes by exact PID and restore stock PlayBook 2.1 symlinks.
 # Never touches launcher-secure or sys.navigator.
 
-PIDS=$(pidin -F "%a %n" | grep -E "bb10rt/native|bb10rt/android43_ctl|system/bin/app_process|system/bin/servicemanager|system/bin/mediaserver|system/bin/installd|system/bin/keystore" | awk '{print $1}')
+if [ "$1" = "--keep-ctl" ]; then
+    PAT="bb10rt/native|system/bin/app_process|system/bin/servicemanager|system/bin/mediaserver|system/bin/installd|system/bin/keystore"
+else
+    PAT="bb10rt/native|bb10rt/android43_ctl|system/bin/app_process|system/bin/servicemanager|system/bin/mediaserver|system/bin/installd|system/bin/keystore"
+fi
+
+PIDS=$(pidin -F "%a %n" | grep -E "$PAT" | awk '{print $1}')
 if [ -n "$PIDS" ]; then
     echo "Stopping Android 4.3 PIDs: $PIDS"
     kill $PIDS 2>/dev/null
     sleep 2
+    kill -9 $PIDS 2>/dev/null
 fi
 
-rm -f /tmp/android43_cmd /tmp/android43_cmd.tmp /tmp/android43_kb /tmp/android43_stage /tmp/android43_ready
+rm -f /tmp/android43_cmd /tmp/android43_cmd.tmp /tmp/android43_stop /tmp/android43_kb /tmp/android43_stage /tmp/android43_ready
 if [ -e /pps/services/android/status ]; then
     cat <<EOF > /pps/services/android/status
 state::stopped

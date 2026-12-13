@@ -46,7 +46,9 @@ int main(int argc, char **argv)
         snprintf(root, sizeof(root), "/var/albrowser");
     }
 
-    int is_bb10 = file_exists("/base/usr/lib");
+    /* Both BB10 (QNX 8.0) and PlayBook (QNX 6.5) have /base/usr/lib;
+     * only BB10 ships IANA zoneinfo under /base/usr/share/zoneinfo. */
+    int is_bb10 = file_exists("/base/usr/share/zoneinfo");
 
     char ld_path[1024];
     char exec_dir[600];

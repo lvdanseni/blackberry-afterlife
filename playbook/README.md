@@ -27,7 +27,7 @@ Its biggest disappointment was software support. PlayBook shipped with an early 
 | Capability | Stock PlayBook (Tablet OS 2.1) | Revived PlayBook (Afterlife) |
 | --- | --- | --- |
 | **Android runtime** | Android 2.3.3 (API 10), pure-Java only | **Android 4.3 (API 18)** ported from BB10, with **ARMv7 native NDK** support |
-| **Android apps** | No VLC, no modern media/NDK apps | Runs compatible APKs including **VLC 3.7.1** (2026), **Chroma Doze 4.4** (2025), and **KOReader v2026.07.1** (2026) |
+| **Android apps** | No VLC, no modern media/NDK apps | Runs compatible APKs including **VLC 3.7.1** (2026), **Chroma Doze 4.4** (2025), **KOReader v2026.07.1** (2026), and **Open Camera 1.53.1** |
 | **Web browsing & TLS** | 2012 Browser stuck on TLS 1.0 / expired CAs | **3 working browsers:** **AL / PB Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM), upgraded stock Browser (TLS 1.2 + 201 CAs), and Android 4.3 Browser (TLS 1.2 + ECDHE-GCM + 236 CAs) |
 | **Hardware video playback** | Stock player only | **5 hardware codecs** in VLC via OMAP4430 Ducati DSP (H.264, MPEG-4, H.263, MPEG-2, WMV3/VC-1 up to 720p/1080p) + 360p SW decode for VP8/VP9/HEVC/AV1 |
 | **Hardware in Android 4.3** | Limited | Physical touch, PlayBook virtual keyboard, 48 kHz audio + Sound Recorder, Wi-Fi, 5 MP front/rear Camera, GPS, Bluetooth 2.1+EDR |
@@ -45,7 +45,7 @@ Ported from BlackBerry 10.3.3 using clean-room QNX compatibility shims, Android 
 
 - Runs pure-Java and **ARMv7 native NDK** APKs targeting Android 4.3 or older (`minSdkVersion <= 18`).
 - Full hardware integration: physical multitouch, PlayBook's on-screen virtual keyboard, 48 kHz stereo speaker and headphone audio, Sound Recorder, Wi-Fi with TLS 1.2 + ECDHE-GCM and 2026 Mozilla root CAs, front and rear Camera (live viewfinder + 5 MP JPEG capture), onboard GPS (TI WL128x), Bluetooth 2.1+EDR discovery/pairing, local timezone sync, and a built-in Downloads viewer.
-- Tuned for PlayBook's 1 GB RAM (leaving ~330-500 MB free with Android 4.3 running) with a top-bezel swipe Quick Controls bar (`ALL APPS / HOME`, `BACK`, `KEYBOARD`, `VOL -`, `VOL +`).
+- Tuned for PlayBook's 1 GB RAM: Dalvik heaps capped at `48m`/`64m`, boot-cached Android apps trimmed automatically, single-app mode auto-stops closed apps on return to PBLauncher, and unused PlayBook daemons (`ema`, `printd`, `ebm`, `pim`) are stopped on root, leaving **~410-440 MB free** with Android 4.3 running. Includes a top-bezel swipe Quick Controls bar (`ALL APPS / HOME`, `BACK`, `KEYBOARD`, `VOL -`, `VOL +`).
 - Full details and build steps: [android-runtime/README.md](android-runtime/README.md).
 
 ### 2. Three upgraded web browsers
@@ -115,7 +115,7 @@ Everything is built from public downloads (see [Reproducing from scratch](#repro
 Full step-by-step flashing and initial rooting instructions are in [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md).
 
 ### 2. Re-rooting after a reboot (tethered, ~15 seconds)
-Root on Tablet OS 2.1 is **tethered**: rebooting resets RAM overlays and turns Development Mode off. After a reboot:
+Root on Tablet OS 2.1 is **tethered**: rebooting resets RAM overlays and turns Development Mode off. Stock `launcher-secure` verifies `sys.android`'s `MANIFEST.MF` on first launch after a cold boot and blocks all unsigned `.bar` apps, so neither a standalone "Root" app nor a persistent `start-android-core.sh` edit can run before tethered re-root. After a reboot:
 
 1. On the tablet, turn **Development Mode** back on (*Settings -> Security -> Development Mode*) and plug in USB.
 2. From Linux, run the root script once:
@@ -123,7 +123,7 @@ Root on Tablet OS 2.1 is **tethered**: rebooting resets RAM overlays and turns D
    python3 third-party/psyden/PlayBook-root-setup-V3.py --ip 169.254.0.1 --password <device-password>
    ```
 
-With [root-kit-hardening.diff](root-kit-hardening.diff) applied, that single command restores root SSH, re-applies the OpenSSL 1.0.2u TLS 1.2 upgrade for the stock Browser, and starts `android43_ctl` so tapping **Android 4.3** on the Home Screen boots Android 4.3 automatically.
+With [root-kit-hardening.diff](root-kit-hardening.diff) applied, that single command restores key-only root SSH, applies the OpenSSL 1.0.2u TLS 1.2 upgrade for the stock Browser, reloads patched `launcher-secure`, stops unused PlayBook daemons (`ema`, `printd`, `ebm`, `pim`), and starts `android43_ctl` (with one-tap Android 4.3 launch, single-app RAM reclaim, and clean power-off handling).
 
 ### 3. Sideloading Android apps (APKs)
 Once Android 4.3 is running (tap **Android 4.3** on the PlayBook Home Screen and wait for **PBLauncher**):

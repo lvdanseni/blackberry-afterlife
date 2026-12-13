@@ -24,13 +24,44 @@ On the PlayBook, everything that runs at boot lives on the signed partitions, so
 
 Both hijack the same file, the Android runtime's `start-android-core.sh`, and Psyden credits the AutoRoot team for the trick. The difference is that on the Leap, BB10's boot list runs the hijacked file automatically.
 
-## A lead for persistent root on the PlayBook
+## PlayBook untethered root investigation log (tested vs. open vectors)
 
-This also suggests a lead for persistent root on the PlayBook. That startup script sits on the user partition and runs as root whenever the Android runtime starts. Psyden deliberately restores the original. If the modified version were left in place, opening any Android app (like Chroma Doze) might root the tablet with no laptop and no Development Mode. If it breaks, the fix is rewriting one file, not a reflash.
+We have investigated untethered and 1-tap PC-free root on PlayBook 2.1.0.1917 across multiple sessions. This log records everything tested so future work does not repeat dead ends or risk lockout.
 
-**Tested (2026-12-11): negative for unsigned apps and BB10 installer bypasses.**
+### What we tried and what failed (hardware-verified)
 
-1. **Offline installer & boot-script audit (PlayBook 2.1.0.1917 `/base`):** PlayBook 2.1 uses an earlier Python 2.7 `deckard` installer (54 `.pyc` modules) and a QNX6FS `/base` partition (not RCFS). BB10's `install_apk`, `andrB`, `is_RCFS`, `device-configuration`/mount package types, and `SWCFG_ALLOW_UNSIGNED_APPS` are all absent. `/scripts/startup.sh` and `rootfs.sh` have no writable `/var` or `/pps` boot hook, and no `/apps/*` package auto-starts at boot.
-2. **Reboot test with hooked `start-android-core.sh`:** We installed an on-boot root hook inside `start-android-core.sh`, rebooted with Development Mode off, and tapped unsigned Chroma Doze. The hook never ran because stock `launcher-secure` rejects unsigned developer `.bar` apps before `start-android-core.sh` executes.
+1. **BB10-style boot hooks and installer bypasses (2026-12-11, negative):**
+   - Audited PlayBook 2.1.0.1917 `/base` offline: `/scripts/startup.sh` and `rootfs.sh` have no `/var/etc/autostart.conf`, no `ota_info_pps.sh`, and no `/apps/*` package auto-starts at boot.
+   - PlayBook 2.1 uses an older Python 2.7 `deckard` installer (54 `.pyc` modules) and QNX6FS `/base` (not BB10's RCFS); BB10's `install_apk`, `andrB`, `is_RCFS`, `device-configuration` mount packages, and `SWCFG_ALLOW_UNSIGNED_APPS` are absent.
+   - `/dev/hd3` (the writable user partition) is mounted `nosuid`, and `/base` is verified at boot by `rfs_validator -c` inside the signed IFS.
+2. **Standalone "Root" `.bar` app after cold boot (2026-12-13, negative):**
+   - Tested launching unsigned `source::developer` apps (`com.local.android43`, `net.pmarks.chromadoze`) after a cold boot before tethered re-root.
+   - Stock `launcher-secure` blocks every unsigned developer `.bar` (`Error loading application package: Permission denied`) until patched `launcher-secure` is loaded by root, and BlackBerry's debug-token signing servers shut down in 2022.
+3. **Persistent hook in `/apps/sys.android.../native/scripts/start-android-core.sh` (2026-12-13, negative and caused lockout):**
+   - Verified in `sys.android.gYABgKAOw1czN6neiAT72SGO.ns/META-INF/{MANIFEST.MF,AUTHOR.SF,RDK.SF}` that `native/scripts/start-android-core.sh` is hashed and signed.
+   - Left a detached `on-boot-root.sh` hook in `start-android-core.sh` (plus a `start-android-core.sh.orig` backup in `native/scripts/`) and cold-rebooted.
+   - On cold boot, stock `launcher-secure` validated `sys.android`'s `MANIFEST.MF` on first launch and rejected the modified package (`Error loading application package: Invalid argument`). Both Chroma Doze (unsigned) and `sys.android.shell` (BlackBerry-signed) exited without running `start-android-core.sh`.
+   - This explains why Psyden's tethered script must: (a) launch clean `sys.android` first so `MANIFEST.MF` passes, (b) terminate it, (c) swap `start-android-core.sh`, (d) launch again, and (e) immediately restore the exact original `start-android-core.sh` before reboot.
+4. **Navigator `autorun::1` config flag (2026-12-13, negative):**
+   - Checked `/accounts/1000/appdata/sys.navigator/` config: setting `autorun::1` triggers `reset_navigator_icon_order` rather than running an arbitrary root command.
 
-Zero-laptop persistence on the PlayBook would therefore require either a **BlackBerry-signed Android `.bar` app** (so stock `launcher-secure` starts `sys.android` and runs the hooked `start-android-core.sh`) or modifying the `/base` QNX6FS partition directly and verifying whether the kernel accepts it at boot.
+### Lockout postmortem and permanent guardrails (NEVER repeat)
+
+On 2026-12-13, editing `start-android-core.sh` + adding `start-android-core.sh.orig` + running `chmod 755` on `start-android-core.sh` locked out tethered re-root after reboot:
+- `PlayBook-root-setup-V3.py` failed with `Cannot write to file ... start-android-core.sh: Permission denied` (because `appInstaller.cgi` runs as `devuser`, while `start-android-core.sh` is owned by `apps:10044`).
+- `BarDeploy.jar` / `appInstaller.cgi` has no `Delete File` command (only `Get File`, `Put File`, `Install`, `Install Debug Token`, `Install and Launch`, `Launch`, `List`, `List Device Info`, `Terminate`, `Uninstall`, `Is Running`).
+- `BerryShell-V2.py` / `QCONNDoor` (`devuser` SSH on port 4455) failed with `Unable to open authorized_keys2 in .ssh directory for SSH` because Psyden's V1.4 image leaves `/accounts/devuser/.ssh` owned by `root`, and skipping key upload (`code 7`) returns `Unexpected command`.
+
+**Permanent rules for every future PlayBook session:**
+1. **Never** persistently edit `start-android-core.sh`, **never** create backup files inside `/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/`, and **never** change `start-android-core.sh` or `native/scripts/` away from mode `0777`.
+2. **Always** verify `ls -la /apps/sys.android.*/native/scripts/start-android-core.sh` is `-rwxrwxrwx`, `1016` bytes, and matches the stock file before any reboot.
+3. **Keep a `devuser` recovery door working:** after rooting a fresh `ROOT_V1.4` flash, check whether making `/accounts/devuser/.ssh` and `authorized_keys2` writable by `devuser` (while keeping `sshd_config` key-only) allows `BerryShell-V2.py` to open a `devuser` recovery shell before root without breaking root SSH.
+
+### Can we build untethered root into `ROOT_V1.4`? (Open vectors for future research)
+
+Modifying `/base` or `ifs` inside `PlayBook_2.1.0.1917_ROOT_V1.4.0.signed` will fail PlayBook's OMAP4430 HS bootrom / `rfs_validator -c` signature checks, so any image-level untethered root must live in the unsigned **user partition (`/dev/hd3`)**, just like Psyden's V1.4 image.
+
+Vectors **not yet exhausted** (safe to audit read-only once rooted again, without touching `start-android-core.sh`):
+1. **Full `/base` root-daemon boot audit:** Read every script in `/base/scripts/` and every `RUN_LEVEL_1` / `RUN_LEVEL_2` daemon (`dhcpd`, `wpa_supplicant`, `pps`, `pim`, `ema`, `printd`, `rlogging`, `quip`, `mmsynclite`, `updater`, `bmetrics`, `syslogd`) to see if ANY process running as `uid=0` loads a config, hook script, library, or Python module from writable `/var` or `/accounts` on `/dev/hd3` at boot. If one exists, it can be planted directly into `/dev/hd3` (or baked into a custom `ROOT_V1.4` user partition via `bb10mt qnx6`).
+2. **Untested `rfs_validator -c` behavior on PlayBook 2.1:** Confirm in `/base/scripts/` and `ifs` (read-only disassembly) whether `rfs_validator -c` actually enforces a cryptographic signature on `/base` QNX6FS on PlayBook 2.1.0.1917 or only checks integrity/flags, before ruling out a modified `/base` image forever.
+3. **Device-local CGI/loopback trigger:** Check whether a signed stock PlayBook app (such as Browser or a local HTML page) can talk to `appInstaller.cgi` or `RLogging.cgi` on `127.0.0.1` once Development Mode is turned on, turning tethered root into a PC-free browser bookmark (no cable needed, though still requiring Development Mode toggle).

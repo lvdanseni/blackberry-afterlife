@@ -30,6 +30,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.FileOutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -74,6 +75,7 @@ public class LauncherActivity extends Activity {
         "com.android.gallery3d",
         "com.android.videoeditor",
         "com.android.contacts",
+        "com.local.pblauncher",
         "com.android.development",
         "com.android.settings",
     };
@@ -90,6 +92,7 @@ public class LauncherActivity extends Activity {
     private TextView mDateText;
     private TextView mCountBadge;
     private float mDensity = 1.0f;
+    private String mLastLaunchedPkg = null;
 
     private final Handler mHandler = new Handler();
     private final SimpleDateFormat mTimeFmt = new SimpleDateFormat("h:mm a", Locale.US);
@@ -187,9 +190,31 @@ public class LauncherActivity extends Activity {
 
     protected void onResume() {
         super.onResume();
+        // Single-app RAM efficiency on 1 GB PlayBook: when returning to Home,
+        // ask android43_ctl to force-stop the previous foreground app so it does
+        // not linger in Dalvik/native RAM.
+        if (mLastLaunchedPkg != null) {
+            String pkgToStop = mLastLaunchedPkg;
+            mLastLaunchedPkg = null;
+            requestStopPackage(pkgToStop);
+        }
         updateClock();
         mHandler.removeCallbacks(mClockTick);
         mHandler.postDelayed(mClockTick, 15000);
+    }
+
+    private void requestStopPackage(String pkg) {
+        FileOutputStream fos = null;
+        try {
+            fos = new FileOutputStream("/tmp/android43_stop");
+            fos.write((pkg + "\n").getBytes("UTF-8"));
+            fos.flush();
+        } catch (Exception ignored) {
+        } finally {
+            if (fos != null) {
+                try { fos.close(); } catch (Exception ignored) {}
+            }
+        }
     }
 
     protected void onPause() {
@@ -570,9 +595,17 @@ public class LauncherActivity extends Activity {
     private void launchComponent(String pkg, String cls) {
         try {
             Intent intent = new Intent(Intent.ACTION_MAIN);
-            intent.addCategory(Intent.CATEGORY_LAUNCHER);
-            intent.setComponent(new ComponentName(pkg, cls));
-            intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            if ("com.local.pblauncher".equals(pkg)) {
+                // Launch in-package utilities (e.g. DownloadsActivity) inside this task;
+                // FLAG_ACTIVITY_NEW_TASK | RESET_TASK_IF_NEEDED on a singleTask launcher
+                // simply refocuses LauncherActivity and silently drops the launch.
+                intent.setComponent(new ComponentName(pkg, cls));
+            } else {
+                intent.addCategory(Intent.CATEGORY_LAUNCHER);
+                intent.setComponent(new ComponentName(pkg, cls));
+                intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+                mLastLaunchedPkg = pkg;
+            }
             startActivity(intent);
         } catch (Exception e) {
             Toast.makeText(this, "Could not open " + pkg, Toast.LENGTH_SHORT).show();

@@ -1,16 +1,19 @@
 diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/opt/www/cgi/RLogging.cgi devuser-hardened/opt/www/cgi/RLogging.cgi
 --- devuser-orig/opt/www/cgi/RLogging.cgi	2026-10-02 17:06:31.152969367 -0400
-+++ devuser-hardened/opt/www/cgi/RLogging.cgi	2026-12-11 11:26:22.800466525 -0500
-@@ -12,8 +12,6 @@
++++ devuser-hardened/opt/www/cgi/RLogging.cgi	2026-12-13 11:32:00.000000000 -0500
+@@ -10,10 +10,9 @@
  
-     mount -t qnx6 /accounts/devuser/fs1.qnx6 /q
+     touch /tmp/######ROOTED######
+ 
+-    mount -t qnx6 /accounts/devuser/fs1.qnx6 /q
++    touch /tmp/pb-on-boot-root.done
  
 -    slay qconn
 -    /base/usr/sbin/qconn port=9090 &
  
      ln -sPf /accounts/devuser/.ssh /root/.ssh
      ln -sPf /accounts/devuser/.profile /root/.profile
-@@ -25,7 +23,7 @@
+@@ -25,15 +24,25 @@
  
      /accounts/devuser/symlink.sh > /dev/null 2>&1 < /dev/null &
      sleep 2
@@ -19,7 +22,16 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/opt/www/cgi/RLoggi
      sleep 1.5
  else
      cp -R /accounts/devuser/.ssh /root/
-@@ -36,4 +34,9 @@
++    touch /tmp/pb-on-boot-root.done
+     sleep 0.5
+ fi
+ 
++# Stop unused PlayBook daemons to keep 1 GB RAM free (reclaims ~40 MB)
++for svc in ema printd ebm pim; do
++    /base/scripts/startup.sh "$svc" stop >/dev/null 2>&1 || true
++done
++
+ # Turn off LEDs
  echo "red::off" >> /pps/services/led/status
  echo "blue::off" >> /pps/services/led/status
  
@@ -113,8 +125,20 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/sshd_config devuse
  Subsystem sftp /usr/libexec/sftp-server
 diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/sshd-watchdog.sh devuser-hardened/sshd-watchdog.sh
 --- devuser-orig/sshd-watchdog.sh	2026-10-02 17:06:32.963921158 -0400
-+++ devuser-hardened/sshd-watchdog.sh	2026-10-02 17:06:46.347544761 -0400
-@@ -14,5 +14,5 @@
++++ devuser-hardened/sshd-watchdog.sh	2026-12-13 11:32:00.000000000 -0500
+@@ -1,6 +1,11 @@
+ #!/bin/sh
+ 
+ while true; do
++    if [ -r /dev/shmem/runlevel ]; then
++        rl=$(cat /dev/shmem/runlevel 2>/dev/null)
++        case "$rl" in 0|1) exit 0 ;; esac
++    fi
++
+     pid_output=$(pidin arg 2>/dev/null)
+     
+     # Check if sshd is NOT running OR if it IS running but with the deny root parameter
+@@ -14,5 +19,5 @@
      fi
      
      # Wait 10 seconds before checking again

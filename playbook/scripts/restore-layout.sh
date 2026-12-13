@@ -6,7 +6,8 @@
 # Requires root SSH (`ssh playbook`) and `playbook/layout/`.
 set -euo pipefail
 
-LAYOUT_ROOT="$(cd "$(dirname "$0")/../layout" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+LAYOUT_ROOT="$(cd "$SCRIPT_DIR/../layout" && pwd)"
 LAYOUT_DIR="$LAYOUT_ROOT/2026-10-03"
 
 scp -O "$LAYOUT_DIR/dock" "$LAYOUT_DIR/core.all" "$LAYOUT_DIR/catstate" "$LAYOUT_DIR/userapps" "$LAYOUT_ROOT/devmode-icon-86.png" "$LAYOUT_ROOT/fast-icon-86.png" playbook:/tmp/
@@ -27,10 +28,17 @@ chmod 644 /accounts/1000/shared/misc/devmode.html
 print "sys.systemtray::settings://,appworld://" >> /pps/system/navigator/urls
 
 # 2. Update persistent default_dock and default_order (include Dev Mode + fast.com on Page 0;
-#    if PB Browser is installed, place it as slot 1 in the dock right before the stock Browser)
+#    if AL Browser (or legacy PB Browser) is installed, place it as slot 1 in the dock before the stock Browser)
+AL_APP="com.afterlife.browser.testEAlBrowserWpe2368ArmV7a"
 PB_APP="com.local.pbbrowser.testEPbBrowserWpe2368ArmV7a"
-if [ -d "/apps/$PB_APP" ]; then
-    { echo "$PB_APP"; sed "s/,0$//" /tmp/dock; } > /var/etc/default_dock
+DOCK_BROWSER=""
+if [ -d "/apps/$AL_APP" ]; then
+    DOCK_BROWSER="$AL_APP"
+elif [ -d "/apps/$PB_APP" ]; then
+    DOCK_BROWSER="$PB_APP"
+fi
+if [ -n "$DOCK_BROWSER" ]; then
+    { echo "$DOCK_BROWSER"; sed "s/,0$//" /tmp/dock; } > /var/etc/default_dock
 else
     sed "s/,0$//" /tmp/dock > /var/etc/default_dock
 fi
@@ -49,8 +57,8 @@ sleep 1
 
 # 4. Install saved navigator cache + 86x86 shortcut icons with exact apps:nto (89:0) ownership
 NAV=/accounts/1000/appdata/sys.navigator/data
-if [ -d "/apps/$PB_APP" ]; then
-    { echo "$PB_APP,0"; cat /tmp/dock; } > "$NAV/dock"
+if [ -n "$DOCK_BROWSER" ]; then
+    { echo "$DOCK_BROWSER,0"; cat /tmp/dock; } > "$NAV/dock"
 else
     cp /tmp/dock "$NAV/dock"
 fi
@@ -62,7 +70,7 @@ cp /tmp/catstate "$NAV/catstate"
     cat /tmp/userapps
     echo "uri.nav.0001"
     echo "uri.nav.0002"
-    [ -d "/apps/$PB_APP" ] && echo "$PB_APP" || true
+    [ -n "$DOCK_BROWSER" ] && echo "$DOCK_BROWSER" || true
 } | sort -u > "$NAV/userapps"
 cp /tmp/devmode-icon-86.png "$NAV/uri.nav.0001.png"
 cp /tmp/fast-icon-86.png "$NAV/uri.nav.0002.png"

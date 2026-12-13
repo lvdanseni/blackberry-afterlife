@@ -1169,6 +1169,17 @@ static void hook_camera_got(void *h) {
         hooked = 1;
         compat_log("bb10_compat: hooked camera.default.so copy_frame GOT (base=%p orig=%p)", di.dli_fbase, cur);
     }
+    /* PlayBook is a landscape tablet (1024x600) with 0-degree mounted cameras,
+     * not a portrait BB10 phone (90/270). Flip camera.default.so's landscape/square
+     * flag at base+0x42360 (initialized from is_square_screen() in ctor 0x16e78,
+     * right before screen_w at +0x42364 and screen_h at +0x42368) so getCameraOrientation
+     * and getVFRotation report 0 degrees and Open Camera fills the full 16:9 viewfinder. */
+    uint32_t cam_w = *(uint32_t *)((char *)di.dli_fbase + 0x42364);
+    uint32_t cam_h = *(uint32_t *)((char *)di.dli_fbase + 0x42368);
+    if (cam_w > cam_h && cam_w <= 4096 && cam_h >= 240) {
+        *(uint8_t *)((char *)di.dli_fbase + 0x42360) = 1;
+        compat_log("bb10_compat: enabled camera.default.so landscape orientation (%ux%u)", cam_w, cam_h);
+    }
 }
 
 void *dlopen(const char *path, int mode) {
@@ -1794,6 +1805,124 @@ void _ZN7android10copy_frameEPhS0_jjjxxi(
             dp += 8;
         }
     }
+}
+
+/*
+ * ARMv7 Linux __ARM_NR_cacheflush (0x000f0002) syscall patcher for QNX 6.6.
+ *
+ * BB10's QNX 8.0 kernel handles raw ARM "svc #0" with r7=0x000f0002 from
+ * Android NDK JIT runtimes (such as LuaJIT's lj_vm_cachesync in KOReader).
+ * PlayBook's QNX 6.6 kernel interprets "svc #0" as a QNX kernel call using r12,
+ * corrupting process state and crashing with SIGSEGV.
+ *
+ * Interpose libandroidloader.so's linker_dlopen() to scan newly-mapped Android
+ * NDK executable segments once and redirect ARM __ARM_NR_cacheflush stubs to
+ * bb10_arm_cacheflush(), which calls QNX msync(..., MS_INVALIDATE_ICACHE |
+ * MS_INVALIDATE) using the exact 0x01000002 flags from BB10's libchost.so.
+ */
+static int bb10_arm_cacheflush(void *start, void *end, int flags) {
+    (void)flags;
+    uintptr_t s = (uintptr_t)start;
+    uintptr_t e = (uintptr_t)end;
+    if (e > s) {
+        msync((void *)s, (size_t)(e - s), 0x01000002);
+    }
+    return 0;
+}
+
+static pthread_mutex_t g_cf_mtx = PTHREAD_MUTEX_INITIALIZER;
+static uintptr_t g_cf_seen[128];
+static int g_cf_seen_cnt = 0;
+
+static void patch_soinfo_cacheflush(void *si) {
+    if (!si) return;
+    const uint8_t *p = (const uint8_t *)si;
+    uintptr_t base = *(const uintptr_t *)(p + 0x8c);
+    uintptr_t load_start = *(const uintptr_t *)(p + 0x124);
+    size_t load_size = *(const size_t *)(p + 0x128);
+    if (!load_start || load_size < 52) return;
+
+    pthread_mutex_lock(&g_cf_mtx);
+    for (int i = 0; i < g_cf_seen_cnt; i++) {
+        if (g_cf_seen[i] == load_start) {
+            pthread_mutex_unlock(&g_cf_mtx);
+            return;
+        }
+    }
+    if (g_cf_seen_cnt < 128) g_cf_seen[g_cf_seen_cnt++] = load_start;
+    pthread_mutex_unlock(&g_cf_mtx);
+
+    const uint8_t *eh = (const uint8_t *)load_start;
+    if (eh[0] != 0x7f || eh[1] != 'E' || eh[2] != 'L' || eh[3] != 'F') return;
+    if (eh[4] != 1 /* ELFCLASS32 */) return;
+
+    uint32_t e_phoff = *(const uint32_t *)(eh + 28);
+    uint16_t e_phentsize = *(const uint16_t *)(eh + 42);
+    uint16_t e_phnum = *(const uint16_t *)(eh + 44);
+    if (e_phentsize < 32 || e_phnum == 0 || e_phnum > 64) return;
+    if ((size_t)e_phoff + (size_t)e_phnum * e_phentsize > load_size) return;
+
+    uintptr_t load_end = load_start + load_size;
+    for (uint16_t i = 0; i < e_phnum; i++) {
+        const uint8_t *ph = eh + e_phoff + (size_t)i * e_phentsize;
+        uint32_t p_type = *(const uint32_t *)(ph + 0);
+        uint32_t p_vaddr = *(const uint32_t *)(ph + 8);
+        uint32_t p_filesz = *(const uint32_t *)(ph + 16);
+        uint32_t p_flags = *(const uint32_t *)(ph + 24);
+        if (p_type != 1 /* PT_LOAD */ || !(p_flags & 1 /* PF_X */)) continue;
+        uintptr_t seg_s = base + p_vaddr;
+        uintptr_t seg_e = seg_s + p_filesz;
+        if (seg_s < load_start) seg_s = load_start;
+        if (seg_e > load_end) seg_e = load_end;
+        seg_s = (seg_s + 3u) & ~(uintptr_t)3u;
+        if (seg_e <= seg_s + 24u) continue;
+
+        uint32_t *w = (uint32_t *)seg_s;
+        uint32_t *wend = (uint32_t *)(seg_e - 24u);
+        for (; w <= wend; w++) {
+            /* LuaJIT lj_vm_cachesync / ARM EABI cacheflush(start, end, 0):
+             *   push {r7, lr}; movw r7,#2; mov r2,#0; movt r7,#15; svc #0; pop {r7, pc}
+             */
+            if (w[0] == 0xe92d4080u && w[1] == 0xe3007002u && w[2] == 0xe3a02000u &&
+                w[3] == 0xe340700fu && w[4] == 0xef000000u && w[5] == 0xe8bd8080u) {
+                uintptr_t p0 = (uintptr_t)w & ~(uintptr_t)4095u;
+                uintptr_t p1 = ((uintptr_t)(w + 2) + 4095u) & ~(uintptr_t)4095u;
+                if (mprotect((void *)p0, p1 - p0, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
+                    w[0] = 0xe51ff004u; /* ldr pc, [pc, #-4] */
+                    w[1] = (uint32_t)(uintptr_t)&bb10_arm_cacheflush;
+                    msync((void *)p0, p1 - p0, 0x01000002);
+                    mprotect((void *)p0, p1 - p0, PROT_READ | PROT_EXEC);
+                    compat_log("bb10_compat: patched ARM cacheflush svc #0 in %.64s at %p",
+                               (const char *)si, (void *)w);
+                }
+            }
+        }
+    }
+}
+
+void *linker_dlopen(const char *filename, int flag) {
+    typedef void *(*fn_t)(const char *, int);
+    static fn_t real_fn = NULL;
+    if (!real_fn) {
+        fn_t f = (fn_t)dlsym(RTLD_NEXT, "linker_dlopen");
+        if (f && f != &linker_dlopen) real_fn = f;
+    }
+    if (!real_fn) {
+        void *h = dlopen("/var/bb10rt/native/system/lib/libandroidloader.so", RTLD_LAZY | RTLD_LOCAL);
+        if (!h) h = dlopen("libandroidloader.so", RTLD_LAZY | RTLD_LOCAL);
+        if (h) {
+            fn_t f = (fn_t)dlsym(h, "linker_dlopen");
+            if (f && f != &linker_dlopen) real_fn = f;
+        }
+    }
+    if (!real_fn) return NULL;
+    void *si = real_fn(filename, flag);
+    void *cur = si;
+    for (int depth = 0; cur && depth < 64; depth++) {
+        patch_soinfo_cacheflush(cur);
+        cur = *(void **)((uint8_t *)cur + 0xa4);
+    }
+    return si;
 }
 """
 

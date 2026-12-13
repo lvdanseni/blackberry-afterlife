@@ -172,6 +172,7 @@ def build_bar(bar_path, platform):
         zf.writestr("META-INF/MANIFEST.MF", manifest_bytes)
         for name, data in assets:
             zi = zipfile.ZipInfo(name)
+            zi.create_system = 3
             zi.compress_type = zipfile.ZIP_DEFLATED
             zi.external_attr = (0o100755 if name.endswith("al-launcher") else 0o100644) << 16
             zf.writestr(zi, data)

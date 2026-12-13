@@ -21,7 +21,7 @@ fi
 
 echo "=== Detecting target platform on $HOST ==="
 PLATFORM=$(ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" \
-    'if [ -d /base/usr/lib ]; then echo bb10; else echo playbook; fi')
+    'if [ -d /base/usr/share/zoneinfo ]; then echo bb10; else echo playbook; fi')
 echo "Target platform: $PLATFORM"
 
 # Stage a clean runtime tree locally before streaming over SSH
@@ -77,17 +77,35 @@ else
 fi
 
 echo "=== Streaming runtime to /var/albrowser on $HOST ==="
-tar -C "$STAGE" -cf - bin lib | ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" '
+if [ "$PLATFORM" = "bb10" ]; then
+    tar -C "$STAGE" -cf - bin lib | ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" '
 set -e
 mkdir -p /var/albrowser
 tar -xf - -C /var/albrowser
+'
+else
+    # PlayBook Tablet OS 2.1 ships Info-ZIP unzip 6.00 (no tar/gzip/cpio).
+    # Use store-only symlink-preserving zip so transfer + unpack stay fast.
+    (cd "$STAGE" && zip -0 -q -r -y "$STAGE/albrowser.zip" bin lib)
+    cat "$STAGE/albrowser.zip" | ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" '
+set -e
+mkdir -p /var/albrowser
+cat > /var/tmp/albrowser.zip
+unzip -oq /var/tmp/albrowser.zip -d /var/albrowser
+rm -f /var/tmp/albrowser.zip
+'
+fi
+
+ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" '
+set -e
+rm -f /var/albrowser/lib/libGLESv2.so.2
+chmod -R a+rX /var/albrowser
 ln -sf libWPEBackend-al.so /var/albrowser/lib/libWPEBackend-default.so
-if [ -d /base/usr/lib ]; then
+if [ -d /base/usr/share/zoneinfo ]; then
     ln -sf /base/usr/lib/libGLESv2.so.1 /var/albrowser/lib/libGLESv2.so.2
 else
     ln -sf /usr/lib/libGLESv2.so.1 /var/albrowser/lib/libGLESv2.so.2
 fi
-chmod -R a+rX /var/albrowser
 for f in /var/albrowser/bin/* /var/albrowser/lib/*.so* /var/albrowser/lib/gio/modules/*.so; do
     if [ -f "$f" ] && [ ! -L "$f" ]; then
         chmod 755 "$f"
@@ -100,7 +118,7 @@ echo "=== Installing $(basename "$BAR_FILE") on $HOST ==="
 cat "$BAR_FILE" | ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" '
 set -e
 cat > /var/tmp/al-browser.bar
-if [ -d /base/usr/lib ]; then
+if [ -d /base/usr/share/zoneinfo ]; then
     __upd << "EOF"
 JOB=/pps/system/installer/upd/current/job.albrowser
 rm -f "$JOB"
@@ -115,9 +133,20 @@ rm -f "$JOB"
 EOF
 else
     P=/pps/system/installer/upd/current/external_albrowser
+    rm -f "$P"
     touch "$P" && chmod 666 "$P"
-    printf "action::install\npackage_location::/var/tmp/al-browser.bar\nextras::source::developer\n" > "$P"
-    sleep 4
+    cat > "$P" << "EOF"
+action::install
+package_location::/var/tmp/al-browser.bar
+extras::source::developer
+EOF
+    i=0
+    while [ "$i" -lt 20 ]; do
+        grep -q "^result::" "$P" 2>/dev/null && break
+        sleep 1; i=$((i+1))
+    done
+    grep -E "^(result|actual_dname|error_message)::" "$P" 2>/dev/null || true
+    rm -f "$P"
 fi
 rm -f /var/tmp/al-browser.bar
 for f in /apps/com.afterlife.browser.*/native/al-launcher; do

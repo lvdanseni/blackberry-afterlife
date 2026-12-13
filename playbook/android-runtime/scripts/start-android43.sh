@@ -33,6 +33,28 @@ echo 'status:json:{"location_manager_location_on":true,"location_manager_locatio
 chmod 666 /pps/services/geolocation/status 2>/dev/null
 chmod 666 /pps/services/bluetooth/control /pps/services/bluetooth/settings /pps/services/bluetooth/status 2>/dev/null
 chmod 777 /pps/services/bluetooth/remote_devices 2>/dev/null
+# Bridge PlayBook battery PPS (/pps/services/power/battery) into BB10's BattMgr path
+# so Android BatteryService posts sticky ACTION_BATTERY_CHANGED (needed by Open Camera, etc.)
+mkdir -p /pps/services/BattMgr 2>/dev/null
+PB_SOC=$(sed -n 's/^StateOfCharge:n://p' /pps/services/power/battery 2>/dev/null | sed -n '1p')
+[ -n "$PB_SOC" ] || PB_SOC=85
+PB_CHG="NOT_CHARGING"
+if grep -qiE "Charging|USB|Wall" /pps/services/power/charger 2>/dev/null; then
+    PB_CHG="PLUGGED"
+fi
+cat <<EOF > /pps/services/BattMgr/status 2>/dev/null
+BatteryInfo:json:{"BatteryState":"READY","StateOfCharge":$PB_SOC}
+ChargerInfo:json:{"ChargerState":"$PB_CHG"}
+EOF
+chmod 666 /pps/services/BattMgr/status 2>/dev/null
+
+# 2b. Stop stock PlayBook Android 2.3 core if running (e.g. after 1-tap Chroma Doze root)
+if [ -x /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/scripts/kill-android-core.sh ]; then
+    if pidin -F "%n" | grep -qE "lowmemorykiller|android_fsys"; then
+        /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/scripts/kill-android-core.sh >/dev/null 2>&1
+        sleep 1
+    fi
+fi
 
 # 3. Point /system and /data to staged Android 4.3 trees (RAM-only)
 /bin/ln -sPf /var/bb10rt/native/system /system
@@ -173,6 +195,8 @@ if [ -n "$AND_TZ" ]; then
     /var/bb10rt/a43 /system/bin/setprop persist.sys.timezone "$AND_TZ" >/dev/null 2>&1
     /var/bb10rt/a43 am broadcast -a android.intent.action.TIMEZONE_CHANGED --es time-zone "$AND_TZ" >/dev/null 2>&1
 fi
+# Leave BB10 background daemon mode so PPSBatteryStateMonitor flushes sticky ACTION_BATTERY_CHANGED
+/var/bb10rt/a43 am broadcast -a com.qnx.android.intent.action.AP_MODE --ez daemon false >/dev/null 2>&1
 
 if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q "mScreenOn=false"; then
     /var/bb10rt/a43 input keyevent 26 >/dev/null 2>&1
@@ -183,6 +207,10 @@ echo "95|OPENING ANDROID 4.3 HOME..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage
 /var/bb10rt/a43 am start -n com.local.pblauncher/.LauncherActivity >/dev/null 2>&1
 sleep 2
+# Trim boot-cached background Android apps to keep 1 GB PlayBook RAM free for the active app
+for bgpkg in com.android.gallery3d com.android.musicfx com.android.defcontainer com.android.keychain com.android.contacts com.android.providers.contacts com.android.providers.calendar com.android.deskclock com.svox.pico; do
+    /var/bb10rt/a43 am force-stop "$bgpkg" >/dev/null 2>&1
+done
 echo "100|READY" > /tmp/android43_stage
 echo "1" > /tmp/android43_ready
 chmod 666 /tmp/android43_stage /tmp/android43_ready
