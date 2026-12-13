@@ -2,7 +2,7 @@
 
 If you have an old **BlackBerry PlayBook** sitting in a drawer, this project turns it into a more capable tablet than it ever was when BlackBerry sold it, using only Linux (no Windows at any step).
 
-![Debloated PlayBook Home Screen with PB Browser, upgraded stock Browser, Chroma Doze, and one-tap Android 4.3](images/home-screen.png)
+![Debloated PlayBook Home Screen with AL Browser, upgraded stock Browser, and one-tap Android 4.3](images/home-screen.png)
 
 ## A brief history of the device
 
@@ -120,7 +120,7 @@ Everything is built from public downloads (see [Reproducing from scratch](#repro
    # Optional: Android 4.3 runtime + PBLauncher (pass zero or more APKs you downloaded)
    PB_PASSWORD=<device-password> playbook/android-runtime/deploy.sh playbook [vlc.apk koreader.apk opencamera.apk chromadoze.apk]
    ```
-5. **Apply Home Screen layout and verify everything** (puts AL Browser in dock slot #1, Android 4.3 + shortcuts in grid, and runs the 19-point read-only health check):
+5. **Apply Home Screen layout and verify everything** (puts AL Browser in dock slot #1, Android 4.3 in the dock, shortcuts in grid, and runs the 19-point read-only health check):
    ```sh
    playbook/scripts/restore-layout.sh && playbook/scripts/check-health.sh playbook
    ```

@@ -28,25 +28,23 @@ chmod 644 /accounts/1000/shared/misc/devmode.html
 print "sys.systemtray::settings://,appworld://" >> /pps/system/navigator/urls
 
 # 2. Update persistent default_dock and default_order (include Dev Mode + fast.com on Page 0;
-#    if AL Browser (or legacy PB Browser) is installed, place it as slot 1 in the dock before the stock Browser)
+#    place AL Browser in dock slot #1 if installed, and Android 4.3 right after Browser in the dock)
 AL_APP="com.afterlife.browser.testEAlBrowserWpe2368ArmV7a"
 PB_APP="com.local.pbbrowser.testEPbBrowserWpe2368ArmV7a"
+A43_APP="com.local.android43.testEAndroid43HostArmV7a001"
 DOCK_BROWSER=""
 if [ -d "/apps/$AL_APP" ]; then
     DOCK_BROWSER="$AL_APP"
 elif [ -d "/apps/$PB_APP" ]; then
     DOCK_BROWSER="$PB_APP"
 fi
-if [ -n "$DOCK_BROWSER" ]; then
-    { echo "$DOCK_BROWSER"; sed "s/,0$//" /tmp/dock; } > /var/etc/default_dock
-else
-    sed "s/,0$//" /tmp/dock > /var/etc/default_dock
-fi
+{
+    [ -n "$DOCK_BROWSER" ] && echo "$DOCK_BROWSER" || true
+    sed -n "1p" /tmp/dock | sed "s/,0$//"
+    [ -d "/apps/$A43_APP" ] && echo "$A43_APP" || true
+    sed -n "2,\$p" /tmp/dock | sed "s/,0$//"
+} > /var/etc/default_dock
 cp /tmp/core.all /var/etc/default_order
-A43_APP="com.local.android43.testEAndroid43HostArmV7a001"
-if [ -d "/apps/$A43_APP" ]; then
-    echo "$A43_APP,0" >> /var/etc/default_order
-fi
 echo "uri.nav.0001,0" >> /var/etc/default_order
 echo "uri.nav.0002,0" >> /var/etc/default_order
 chmod 644 /var/etc/default_dock /var/etc/default_order
@@ -61,15 +59,13 @@ sleep 1
 
 # 4. Install saved navigator cache + 86x86 shortcut icons with exact apps:nto (89:0) ownership
 NAV=/accounts/1000/appdata/sys.navigator/data
-if [ -n "$DOCK_BROWSER" ]; then
-    { echo "$DOCK_BROWSER,0"; cat /tmp/dock; } > "$NAV/dock"
-else
-    cp /tmp/dock "$NAV/dock"
-fi
+{
+    [ -n "$DOCK_BROWSER" ] && echo "$DOCK_BROWSER,0" || true
+    sed -n "1p" /tmp/dock
+    [ -d "/apps/$A43_APP" ] && echo "$A43_APP,0" || true
+    sed -n "2,\$p" /tmp/dock
+} > "$NAV/dock"
 cp /tmp/core.all "$NAV/core.all"
-if [ -d "/apps/$A43_APP" ]; then
-    echo "$A43_APP,0" >> "$NAV/core.all"
-fi
 echo "uri.nav.0001,0" >> "$NAV/core.all"
 echo "uri.nav.0002,0" >> "$NAV/core.all"
 cp /tmp/catstate "$NAV/catstate"
