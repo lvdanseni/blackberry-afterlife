@@ -57,11 +57,29 @@ On 2026-12-13, editing `start-android-core.sh` + adding `start-android-core.sh.o
 2. **Always** verify `ls -la /apps/sys.android.*/native/scripts/start-android-core.sh` is `-rwxrwxrwx`, `1016` bytes, and matches the stock file before any reboot.
 3. **Keep a `devuser` recovery door working:** after rooting a fresh `ROOT_V1.4` flash, check whether making `/accounts/devuser/.ssh` and `authorized_keys2` writable by `devuser` (while keeping `sshd_config` key-only) allows `BerryShell-V2.py` to open a `devuser` recovery shell before root without breaking root SSH.
 
-### Can we build untethered root into `ROOT_V1.4`? (Open vectors for future research)
+### Can we build untethered root into `ROOT_V1.4`? (2026-12-13 read-only audit complete)
 
-Modifying `/base` or `ifs` inside `PlayBook_2.1.0.1917_ROOT_V1.4.0.signed` will fail PlayBook's OMAP4430 HS bootrom / `rfs_validator -c` signature checks, so any image-level untethered root must live in the unsigned **user partition (`/dev/hd3`)**, just like Psyden's V1.4 image.
+Modifying `/base` or `ifs` inside `PlayBook_2.1.0.1917_ROOT_V1.4.0.signed` fails PlayBook's OMAP4430 HS bootrom and `rfs_validator -c` integrity checks, so any image-level untethered root must live in the unsigned **user partition (`/dev/hd3`)**, just like Psyden's V1.4 image.
 
-Vectors **not yet exhausted** (safe to audit read-only once rooted again, without touching `start-android-core.sh`):
-1. **Full `/base` root-daemon boot audit:** Read every script in `/base/scripts/` and every `RUN_LEVEL_1` / `RUN_LEVEL_2` daemon (`dhcpd`, `wpa_supplicant`, `pps`, `pim`, `ema`, `printd`, `rlogging`, `quip`, `mmsynclite`, `updater`, `bmetrics`, `syslogd`) to see if ANY process running as `uid=0` loads a config, hook script, library, or Python module from writable `/var` or `/accounts` on `/dev/hd3` at boot. If one exists, it can be planted directly into `/dev/hd3` (or baked into a custom `ROOT_V1.4` user partition via [`bb10mt`](https://github.com/bb10root/bb10mt) `qnx6`).
-2. **Untested `rfs_validator -c` behavior on PlayBook 2.1:** Confirm in `/base/scripts/` and `ifs` (read-only disassembly) whether `rfs_validator -c` actually enforces a cryptographic signature on `/base` QNX6FS on PlayBook 2.1.0.1917 or only checks integrity/flags, before ruling out a modified `/base` image forever.
-3. **Device-local CGI/loopback trigger:** Check whether a signed stock PlayBook app (such as Browser or a local HTML page) can talk to `appInstaller.cgi` or `RLogging.cgi` on `127.0.0.1` once Development Mode is turned on, turning tethered root into a PC-free browser bookmark (no cable needed, though still requiring Development Mode toggle).
+On 2026-12-13, we completed a 100% read-only audit of all three previously open vectors on live PlayBook 2.1.0.1917 (without modifying `/base`, `/apps`, or `start-android-core.sh`):
+
+1. **Full `/base` root-daemon & boot-script audit (exhausted, negative):**
+   - Audited every script under `/base/scripts/` (`startup.sh`, `rootfs.sh`, `net.sh`, `wifi.sh`, `wpa.sh`, `usb_device.sh`, `usbd/*`, `startup-support/*`, `samba/*`, `dtm-up.sh`, `demo-mode.sh`, `enterprise.sh`, `perimeter.sh`, `pim.sh`, `backup_and_restore/*`) and all `uid=0` processes (`pidin -F "%a %U %A"`).
+   - Every boot script runs from signed `/base` with `PATH`, `LD_LIBRARY_PATH`, and Python 2.7 `sys.path` pointing exclusively to `/base/*`.
+   - `/base/scripts/rootfs.sh` mounts `/dev/hd3` with `nosuid,noatime` and deletes any unexpected top-level file or directory on `/dev/hd3` not present in `/base/seed/rootfs/` (beyond 8 dot-files).
+   - `/base/scripts/startup-support/sanitize_rootfs.sh` runs on every boot and reseeds `/var/etc/iked.conf`, `/var/etc/system/config/debug_host.conf`, and `/var/usb/usbd/services/dhcpd/dhcpd_usbdnet.conf` from `/base/seed/rootfs/`, breaks hardlinks and resets permissions on `/var/etc/netsecure/{vpn_pps,vpn_pps_enterprise,wpa_pps,wpa_pps_enterprise}.conf`, and deletes `/var/usb/usbd/system/config/dhcpd_usbdnet.conf`.
+   - `net_common` overwrites `/var/etc/dhclient.conf` from `/base/etc/dhclient.conf` on every boot; `net_pps` and `dhcpd` drop to UID `42`, `wpa_pps` drops to UID `43`, `smbd`/`nmbd` drop to UID `22` with `-T /base/scripts/samba`, `ema` drops to UID `203`, and `sys.navigator` runs as UID `89` (so even `demo_on_script`/`cleanup_script` in `/pps/system/navigator/config` execute as unprivileged UID `89`, not `root`).
+   - `pps_common` resets seeded PPS permissions via `/base/bin/hyperm` and writes `[n]dev_mode_enabled:b:false` on every boot; `ppsnetd`'s `/pps/system/ppsnetd/control` is RAM-only (`0600 root:nto`, absent from `/var/pps/`).
+   - `SERVICE_tools` starts `qconnDoor` (not `sshd` directly), so `/var/etc/ssh/sshd_config` is not loaded during boot.
+   - **Conclusion:** No writable config, script, shared library, or Python module on `/dev/hd3` is executed as `uid=0` during a stock PlayBook 2.1.0.1917 boot.
+2. **`rfs_validator -c` and `/base` QNX6FS verification (confirmed active, negative):**
+   - Inspection of the signed 11 MB IFS ramdisk (`/proc/boot/`) confirms it ships Certicom's FIPS cryptographic stack (`libsbgse56.so.0`, 671 KB; `libhuapi.so.5`, 234 KB) alongside OMAP4 TrustZone (`libsecure_dispatcher-omap4.so.1`, 17 KB) specifically for `rfs_validator -c`, `vfs-hooks-rim.so`, and `rpmb-omap4`.
+   - BlackBerry's own `/base/scripts/wifi.sh` (lines 149-150) confirms the constraint explicitly: *"using FINAL_FIRMDIR here because we cannot modify /base or FS verification will fail."*
+   - Note: we did not disassemble the `rfs_validator` binary itself, so only the boot architecture and cryptographic dependencies were checked.
+3. **Device-local CGI / loopback browser trigger (blocked by `pf.conf`, negative):**
+   - `/base/etc/pf.conf` (loaded on every boot by `/base/scripts/net.sh` via `pfctl -f /etc/pf.conf -e`, verified live with `pfctl -sr`) explicitly drops all local loopback (`lo0`) TCP connections to the CGI and `qconnDoor` ports:
+     - `block drop out on lo0 proto tcp from any to any port = https` (`443`)
+     - `block drop out on lo0 proto tcp from any to any port = http` (`80`)
+     - `block drop out on lo0 proto tcp from any to any port = 4455`
+   - In addition, `/base/scripts/dtm-up.sh` only starts `bozohttpd` serving `/base/opt/www/scgi` (`appInstaller.cgi`) and `/base/opt/www/cgi` (`RLogging.cgi`) when USB networking (`rndis0` or `ecm0`) comes up (`-i 169.254.0.1`). Over Wi-Fi (`*.443`), `inetd` only serves `/base/opt/www/scgi-dev/login.cgi` (not `appInstaller.cgi`), and any self-connection from the PlayBook to its own IP traverses `lo0` and hits the `pf` drop rule.
+   - **Practical alternative (laptop-free, still USB-tethered):** Because `pf.conf` only blocks `lo0` and `dtm-up.sh` serves `appInstaller.cgi` on `ecm0` (`169.254.0.1`), the PlayBook cannot re-root itself from its own browser, but a pocket USB host (such as an Android phone with USB OTG + Termux, or a Raspberry Pi Zero) can run `PlayBook-root-setup-V3.py` over `ecm0` without needing a laptop.

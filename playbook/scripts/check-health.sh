@@ -124,8 +124,14 @@ if [ -d /var/bb10rt ] || ls -d /apps/com.local.android43.* >/dev/null 2>&1; then
     else
         warn "Android 4.3 cacerts-added low or missing ($A43_CAS files)"
     fi
-    if [ -f /var/bb10rt/data/data/com.android.systemui/databases/qnx_settings.db ]; then
-        ok "qnx_settings.db present (hide_backbar configured)"
+    QNX_DB=/var/bb10rt/data/data/com.android.systemui/databases/qnx_settings.db
+    if [ -f "$QNX_DB" ]; then
+        HIDE_PB=$(/base/usr/bin/python2.7 -c "import sqlite3; c=sqlite3.connect(\"$QNX_DB\"); r=c.execute(\"SELECT hide_backbar FROM app_settings WHERE application=?\", (\"com.local.pblauncher\",)).fetchone(); print(r[0] if r else \"\")" 2>/dev/null || true)
+        if [ "$HIDE_PB" = "1" ]; then
+            ok "qnx_settings.db app_settings hide_backbar=1 for PBLauncher"
+        else
+            warn "qnx_settings.db missing app_settings hide_backbar=1 for com.local.pblauncher (got: ${HIDE_PB:-empty})"
+        fi
     else
         warn "qnx_settings.db missing"
     fi

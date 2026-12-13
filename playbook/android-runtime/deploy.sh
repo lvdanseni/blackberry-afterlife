@@ -177,12 +177,13 @@ fi
 python3 - "$TMPQ" <<'PY'
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
-con.execute("""CREATE TABLE IF NOT EXISTS qnx_settings (
-    _id INTEGER PRIMARY KEY AUTOINCREMENT,
-    package TEXT UNIQUE,
-    hide_backbar INTEGER DEFAULT 0,
-    hide_titlebar INTEGER DEFAULT 0,
-    fullscreen INTEGER DEFAULT 0)""")
+con.execute("""CREATE TABLE IF NOT EXISTS app_settings (
+    _id INTEGER PRIMARY KEY,
+    application TEXT,
+    hide_backbar INTEGER,
+    onm_warning_displayed INTEGER,
+    compat_tip_displayed INTEGER,
+    UNIQUE (application) ON CONFLICT IGNORE)""")
 for pkg in [
     "com.local.pblauncher",
     "com.android.settings",
@@ -190,7 +191,10 @@ for pkg in [
     "org.koreader.launcher",
     "net.sourceforge.opencamera",
 ]:
-    con.execute("INSERT OR REPLACE INTO qnx_settings (package, hide_backbar, hide_titlebar, fullscreen) VALUES (?, 1, 1, 1)", (pkg,))
+    con.execute(
+        "INSERT OR REPLACE INTO app_settings (application, hide_backbar, onm_warning_displayed, compat_tip_displayed) VALUES (?, 1, 1, 1)",
+        (pkg,),
+    )
 con.commit()
 con.close()
 PY
