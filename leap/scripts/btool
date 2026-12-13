@@ -298,6 +298,39 @@ if [ "$ANDROID_NEEDS_RESTART" -eq 1 ]; then
     fi
 fi
 
+# --- Keep /base/usr/apk Amazon preinstalls blocked (and remove if ever reinstalled) ---
+if [ -e "${RD}/block.amazon" ]; then
+    for amz in com.amazon.venezia com.amazon.mShop.android; do
+        if [ ! -f "/var/android/${amz}" ] || [ -d "/var/android/${amz}" ]; then
+            rm -rf "/var/android/${amz}"
+            : > "/var/android/${amz}"
+            chown 0:0 "/var/android/${amz}" 2>/dev/null || true
+            chmod 444 "/var/android/${amz}" 2>/dev/null || true
+        fi
+        # Clean up any failed Runlevel 0 barops job file left in upd/current
+        rm -f "/pps/system/installer/upd/current/${amz}" 2>/dev/null || true
+        # Belt-and-suspenders: if somehow installed, uninstall cleanly via __upd
+        for adir in /apps/${amz}.*; do
+            [ -d "$adir" ] || continue
+            apid=$(awk -F': ' '/^Package-Id:/ {gsub(/\r/, "", $2); print $2; exit}' "$adir/META-INF/MANIFEST.MF")
+            if [ -n "$apid" ]; then
+                log "Auto-removing preinstalled ${amz} (${apid})..."
+                __upd << EOF
+JOB=/pps/system/installer/upd/current/job.${apid}
+rm -f "\$JOB"
+print "action::update_app_metadata\npackage_id::${apid}\nmetadata:json:{\"permanent\":\"\"}\n" > "\$JOB"
+i=0; while [ "\$i" -lt 15 ]; do grep -q "^result::" "\$JOB" 2>/dev/null && break; sleep 1; i=\$((i+1)); done
+rm -f "\$JOB"
+print "action::uninstall\npackage_id::${apid}\n" > "\$JOB"
+i=0; while [ "\$i" -lt 30 ]; do grep -q "^result::" "\$JOB" 2>/dev/null && break; sleep 1; i=\$((i+1)); done
+rm -f "\$JOB"
+exit 0
+EOF
+            fi
+        done
+    done
+fi
+
 # Restart sud.py so it picks up the unsigned sud.cfg module on next package install
 for pid in $(pidin -F "%a %A" 2>/dev/null | awk '/[p]ython/ && /sud\.py/ {print $1}'); do
     slay -fQ -sTERM "$pid" 2>/dev/null || true

@@ -65,11 +65,7 @@ for pkg in $DEAD_APPS; do
     out=$(__upd << EOF
 JOB=/pps/system/installer/upd/current/job.${pkg_id}
 rm -f "\$JOB"
-cat > "\$JOB" << __EOT__
-action::update_app_metadata
-package_id::${pkg_id}
-metadata:json:{"permanent":""}
-__EOT__
+print "action::update_app_metadata\npackage_id::${pkg_id}\nmetadata:json:{\"permanent\":\"\"}\n" > "\$JOB"
 i=0
 while [ "\$i" -lt 20 ]; do
     grep -q "^result::" "\$JOB" 2>/dev/null && break
@@ -81,10 +77,7 @@ if [ "\$r1" != "result::success" ]; then
     echo "META_FAIL \$r1"
     exit 1
 fi
-cat > "\$JOB" << __EOT__
-action::uninstall
-package_id::${pkg_id}
-__EOT__
+print "action::uninstall\npackage_id::${pkg_id}\n" > "\$JOB"
 i=0
 while [ "\$i" -lt 45 ]; do
     grep -q "^result::" "\$JOB" 2>/dev/null && break
@@ -110,5 +103,21 @@ EOF
 done
 
 echo "=== Summary: removed=$removed skipped=$skipped failed=$failed ==="
+
+# Block /base/scripts/barops.sh (barops_apk_install) from reinstalling /base/usr/apk/com.amazon.*
+# at Runlevel 0 on future boots: placing a 0-byte read-only regular file at /var/android/<app>
+# causes 'cp -r /base/usr/apk/<app> /var/android/' and upd install_apk to fail harmlessly.
+if [ "$DRY_RUN" -eq 0 ]; then
+    for amz in com.amazon.venezia com.amazon.mShop.android; do
+        rm -rf "/var/android/${amz}"
+        : > "/var/android/${amz}"
+        chown 0:0 "/var/android/${amz}"
+        chmod 444 "/var/android/${amz}"
+        echo "Blocked boot-time reinstall: /var/android/${amz}"
+    done
+    touch /var/rootdata/block.amazon
+    chmod 644 /var/rootdata/block.amazon
+fi
+
 [ "$failed" -eq 0 ]
 REMOTE
