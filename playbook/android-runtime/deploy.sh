@@ -157,6 +157,10 @@ grep -E "ro\.build\.id|Boot is finished" /var/bb10rt/logs/p2-logcat.txt | sed -n
 echo "=== 6. Installing PBLauncher + extra APKs ==="
 timeout 60 ssh "${SSH_OPTS[@]}" "$HOST" '/var/bb10rt/a43 pm install -r /var/bb10rt/PBLauncher.apk'
 for apk in "${EXTRA_APKS[@]}"; do
+    if [ ! -f "$apk" ]; then
+        echo "  [SKIP] APK not found: $apk"
+        continue
+    fi
     base="$(basename "$apk")"
     echo "  Installing $base..."
     timeout 60 scp -O "${SSH_OPTS[@]}" "$apk" "$HOST:/tmp/$base"

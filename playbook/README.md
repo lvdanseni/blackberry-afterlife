@@ -112,10 +112,13 @@ Everything is built from public downloads (see [Reproducing from scratch](#repro
    ```sh
    PB_PASSWORD=<device-password> playbook/scripts/setup-playbook.sh playbook
    ```
-4. **Deploy AL Browser and Android 4.3** (builds any missing artifacts, stages `/var/albrowser` and `/var/bb10rt` with tuned `48m`/`64m` heaps, `phase2/images`, `build.cfg` `0644`, `qnx_settings.db`, VLC Ducati prefs, and installs PBLauncher + any APKs you pass):
+4. **Optional: deploy AL Browser and/or Android 4.3** (skip whichever you do not want; `restore-layout.sh` and `check-health.sh` adapt automatically, and you only pass the APKs you actually want to install):
    ```sh
+   # Optional: modern TLS 1.3 AL Browser (requires WPE WebKit build)
    common/al-browser/deploy.sh playbook
-   PB_PASSWORD=<device-password> playbook/android-runtime/deploy.sh playbook path/to/vlc.apk path/to/koreader.apk path/to/opencamera.apk path/to/chromadoze.apk
+
+   # Optional: Android 4.3 runtime + PBLauncher (pass zero or more APKs you downloaded)
+   PB_PASSWORD=<device-password> playbook/android-runtime/deploy.sh playbook [vlc.apk koreader.apk opencamera.apk chromadoze.apk]
    ```
 5. **Apply Home Screen layout and verify everything** (puts AL Browser in dock slot #1, Android 4.3 + shortcuts in grid, and runs the 19-point read-only health check):
    ```sh
