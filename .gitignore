@@ -9,6 +9,7 @@ id_rsa*
 leap/firmware/
 leap/v3root/
 leap/apks/
+leap/out/
 playbook/firmware/
 playbook/third-party/
 playbook/apks/

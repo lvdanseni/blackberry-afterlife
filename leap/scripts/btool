@@ -1,0 +1,240 @@
+#!/bin/ksh
+# Hardened AutoRoot v3 post-root script (/apps/sys.android.../native/system/xbin/btool).
+# Invoked as root via /base/scripts/ota_info_pps.sh (from SERVICE_final or switchzone fallback).
+# Key fixes over stock AutoRoot v3 btool:
+# - Self-detaches via 'on -d' so ota_info_pps.sh returns in <1s (never hits execcmd timeout).
+# - Logs all steps to /tmp/btool.log and writes /tmp/btool.done.
+# - Retries waiting for /base/sbin/launcher before running launcher_patcher.
+# - Uses ifwatchd to manage USB-only sshd (ListenAddress 169.254.0.1) across replugs/unplugged boots.
+# - Stops all 9 dead BlackBerry cloud/telemetry daemons reliably.
+# - Cleans up migration_logging.sh if triggered by switchzone fallback.
+# - Sends Hub root notification on first boot only (no per-reboot Hub spam).
+# - Runs NVRAM backup on first boot or on demand (/var/rootdata/do.nvram.backup) and fixes the
+#   0-indexed ksh array pruning bug.
+
+RD="/var/rootdata"
+ANDROID_PLAYER="sys.android.gYABgKAOw1czN6neiAT72SGO.ns"
+R_BIN="/apps/${ANDROID_PLAYER}/native/system/bin/r"
+BTOOL_SELF="/apps/${ANDROID_PLAYER}/native/system/xbin/btool"
+LOG_FILE="/tmp/btool.log"
+STARTED_FLAG="/tmp/btool.started"
+DONE_FLAG="/tmp/btool.done"
+
+# --- Fast path: unlock PathTrust and detach worker immediately ---
+if [ "$1" != "--worker" ]; then
+    if [ -f "$STARTED_FLAG" ] && [ "$1" != "--force" ]; then
+        exit 0
+    fi
+    touch "$STARTED_FLAG"
+    chmod 644 "$STARTED_FLAG" 2>/dev/null
+    "$R_BIN" >/tmp/btool_r.log 2>&1
+    /proc/boot/pathtrust !"$BTOOL_SELF"
+    on -d /bin/ksh "$BTOOL_SELF" --worker "${1:-unknown}" </dev/null >"$LOG_FILE" 2>&1
+    exit 0
+fi
+
+shift
+TRIGGER="${1:-unknown}"
+
+log() {
+    print "$(date '+%Y-%m-%d %H:%M:%S') - $1"
+}
+
+log "=== btool worker started (trigger: ${TRIGGER}) ==="
+if [ -f /tmp/btool_r.log ]; then
+    cat /tmp/btool_r.log
+fi
+
+# --- System Configuration & PathTrust ---
+ln -sPf /var/etc/system/config/sud.cfg /base/etc/system/config/sud.cfg
+mkdir -p /var/android/recovery
+
+# Re-run PathTrust unlocker if worker was invoked directly, then trust our helper binaries/scripts
+"$R_BIN" 2>&1 || true
+/proc/boot/pathtrust !"${RD}/launcher_patcher"
+/proc/boot/pathtrust !/base/bin/mod_nvram
+[ -f "${RD}/sshd-usb.sh" ] && /proc/boot/pathtrust !"${RD}/sshd-usb.sh"
+[ -f "${RD}/sshd-usb-down.sh" ] && /proc/boot/pathtrust !"${RD}/sshd-usb-down.sh"
+[ -f "/apps/${ANDROID_PLAYER}/native/scripts/start-android-core.sh" ] && /proc/boot/pathtrust !"/apps/${ANDROID_PLAYER}/native/scripts/start-android-core.sh"
+[ -f "/apps/${ANDROID_PLAYER}/native/system/lib/libtls12_unlock.so" ] && /proc/boot/pathtrust !"/apps/${ANDROID_PLAYER}/native/system/lib/libtls12_unlock.so"
+
+if [ -e "${RD}/use.root" ]; then
+    /proc/boot/pathtrust !/base/bin/__root
+    /proc/boot/pathtrust !/base/bin/u_root
+fi
+
+# --- Patch /base/sbin/launcher (wait up to 30s for launcher to start) ---
+waited=0
+while [ "$waited" -lt 30 ]; do
+    if pidin -F "%A" 2>/dev/null | grep -q "/base/sbin/launcher"; then
+        break
+    fi
+    sleep 1
+    waited=$((waited + 1))
+done
+log "Running launcher_patcher (waited ${waited}s for launcher)..."
+"${RD}/launcher_patcher" > /tmp/launcher_patcher.log 2>&1
+log "launcher_patcher rc=$?"
+cat /tmp/launcher_patcher.log
+
+# --- USB-only SSH via ifwatchd ---
+if [ -e "${RD}/use.sshd" ]; then
+    # Only write usbdnet_ipaddr if not already set (avoids forcing USB re-enumeration)
+    if ! grep -q '^usbdnet_ipaddr::169\.254\.0\.1$' /pps/services/usbd/settings 2>/dev/null; then
+        log "Setting usbdnet_ipaddr::169.254.0.1"
+        print -r -- "usbdnet_ipaddr::169.254.0.1" >> /pps/services/usbd/settings
+    fi
+
+    # Stop any previous sshd-usb ifwatchd instance (never touch system dtm-up.sh ifwatchd)
+    for p in $(pidin -F "%a %A" 2>/dev/null | awk '/ifwatchd/ && /sshd-usb\.sh/ && !/awk/ {print $1}'); do
+        kill "$p" 2>/dev/null
+    done
+
+    if [ -x "${RD}/sshd-usb.sh" ] && [ -x "${RD}/sshd-usb-down.sh" ]; then
+        log "Starting ifwatchd for USB-only sshd (rndis0 ecm0 ncm0)..."
+        on -d /base/sbin/ifwatchd -q -u "${RD}/sshd-usb.sh" -d "${RD}/sshd-usb-down.sh" -D "${RD}/sshd-usb-down.sh" rndis0 ecm0 ncm0
+        # Also run once directly in case 169.254.0.1 is already up
+        "${RD}/sshd-usb.sh"
+    else
+        # Fallback if helper scripts are not installed
+        if ! pidin -F "%A" 2>/dev/null | grep -qx "/usr/sbin/sshd"; then
+            /usr/sbin/sshd
+        fi
+    fi
+fi
+
+# --- Stop Dead BlackBerry Cloud & Telemetry Daemons ---
+log "Stopping dead cloud/telemetry daemons..."
+for svc in sanitymonitor bbidd racd analyticd bbauthengine ebm ema quip mplog; do
+    /base/scripts/startup.sh "$svc" stop 2>&1 || true
+done
+
+# --- Clean Up Migration Logging (if triggered via switchzone fallback or left over) ---
+if [ "$TRIGGER" != "final" ]; then
+    sleep 5
+fi
+if [ -f /tmp/mig_slog2info.pid ] || [ -f /tmp/mig_devb_loopback.pid ] || [ -f /var/migration_log.q6fs ]; then
+    log "Stopping migration logging and removing /var/migration_log.q6fs..."
+    /base/scripts/migration_logging.sh final 2>&1 || true
+    rm -f /var/migration_log.q6fs
+fi
+
+# Signal completion to install.sh before optional slow tasks
+touch "$DONE_FLAG"
+chmod 644 "$DONE_FLAG" 2>/dev/null
+log "Core root setup complete (${DONE_FLAG} created)."
+
+# --- Stage getroot mount job for NEXT boot (fixed dir = 0 disk growth, 0 unzip overhead) ---
+# BB10 does not auto-mount unsigned andrB system-data packages on normal boots; Runlevel 0
+# sud_start processes staged /var/pps/.../upd/current/getroot.<ts> jobs and mounts fs1/fs2.
+GETROOT_DIR="/var/android/getroot"
+if [ ! -f "${GETROOT_DIR}/META-INF/MANIFEST.MF" ] && [ -f "${RD}/getroot.bar" ]; then
+    log "Unpacking getroot.bar into ${GETROOT_DIR}..."
+    mkdir -p "$GETROOT_DIR"
+    unzip -q -o -d "$GETROOT_DIR" "${RD}/getroot.bar"
+    chown -R 88:88 "$GETROOT_DIR" 2>/dev/null || true
+    chmod -R 755 "$GETROOT_DIR" 2>/dev/null || true
+fi
+# Remove any legacy timestamped /var/android/getroot.<digits> directories (keep fixed /var/android/getroot)
+rm -rf /var/android/getroot.[0-9]* 2>/dev/null
+
+# Wait briefly for Runlevel 'final' (sud_cleanup_job_queue) to finish before writing next-boot job
+rl_wait=0
+while [ "$rl_wait" -lt 25 ]; do
+    if [ "$(cat /dev/shmem/runlevel 2>/dev/null)" = "final" ]; then
+        break
+    fi
+    sleep 1
+    rl_wait=$((rl_wait + 1))
+done
+
+if [ -f "${GETROOT_DIR}/META-INF/MANIFEST.MF" ]; then
+    NEXT_JOB="getroot.$(date -t 2>/dev/null || date +%s)"
+    for p_path in /var/pps/system@*/installer@*/upd@*/current@*; do
+        if [ -d "$p_path" ]; then
+            # Remove any previously staged (unprocessed) getroot.* files that are not in live /pps
+            for oldf in "$p_path"/getroot.*@88.88.777; do
+                [ -f "$oldf" ] || continue
+                base="${oldf##*/}"
+                name="${base%%@*}"
+                [ -e "/pps/system/installer/upd/current/${name}" ] || rm -f "$oldf"
+            done
+            print -r "@${NEXT_JOB}
+action::install_apk
+package_location::${GETROOT_DIR}
+extras::source::apk
+" > "${p_path}/${NEXT_JOB}@88.88.777"
+            chown 339:86 "${p_path}/${NEXT_JOB}@88.88.777" 2>/dev/null || true
+            chmod 666 "${p_path}/${NEXT_JOB}@88.88.777" 2>/dev/null || true
+            log "Staged next-boot getroot job ${NEXT_JOB} in ${p_path}"
+        fi
+    done
+else
+    log "WARNING: ${GETROOT_DIR}/META-INF/MANIFEST.MF missing; next-boot getroot not staged."
+fi
+
+# --- First-boot-only Hub Notification ---
+if [ ! -e "${RD}/.root_notified" ]; then
+    TS_ROOT=$(date -t 2>/dev/null || date +%s)
+    print -r -- "msg::Notify
+dat:json:{\"Title\":\"root\",\"Subtitle\":\"Congratulations! The device has been successfully rooted!\",\"Type\":\"alertuib\",\"AppId\":\"sys.service\",\"ItemId\":\"root${TS_ROOT}\",\"PayloadURI\":\"https://bb10.root.sx/\"}" >> /pps/system/notify/control
+    print -r -- "msg::wakeupDevice
+dat::" >> /pps/system/navigator/control
+    touch "${RD}/.root_notified"
+    chmod 644 "${RD}/.root_notified"
+fi
+
+# --- Package Installation (first boot only) ---
+if [ ! -e "${RD}/term49.installed" ] && [ -f "${RD}/Term49.bar" ]; then
+    if [ -f /base/scripts/sudtools.sh ]; then
+        . /base/scripts/sudtools.sh
+    fi
+    touch "${RD}/term49.installed"
+    sud_install_package "${RD}/Term49.bar"
+fi
+
+# --- NVRAM Backup (first boot or on demand via /var/rootdata/do.nvram.backup) ---
+BASE="/accounts/1000/shared/downloads/nvram"
+set -- "$BASE"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-*
+has_backup=0
+if [ -d "$1" ]; then
+    has_backup=1
+fi
+
+if [ "$has_backup" -eq 0 ] || [ -e "${RD}/do.nvram.backup" ]; then
+    rm -f "${RD}/do.nvram.backup"
+    DIR="$BASE/$(date +'%Y%m%d-%H%M%S')"
+    log "Backing up NVRAM to ${DIR}..."
+    if /base/bin/mod_nvram -b "$DIR" && chown -R 1000:1000 "$DIR" && chmod -R 755 "$BASE" && ln -sPf "$DIR" "$BASE/latest"; then
+        log "NVRAM backup succeeded."
+        set -- "$BASE"/[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-*
+        if [ -d "$1" ]; then
+            total=$#
+            if [ "$total" -gt 4 ]; then
+                set -A backups -- "$@"
+                # QNX ksh arrays are 0-indexed: prune indices 0 .. (total - 5)
+                max_idx=$((total - 4))
+                i=0
+                while [ "$i" -lt "$max_idx" ]; do
+                    dir_to_remove="${backups[$i]}"
+                    if [ -n "$dir_to_remove" ] && [ -d "$dir_to_remove" ]; then
+                        log "Removing old NVRAM backup: $dir_to_remove"
+                        rm -rf "$dir_to_remove"
+                    fi
+                    i=$((i + 1))
+                done
+            fi
+        fi
+    else
+        log "WARNING: NVRAM backup failed for ${DIR}."
+    fi
+else
+    log "NVRAM backup already present; skipping (touch ${RD}/do.nvram.backup to force)."
+fi
+
+# Restart sud.py so it picks up the unsigned sud.cfg module on next package install
+for pid in $(pidin -F "%a %A" 2>/dev/null | awk '/[p]ython/ && /sud\.py/ {print $1}'); do
+    slay -fQ -sTERM "$pid" 2>/dev/null || true
+done
+
+log "=== btool worker finished ==="

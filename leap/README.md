@@ -1,16 +1,67 @@
 # BlackBerry Leap (STR100-2) from Linux
 
-**Result:** stock BB10 10.3.3.3216 flashed from Linux, then a rooted image that skips the dead setup wizard and removes bloat. Android 4.3 apps such as Firefox and VLC run.
+**Result:** stock BB10 10.3.3.3216 flashed from Linux, rooted with a debloated, setup-skipping AutoRoot v3 image, hardened for reliable boots and USB-only SSH, and upgraded Android 4.3 with 2026 Mozilla CAs plus a clean-room TLS 1.2 + ECDHE-GCM unlock shim.
 
-The full write-up, with every finding, is [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md). This page is the short version.
+The original flashing write-up is [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md). This page covers both flashing and our post-root stability/hardening fixes.
 
 ## Key findings
 
-- **bb10mt can flash a Leap from Linux.** It needed one config line for the Leap's hardware ID (`06002e0a=LDR_29`). Upstream `bb10mt` merged that mapping in commit `d45b66b` (Oct 2026; commit `6d130b9` also added OS-to-bootrom reboot). Older prebuilt binaries (including `v3root.zip`) still need that line added; our original patch and PR write-up are in [../common/bb10mt-leap-support.patch](../common/bb10mt-leap-support.patch) and `../common/bb10mt-PR_BODY.md`.
+- **bb10mt can flash a Leap from Linux.** It needed one config line for the Leap's hardware ID (`06002e0a=LDR_29`). Upstream `bb10mt` merged that mapping in commit `d45b66b` (Oct 2026; commit `6d130b9` also added OS-to-bootrom reboot). Older prebuilt binaries (including `v3root.zip`) still need that line added; our original patch and PR write-up are in [../common/bb10mt-leap-support.patch](../common/bb10mt-leap-support.patch) and [../common/bb10mt-PR_BODY.md](../common/bb10mt-PR_BODY.md).
 - **Signed stock firmware flashes fine.** Earlier public reports of "red-blink" bricks involved modified OS images, not stock.
 - **Catch the bootloader listener-first.** Start `bb10mt`, unplug the phone, power it off fully, then plug it back in. In OS mode (USB `0fca:8014`) bb10mt can't reboot the phone itself.
 - **AutoRoot v3 breaks every Android app.** Its `chmod -R 777 /apps` makes Android `init` skip its config files, so zygote never starts. Our fix adds four `chmod 644` lines: [autoroot-v3-patch.txt.diff](autoroot-v3-patch.txt.diff). The diff also turns on SSH with your own key.
 - **SSH quirks:** the flag file is `use.sshd` (the guide's `use.ssh` is a typo). QNX's OpenSSH 6.2 needs `Ciphers aes128-ctr`, and `scp` needs `-O`.
+
+## Root stability & hardening (`scripts/`)
+
+Auditing a live AutoRoot v3 Leap turned up several stability and security bugs in the stock `install.sh`, `btool`, and `sshd_config`:
+
+1. **`btool` gets killed mid-run by `sud`'s 30 s `execcmd` timeout.** Stock `btool` runs `mod_nvram -b` synchronously (>30 s), so `deckard/installer/transaction.pyc` kills `ota_info_pps.sh` before `btool` finishes. Everything after `mod_nvram` never runs: the NVRAM directory stays `root:nto 0700` without a `latest` symlink, and all 9 dead BlackBerry cloud daemons (`sanitymonitor`, `bbidd`, `racd`, `analyticd`, `bbauthengine`, `ebm`, `ema`, `quip`, `mplog`) stay running.
+2. **Runaway migration logging on every boot.** Triggering `action::switchzone` (`os: true`) starts `/base/scripts/migration_logging.sh preboot`, mounting a 48 MB loopback image (`/var/migration_log.q6fs`) and leaving `devb-loopback` and `slog2info -w` running indefinitely until the 48 MB image fills to 100%.
+3. **Fragile `install.sh` boot script.** Stock `install.sh` has unbounded loops in `wait_android_start`/`wait_android_terminate`, uses a blind `sleep 10` instead of polling for `/base/scripts/ota_info_pps.sh`, starts Android only to kill it when already stopped, and creates a new 2.35 MB `/var/android/getroot.<timestamp>` folder every reboot.
+4. **Off-by-one NVRAM pruning & Hub spam.** QNX `ksh` arrays are 0-indexed (`set -A backups`), but stock `btool`'s pruning loop starts at `i=1`, never pruning `backups[0]`. Stock `btool` also posts a fresh "successfully rooted" Hub notification and wakes the screen on every reboot.
+5. **World-writable root files & Wi-Fi SSH.** Stock `install.sh`, `btool`, `r`, `launcher_patcher`, `autostart.conf`, and `sud.cfg` are `777`/`666`, and `sshd` binds to `* : 22` (including Wi-Fi) with `ChallengeResponseAuthentication yes`.
+6. **Next-boot `getroot` mount contract & PathTrust inodes.** BB10 does not auto-mount unsigned `andrB` `sys.data.getroot` packages on normal boots; Runlevel 0 `sud_start` mounts `fs1.rcfs`/`fs2.rcfs` by processing a staged `/var/pps/.../upd/current/getroot.<ts>@88.88.777` job (and deletes `package_location` afterward). Stock `install.sh` also uses `cp -f` to restore `start-android-core.sh`, which replaces its inode and breaks PathTrust for any mid-session Android restart (`Fatal: daemon launcher script failure, status=0x100`). Updating `start-android-core.sh` and `btool` in-place (`cat new > file`) and registering them via `/proc/boot/pathtrust` keeps both trusted live.
+
+### Measured before vs. after on Leap (reboot-verified)
+
+| Metric | Stock AutoRoot v3 | Hardened (`leap/scripts/`) |
+| --- | --- | --- |
+| `ota_info_pps.sh` (`btool`) return time | Killed at 30 s timeout | **0 s** (self-detaches via `on -d`, logged to `/tmp/btool.log`) |
+| Dead BlackBerry cloud daemons after boot | 7+ still running | **8 of 9 stopped** (`ebmservice` may respawn on demand via `bslauncher`) |
+| Runaway `migration_logging` (`slog2info -w` / 48 MB loopback) | Running continuously (8m+ CPU, 100% full) | **Stopped and deleted** |
+| Boot completion time (`Startup Completed`) | 165.2 s | **139.1 s** (-26.1 s) |
+| Free RAM after boot (`pidin info`) | 1118 MB | **1222 MB** (+104 MB) |
+| `sshd` bind address | `0.0.0.0:22` + `[::]:22` (Wi-Fi + USB) | **`169.254.0.1:22` only** (event-driven via `ifwatchd`) |
+| Android 4.3 CA store | 204 certs from Feb 2018 (missing ISRG Root X1) | **236 Mozilla 2026 CAs** in `cacerts-added/` + 428 in system `cacerts/` |
+| Android 4.3 Java/WebView HTTPS (`TlsCheck`) | `TLS 1.0` (`f-droid.org`, `en.wikipedia.org` fail handshake) | **`TLS 1.2` + ECDHE-GCM** (`howsmyssl`, `f-droid.org`, `example.com`, `en.wikipedia.org` all HTTP 200) |
+
+### Apply to an already-rooted Leap (no reflash needed)
+
+```sh
+# 1. Deploy hardened install.sh, btool, USB-only sshd (ifwatchd), and tighter permissions
+#    (backs up originals to /var/rootdata/orig-backup/ first)
+leap/scripts/deploy-hardening.sh bb10
+
+# 2. Sync modern Mozilla CA certs to Android 4.3 (reuses playbook/android-runtime/sync_cacerts.py)
+leap/scripts/sync-cacerts.sh bb10
+
+# 3. Build and deploy the clean-room Android 4.3 TLS 1.2 + ECDHE-GCM shim (requires Psyden GCC 9.3)
+leap/scripts/deploy-tls12.sh bb10
+
+# 4. Verify live state (also useful after any reboot)
+leap/scripts/check-health.sh bb10
+```
+
+| Script | Purpose |
+| --- | --- |
+| [scripts/deploy-hardening.sh](scripts/deploy-hardening.sh) | Backs up originals, syntax-checks on device, updates `install.sh` and `btool` in-place (PathTrust-safe), deploys USB-only `sshd`, and runs `check-health.sh` |
+| [scripts/install.sh](scripts/install.sh) | Bounded, race-free `/var/rootdata/install.sh` (polls for `/base/scripts/ota_info_pps.sh`, restores `start-android-core.sh` via `trap`, skips redundant preinstall/kill) |
+| [scripts/btool](scripts/btool) | Self-detaching `/apps/.../xbin/btool` with `/tmp/btool.log`, launcher wait loop, `ifwatchd` USB-only SSH, daemon cleanup, migration-log cleanup, first-boot-only Hub alert, fixed 0-indexed NVRAM rotation, and next-boot `getroot` staging |
+| [scripts/sshd-usb.sh](scripts/sshd-usb.sh), [scripts/sshd-usb-down.sh](scripts/sshd-usb-down.sh), [scripts/sshd_config](scripts/sshd_config) | Event-driven USB-only `sshd` (`ListenAddress 169.254.0.1`, key-only auth) managed by `ifwatchd` across unplugged boots and USB replugs |
+| [scripts/sync-cacerts.sh](scripts/sync-cacerts.sh) | Generates SHA-1 + MD5 Android 4.3 `.0` CA files via [../playbook/android-runtime/sync_cacerts.py](../playbook/android-runtime/sync_cacerts.py) and deploys them to `cacerts-added/` and system `cacerts/` |
+| [src/tls12_unlock.c](src/tls12_unlock.c), [scripts/build-tls12.py](scripts/build-tls12.py), [scripts/deploy-tls12.sh](scripts/deploy-tls12.sh) | Clean-room `LD_PRELOAD` shim (`libtls12_unlock.so`) loaded into `zygote` via `init.cfg` (`setenv LD_PRELOAD`); clears `SSL_OP_NO_TLSv1_1 \| SSL_OP_NO_TLSv1_2` in `SSL_ctrl`/`SSL_CTX_ctrl` and prepends TLS 1.2 ECDHE-AES-GCM ciphers in `SSL_set_cipher_lists` |
+| [scripts/check-health.sh](scripts/check-health.sh) | Read-only health check: mounts, next-boot `getroot` staging, `sshd` listeners, dead daemons, migration logging, CA count, TLS 1.2 shim status in `zygote`, and recent boot logs |
 
 ## Apps
 
@@ -25,7 +76,7 @@ The Android runtime is 4.3 (API 18, `armeabi-v7a`). Install APKs by tapping them
 
 Signal can't work: it needs Android 6+.
 
-## Reproduce it
+## Reproduce it from scratch
 
 Download these into this folder (they are git-ignored):
 
@@ -41,6 +92,7 @@ Then:
 3. **Split the autoloader:** `python3 common/al_inspect.py leap/firmware/Z30_10.3.3.3216_STA100.exe leap/firmware/stock`.
 4. **Stock flash:** from `leap/v3root`, run `./bb10mt flash -i ../firmware/stock/Z30_10.3.3.3216_STA100.0.signed,../firmware/stock/Z30_10.3.3.3216_STA100.1.signed`, catching the phone listener-first.
 5. **Rooted image:** in `leap/v3root`, apply our fix with `patch patch.txt < ../autoroot-v3-patch.txt.diff`. To use SSH, put your own keys in `patchdata/var/etc/ssh/`; otherwise drop the SSH lines. Then build with `./root_v3.sh ../firmware/Z30_10.3.3.3216_STA100.exe work` and flash `work/*.0.unsigned` together with the stock radio `.1.signed`.
+6. **Harden & update CAs:** once booted with SSH, run `leap/scripts/deploy-hardening.sh bb10` and `leap/scripts/sync-cacerts.sh bb10`.
 
 **Already built:** `firmware/rooted-ssh/Z30_10.3.3.3216_STA100.0.unsigned` is the rooted image with SSH that's on our phone. Flash it with the stock radio to restore that state without rebuilding.
 

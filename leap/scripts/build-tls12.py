@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Cross-compile clean-room libtls12_unlock.so for BB10 Android 4.3 (ARMv7 QNX)."""
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LEAP_DIR = os.path.abspath(os.path.join(HERE, ".."))
+REPO_DIR = os.path.abspath(os.path.join(LEAP_DIR, ".."))
+
+QNX_TARGET = os.environ.get(
+    "QNX_TARGET",
+    os.path.join(REPO_DIR, "playbook/sdk/psyden-gcc9/playbook-gcc9/qnx650"),
+)
+QNX_HOST = os.environ.get("QNX_HOST", os.path.join(QNX_TARGET, "x86_64-linux"))
+CC = os.path.join(QNX_TARGET, "bin/arm-blackberry-qnx8eabi-gcc")
+
+SRC = os.path.join(LEAP_DIR, "src/tls12_unlock.c")
+OUT_DIR = os.path.join(LEAP_DIR, "out")
+OUT_SO = os.path.join(OUT_DIR, "libtls12_unlock.so")
+
+
+def main():
+    if not os.path.isfile(CC):
+        print(f"ERROR: cross-compiler not found: {CC}", file=sys.stderr)
+        print("Set QNX_TARGET to your Psyden GCC 9.3 QNX toolchain root.", file=sys.stderr)
+        sys.exit(1)
+
+    os.makedirs(OUT_DIR, exist_ok=True)
+    env = os.environ.copy()
+    env["QNX_TARGET"] = QNX_TARGET
+    env["QNX_HOST"] = QNX_HOST
+    env.setdefault("QNX_ABI", "arm-blackberry-qnx8eabi")
+    env.setdefault("QNX_INC", os.path.join(QNX_TARGET, "include"))
+    env.setdefault("QNX_BIN", os.path.join(QNX_TARGET, "bin"))
+    env.setdefault("QNX_PREBUILT", os.path.join(QNX_TARGET, env["QNX_ABI"]))
+    env.setdefault("QNX_PREBUILT_BIN", os.path.join(QNX_HOST, env["QNX_ABI"], "bin"))
+    env.setdefault("QNX_PREBUILT_LIBEXEC", os.path.join(QNX_HOST, env["QNX_ABI"], "lib"))
+    env.setdefault(
+        "QNX_PREBUILT_GCCLIB",
+        os.path.join(env["QNX_PREBUILT_LIBEXEC"], "gcc", env["QNX_ABI"], "9.3.0"),
+    )
+
+    cmd = [
+        CC,
+        "-march=armv7-a",
+        "-mfpu=neon",
+        "-mfloat-abi=softfp",
+        "-O2",
+        "-fPIC",
+        "-Wall",
+        "-Wextra",
+        "-shared",
+        "-static-libgcc",
+        "-Wl,-soname,libtls12_unlock.so",
+        "-o",
+        OUT_SO,
+        SRC,
+    ]
+    print("+", " ".join(cmd))
+    subprocess.run(cmd, env=env, check=True)
+    size = os.path.getsize(OUT_SO)
+    print(f"Built {OUT_SO} ({size} bytes)")
+
+
+if __name__ == "__main__":
+    main()

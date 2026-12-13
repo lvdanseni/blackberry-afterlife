@@ -1,0 +1,10 @@
+Protocol 2
+ListenAddress 169.254.0.1
+AuthorizedKeysFile /etc/ssh/authorized_keys2 /accounts/devuser/.ssh/authorized_keys2
+AllowUsers root
+PermitRootLogin without-password
+PasswordAuthentication no
+PermitEmptyPasswords no
+ChallengeResponseAuthentication no
+HostKey /etc/ssh/ssh_host_rsa_key
+Subsystem sftp /usr/libexec/sftp-server

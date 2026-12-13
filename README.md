@@ -5,7 +5,7 @@ BlackBerry shut down its servers on 4 January 2022. Anything with a cloud depend
 | Device | OS | What we did | Details |
 | --- | --- | --- | --- |
 | **BlackBerry PlayBook** (2011 tablet, Wi-Fi 32 GB) | Tablet OS 2.1.0.1917 (QNX) | Flashed and rooted from Linux, hardened the root image, removed 20 dead apps, upgraded stock Browser TLS 1.2 + CAs, ported **PB Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM), and ported **BB10's Android 4.3 runtime** with ARMv7 NDK apps and 5-codec Ducati hardware video decode | [playbook/](playbook/README.md) |
-| **BlackBerry Leap** STR100-2 (2015 phone) | BB10 10.3.3.3216 (QNX) | Flashed stock firmware from Linux (earlier public research said this bricks the phone), rooted with a debloated, setup-skipping image, fixed an AutoRoot bug that broke all Android apps | [leap/](leap/README.md) |
+| **BlackBerry Leap** STR100-2 (2015 phone) | BB10 10.3.3.3216 (QNX) | Flashed stock firmware from Linux (earlier public research said this bricks the phone), rooted with a debloated setup-skipping image, fixed an AutoRoot bug that broke all Android apps, hardened AutoRoot v3 (self-detaching `btool`, USB-only `sshd` via `ifwatchd`, dead-daemon & migration-log cleanup), and upgraded Android 4.3 with 2026 Mozilla CAs + TLS 1.2/ECDHE-GCM | [leap/](leap/README.md) |
 
 ## What works on each device
 
@@ -15,7 +15,7 @@ BlackBerry shut down its servers on 4 January 2022. Anything with a cloud depend
 | Root | Yes, tethered: re-run after every reboot | Yes, persistent |
 | Dead cloud apps removed | 20 apps (App World, Bridge, PressReader, Weather…) | Done by the AutoRoot image |
 | Web browsing on modern HTTPS sites | **3 working browsers:** PB Browser (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM), upgraded stock Browser (OpenSSL 1.0.2u TLS 1.2 + 201 CAs), and Android 4.3 Browser (TLS 1.2 + 236 CAs) | Not needed: Firefox runs |
-| Android runtime | **4.3** (API 18) ported from BB10 (replaces stock 2.3.3), native ARMv7 NDK code + 5-codec Ducati HW video decode | **4.3** (API 18), native ARMv7 code works |
+| Android runtime | **4.3** (API 18) ported from BB10 (replaces stock 2.3.3), native ARMv7 NDK code + 5-codec Ducati HW video decode | **4.3** (API 18), native ARMv7 code + TLS 1.2/ECDHE-GCM + 236 Mozilla 2026 CAs |
 | Android apps confirmed working | VLC 3.7.1 (720p/1080p HW decode), Chroma Doze 4.4, Android Browser/Camera/Sound Recorder, PBLauncher | Firefox 68, VLC 3.7.1, Open Camera 1.53.1, Chroma Doze 4.4 |
 
 ## No Windows at any step
@@ -41,7 +41,8 @@ Everything else is device-specific, which is why each device has its own folder.
 ```
 common/      shared: bb10mt Leap patch + upstream PR text, udev rule, autoloader splitter,
              root-methods comparison
-leap/        README, AutoRoot v3 fix (patch), full flashing write-up in notes/
+leap/        README, AutoRoot v3 fix (patch), hardening/CA/TLS 1.2/health scripts (scripts/, src/),
+             full flashing write-up in notes/
 playbook/    README, Android 4.3 port (android-runtime/), PB Browser (webkit/), OpenSSL 1.0.2u,
              root-kit hardening patch, helper scripts, engineering notes and session logs (notes/)
 ```
