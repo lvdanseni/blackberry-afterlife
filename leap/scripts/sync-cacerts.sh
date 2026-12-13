@@ -1,6 +1,6 @@
 #!/bin/sh
-# Sync modern system Mozilla CA certificates to a rooted BlackBerry Leap's Android 4.3 runtime.
-# Reuses playbook/android-runtime/sync_cacerts.py to write both SHA-1 (-subject_hash) and
+# Sync modern system Mozilla CA certificates to a rooted BB10 device's Android 4.3 runtime.
+# Uses common/scripts/sync_cacerts.py to write both SHA-1 (-subject_hash) and
 # legacy MD5 (-subject_hash_old) .0 files, then deploys them WITHOUT modifying signed /apps/sys.android
 # on disk (editing files inside /apps/sys.android breaks META-INF/MANIFEST.MF verification at boot):
 #   - /accounts/1000/appdata/sys.android.../data/apdata/misc/keychain/cacerts-added/
@@ -11,7 +11,7 @@ set -eu
 HOST="${1:-bb10}"
 BUNDLE="${2:-/etc/ssl/certs/ca-certificates.crt}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-SYNC_PY="${HERE}/../../playbook/android-runtime/sync_cacerts.py"
+SYNC_PY="${HERE}/../../common/scripts/sync_cacerts.py"
 
 if [ ! -f "$SYNC_PY" ]; then
     echo "ERROR: sync_cacerts.py not found at $SYNC_PY" >&2

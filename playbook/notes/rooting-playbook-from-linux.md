@@ -2,9 +2,7 @@
 
 Oct 2, 2026 · @Steve
 
-> **Partly out of date.** Since this was written, the Browser crash was traced to our own setup steps and fixed, and the OpenSSL upgrade now works. See `../README.md` and `session-notes-2026-10-02.md`.
->
-> Local copy of the Claude Doc https://claude.ai/code/artifact/1bdd9569-6940-4cf5-b8fb-078aae4302bb. Later progress (TLS upgrade working, rooting regression) is in `session-notes-2026-10-02.md`.
+> **Partly out of date.** Since this was written, the Browser crash was traced to our own setup steps and fixed, and the OpenSSL upgrade and Android 4.3 port now work. See [../README.md](../README.md) and [engineering-notes.md](engineering-notes.md).
 
 ## Summary
 

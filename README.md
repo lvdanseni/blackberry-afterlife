@@ -1,69 +1,81 @@
-# BlackBerry Afterlife: PlayBook and Leap on Linux, in 2026
+# BlackBerry Afterlife
 
-BlackBerry shut down its servers on 4 January 2022. Anything with a cloud dependency stopped working: app stores, setup wizards, BlackBerry ID, news and weather apps. The hardware is still good. This repo is a research and tinkering log for two of these devices: getting them flashed, rooted and useful again **from Linux only**, removing the dead apps, and modernizing what can be modernized.
+If you have an old **BlackBerry 10 phone** or **BlackBerry PlayBook** sitting in a drawer, this project rescues it from becoming e-waste and turns it into a genuinely useful device again, **using only Linux** (no Windows at any step).
 
-| Device | OS | What we did | Details |
+BlackBerry shut down its backend services on January 4, 2022, leaving stock devices stuck with dead cloud apps, broken setup wizards, expired certificates, and 2012-era browsers that fail on modern websites. **Afterlife** strips out the dead cloud bloat, hardens root access, updates root certificates and TLS, and adds modern open-source software (including our own **AL Browser** with TLS 1.3) so good hardware keeps working.
+
+| Device Family | OS | What Afterlife Gives You | Guide |
 | --- | --- | --- | --- |
-| **BlackBerry PlayBook** (2011 tablet, Wi-Fi 32 GB) | Tablet OS 2.1.0.1917 (QNX) | Flashed and rooted from Linux, hardened the root image, removed 20 dead apps, upgraded stock Browser TLS 1.2 + CAs, ported **PB Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM), and ported **BB10's Android 4.3 runtime** with ARMv7 NDK apps and 5-codec Ducati hardware video decode | [playbook/](playbook/README.md) |
-| **BlackBerry Leap** STR100-2 (2015 phone) | BB10 10.3.3.3216 (QNX) | Flashed stock firmware from Linux (earlier public research said this bricks the phone), rooted with a debloated setup-skipping image, fixed an AutoRoot bug that broke all Android apps, hardened AutoRoot v3 (self-detaching `btool`, USB-only `sshd` via `ifwatchd`, dead-daemon & migration-log cleanup), and upgraded Android 4.3 with 2026 Mozilla CAs + TLS 1.2/ECDHE-GCM | [leap/](leap/README.md) |
+| **BlackBerry 10 Phones** *(tested on Leap STR100-2; scripts and AL Browser designed for Leap, Z30, Z10, Q10, Q5, Classic, Passport)* | BB10 `10.3.3.3216` (QNX 8.0) | Linux flashing, hardened persistent root (USB-only SSH, zero dead cloud daemons), 12 dead apps removed (Amazon reinstall permanently blocked), Android 4.3 upgraded to TLS 1.2 + ECDHE-GCM + 2026 Mozilla CAs, native **AL Browser** (TLS 1.3 + Mobile/Desktop toggle), headless APK installer, and verified modern apps (KOReader, VLC, Open Camera, Chroma Doze, Fennec) | [leap/README.md](leap/README.md) |
+| **BlackBerry PlayBook** *(2011 7" Wi-Fi tablet)* | Tablet OS `2.1.0.1917` (QNX 6.5) | Linux flashing + hardened tethered root, 20 dead apps removed, **BB10's Android 4.3 runtime ported to PlayBook** (replacing stock 2.3.3) with native ARMv7 NDK support + 5-codec Ducati hardware video decode, upgraded stock Browser (TLS 1.2 + 201 CAs), and native **AL / PB Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM) | [playbook/README.md](playbook/README.md) |
 
-## What works on each device
+---
 
-| | PlayBook | Leap |
+## What works in 2026
+
+| Capability | BlackBerry 10 (Leap) | BlackBerry PlayBook |
 | --- | --- | --- |
-| Flash from Linux with `bb10mt` | Yes | Yes |
-| Root | Yes, tethered: re-run after every reboot | Yes, persistent |
-| Dead cloud apps removed | 20 apps (App World, Bridge, PressReader, Weather…) | Done by the AutoRoot image |
-| Web browsing on modern HTTPS sites | **3 working browsers:** PB Browser (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM), upgraded stock Browser (OpenSSL 1.0.2u TLS 1.2 + 201 CAs), and Android 4.3 Browser (TLS 1.2 + 236 CAs) | Not needed: Firefox runs |
-| Android runtime | **4.3** (API 18) ported from BB10 (replaces stock 2.3.3), native ARMv7 NDK code + 5-codec Ducati HW video decode | **4.3** (API 18), native ARMv7 code + TLS 1.2/ECDHE-GCM + 236 Mozilla 2026 CAs |
-| Android apps confirmed working | VLC 3.7.1 (720p/1080p HW decode), Chroma Doze 4.4, Android Browser/Camera/Sound Recorder, PBLauncher | Firefox 68, VLC 3.7.1, Open Camera 1.53.1, Chroma Doze 4.4 |
+| **Flash & root from Linux (no Windows)** | Yes (`bb10mt` + hardened persistent AutoRoot v3) | Yes (`bb10mt` + hardened tethered root, ~15 s after reboot) |
+| **Dead cloud bloat removed** | 12 dead apps removed + Amazon reinstall blocked | 20 dead apps removed |
+| **Modern HTTPS web browsing** | **AL Browser** (native QNX, WPE WebKit 2.36.8, TLS 1.3 + ML-KEM, Mobile/Desktop toggle) + Fennec 68.12 | **AL / PB Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM) + upgraded stock Browser (TLS 1.2) + Android 4.3 Browser (TLS 1.2) |
+| **Android compatibility layer** | Built-in **Android 4.3** (API 18), upgraded to TLS 1.2 + ECDHE-GCM + 236 Mozilla 2026 CAs | **Ported Android 4.3** (API 18) from BB10, with ARMv7 NDK support + TLS 1.2 + 236 CAs |
+| **Hardware video decoding (VLC 3.7.1)** | Stock Qualcomm MSM8960 HW decode (H.264 720p/1080p, MPEG-4, H.263, VC-1/WMV) | Custom 5-codec OMAP4430 Ducati DSP plugin (H.264, MPEG-4, H.263, MPEG-2, WMV3/VC-1 up to 1080p) |
+| **Realistic daily roles** | E-book/PDF reader (KOReader), offline media player (VLC), distraction-free web & email (AL Browser + Hub), bedside white-noise machine, travel camera | Dedicated media player (VLC + stereo speakers + micro-HDMI), bedside white-noise machine, light web lookup & PDF reader |
 
-## No Windows at any step
+---
 
-BlackBerry's only official flasher is `cap.exe`, a Windows program. Every firmware download ("autoloader") is a `.exe`: that program with the firmware images appended. **We never run it.** Our `common/al_inspect.py` (or `bb10mt split`) cuts the images out of the `.exe` on Linux, and the open-source [bb10mt](https://github.com/bb10root/bb10mt) flashes them over USB.
+## Recommended open-source apps
 
-- **PlayBook:** Psyden's guides already included Linux bb10mt instructions. We confirmed they work and documented the missing pieces: the key format the tablet accepts, Development Mode switching off at each reboot, and why the "Signature send error" is harmless.
-- **Leap:** here the outcome was genuinely uncertain. The most detailed public research ([stanw47](https://github.com/stanw47/Blackberry-Research)) saw bb10mt flashes end in a "red-blink" brick and concluded the Windows tool was indispensable. bb10mt also didn't know the Leap's hardware ID. We added the ID (since merged upstream in bb10mt commit `d45b66b`, Oct 2026) and worked out the plug-in order. We also found the red-blink cases came from modified OS images. Signed stock firmware, and an AutoRoot image that changes only the user partition, both flashed and booted from Linux. As far as we could find, this hadn't been documented before.
+We do not host or link directly to third-party APK binaries. Every app below is open-source software you can obtain from its official project release page or F-Droid and verify with the SHA-256 hash we tested on hardware:
 
-## Where the two devices overlap
+| App | Project / License | Tested Version & Build Date | Why We Include It | Verified APK SHA-256 |
+| --- | --- | --- | --- | --- |
+| **AL Browser** | Afterlife (MIT / LGPL-2.1) | Built from [common/al-browser/](common/al-browser/) | Native QNX WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), Mobile/Desktop toggle, instant page halt & memory cleanup | *(built locally from source)* |
+| **KOReader** | KOReader (AGPL-3.0) | `v2026.07.1` (ARMv7, `2026-08-01`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) with its own modern OpenSSL stack; still targets Android 4.3 (`minSdk = 18`) | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
+| **VLC for Android** | VideoLAN (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; uses hardware video decode on both BB10 (MSM8960) and PlayBook (Ducati DSP) | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
+| **Chroma Doze** | ChromaDoze (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Clean, lightweight bedside white-noise generator with customizable spectrum; works smoothly on both BB10 and PlayBook | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
+| **Open Camera** | Open Camera (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Last Open Camera release supporting Android 4.3; adds manual exposure/ISO/focus and HDR on BB10 phones | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
+| **Fennec F-Droid** | Mozilla / F-Droid (MPL-2.0) | `68.12.0` / `689400` (`2020-08-28`) | Last Firefox-based browser compiled for Android 4.3; bundles its own NSS TLS 1.3 stack as a backup browser on BB10 | `22ae009aedbe64c528ceb16021a9c23c4f7c68269849cd5a8c7a2f20136217e4` |
 
-Both run QNX and share BlackBerry's flashing protocol, so these parts are common:
+*(Optional native BB10 terminal: **Term49** provides a local QNX shell directly on BB10 phones.)*
 
-- **The flasher.** Both are flashed with [bb10mt](https://github.com/bb10root/bb10mt), using the same Linux setup (udev rule, libfuse2) and the same "start the listener first, then plug in" trick to catch the bootloader. See [common/](common/).
-- **Firmware formats.** Both use the same autoloader and `.signed` image layout (`common/al_inspect.py` reads them).
-- **Rooting mechanics.** Both devices hijack the Android runtime's `start-android-core.sh`, but BB10 has a user-partition boot hook while PlayBook Tablet OS 2.1 does not. See [common/root-methods.md](common/root-methods.md).
-- **Android runtimes.** We ported the Leap's BB10 10.3.3 Android 4.3 runtime onto the PlayBook using clean-room QNX shims, relocation patches, a 5-codec OMAP4430 IVA-HD Ducati hardware video decoder plugin, Camera/GPS/Bluetooth/Audio HAL bridges, a PlayBook-styled home launcher (**PBLauncher**), and one-tap launch from the Home Screen. See [playbook/android-runtime/README.md](playbook/android-runtime/README.md) and [playbook/notes/engineering-notes.md](playbook/notes/engineering-notes.md).
+---
 
-Everything else is device-specific, which is why each device has its own folder.
+## Repository structure
 
-## Layout
+```text
+common/      Shared across BB10 phones and PlayBook:
+             - al-browser/    Shared AL Browser source, icon generator, build.sh & deploy.sh
+             - scripts/       Shared sync-time.sh and sync_cacerts.py
+             - al_inspect.py, 51-blackberry.rules, root-methods.md
 
+leap/        BlackBerry 10 revival guide & scripts (tested on Leap STR100-2):
+             - README.md      Consumer revival guide & Quick Start
+             - scripts/       Hardening, CA sync, TLS 1.2 shim, debloat, headless APK installer, layout, health check
+             - src/           Clean-room Android 4.3 TLS 1.2 + ECDHE-GCM shim
+             - notes/         engineering-notes.md (pitfalls & benchmarks) + flashing-bb10-from-linux.md
+
+playbook/    BlackBerry PlayBook revival guide & ports:
+             - README.md      Consumer revival guide & Quick Start
+             - android-runtime/  Full BB10 Android 4.3 port + 5-codec Ducati HW decoder + PBLauncher
+             - webkit/        WPE WebKit 2.36.8 / GLib / libsoup QNX patches (see PB-BROWSER-BUILD-GUIDE.md)
+             - openssl/       OpenSSL 1.0.2u TLS 1.2 build for the stock PlayBook Browser
+             - notes/         engineering-notes.md (pitfalls & fixes) + rooting-playbook-from-linux.md
 ```
-common/      shared: bb10mt Leap patch + upstream PR text, udev rule, autoloader splitter,
-             root-methods comparison
-leap/        README, AutoRoot v3 fix (patch), hardening/CA/TLS 1.2/health scripts (scripts/, src/),
-             full flashing write-up in notes/
-playbook/    README, Android 4.3 port (android-runtime/), PB Browser (webkit/), OpenSSL 1.0.2u,
-             root-kit hardening patch, helper scripts, engineering notes and session logs (notes/)
-```
 
-The repo holds only our own work. Firmware, toolkits, SDKs and anything else large or third-party is listed in `.gitignore`, and each device README says where to download it and how to rebuild everything we built.
+### For developers and AI agents
+To avoid repeating solved debugging work or known dead ends, read the consolidated technical notes before modifying code or scripts:
+- **BlackBerry 10 (QNX 8.0 / AutoRoot / AL Browser / headless APK install):** [leap/notes/engineering-notes.md](leap/notes/engineering-notes.md)
+- **PlayBook (QNX 6.5 / Android 4.3 port / Ducati OMX / HAL shims):** [playbook/notes/engineering-notes.md](playbook/notes/engineering-notes.md)
+- **WPE WebKit 2.36.8 cross-compilation from source:** [playbook/PB-BROWSER-BUILD-GUIDE.md](playbook/PB-BROWSER-BUILD-GUIDE.md) and [common/al-browser/README.md](common/al-browser/README.md)
+- **Root persistence comparison (BB10 vs PlayBook):** [common/root-methods.md](common/root-methods.md)
 
-## Ground rules we followed
+---
 
-- **Linux only.** No Windows, VM or Wine at any step.
-- **Check hashes** of every download against the values in the READMEs.
-- **Flashing wipes the device.** Both devices stayed recoverable throughout: the bootloader sits below the OS and can always be reflashed.
+## Ground rules, license, and credits
 
-## License and disclaimer
-
-Our own scripts and write-ups are under the [MIT License](LICENSE). Patches to other projects carry those projects' licenses: `common/bb10mt-leap-support.patch` is GPL-3.0 like bb10mt, and `playbook/webkit/patches/` follow WebKit's LGPL-2.1/BSD licenses.
-
-This repo contains no BlackBerry firmware or software. It is an independent hobby project, not affiliated with or endorsed by BlackBerry Limited. "BlackBerry", "PlayBook" and "Leap" are its trademarks, used here only to name the devices. Flashing and rooting erase your device and can leave it unusable. You do this at your own risk.
-
-## Credits
-
-- [bb10mt](https://github.com/bb10root/bb10mt) and AutoRoot v3 by the [bb10.root.sx](https://bb10.root.sx) team.
-- PlayBook root image, root scripts and GCC 9.3 toolchain by [Psyden](https://archive.org/details/PlayBook-ROOT-patch) ([toolchain](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0)).
-- [stanw47/Blackberry-Research](https://github.com/stanw47/Blackberry-Research) for earlier BB10 flashing research.
-- Firmware archived by the Internet Archive community.
+- **Linux only:** Never run Windows `cap.exe`. `common/al_inspect.py` splits autoloader `.exe` archives into raw `.signed` images on Linux, and open-source `bb10mt` flashes them over USB.
+- **No third-party binaries in git:** Firmware, toolkits, SDKs, and APKs are excluded via `.gitignore`.
+- **License:** Original scripts, source code, and guides are under the [MIT License](LICENSE). Patches to upstream projects keep their original licenses (`playbook/webkit/patches/` follow WebKit's LGPL-2.1/BSD licenses).
+- **Disclaimer:** Independent hobby project, not affiliated with or endorsed by BlackBerry Limited. "BlackBerry", "PlayBook", and "Leap" are trademarks used only to identify the hardware. Flashing and rooting erase device data and are done at your own risk.
+- **Credits:** `bb10mt` and AutoRoot v3 by the `bb10.root.sx` team; PlayBook root image, scripts, and GCC 9.3 toolchain by Psyden; earlier BB10 flashing research by `stanw47/Blackberry-Research`; firmware preserved by the Internet Archive community.

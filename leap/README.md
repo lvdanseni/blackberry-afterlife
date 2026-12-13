@@ -1,118 +1,133 @@
-# BlackBerry Leap (STR100-2) from Linux
+# BlackBerry 10 Revival Guide (Linux, 2026)
 
-**Result:** stock BB10 10.3.3.3216 flashed from Linux, rooted with a debloated, setup-skipping AutoRoot v3 image, hardened for reliable boots and USB-only SSH, and upgraded Android 4.3 with 2026 Mozilla CAs plus a clean-room TLS 1.2 + ECDHE-GCM unlock shim.
+If you have an old **BlackBerry 10 phone** sitting in a drawer, this guide turns it from abandoned hardware into a clean, fast, useful everyday tool again, using only Linux (no Windows at any step).
 
-The original flashing write-up is [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md). This page covers both flashing and our post-root stability/hardening fixes.
+Everything here was built and cold-boot verified on a **BlackBerry Leap (STR100-2)** running BB10 `10.3.3.3216`, and the browser, scripts, and tooling are written to work across the **BlackBerry 10 family** (Leap, Z30, Z10, Q10, Q5, Classic, and Passport).
 
-## Key findings
+---
 
-- **bb10mt can flash a Leap from Linux.** It needed one config line for the Leap's hardware ID (`06002e0a=LDR_29`). Upstream `bb10mt` merged that mapping in commit `d45b66b` (Oct 2026; commit `6d130b9` also added OS-to-bootrom reboot). Older prebuilt binaries (including `v3root.zip`) still need that line added; our original patch and PR write-up are in [../common/bb10mt-leap-support.patch](../common/bb10mt-leap-support.patch) and [../common/bb10mt-PR_BODY.md](../common/bb10mt-PR_BODY.md).
-- **Signed stock firmware flashes fine.** Earlier public reports of "red-blink" bricks involved modified OS images, not stock.
-- **Catch the bootloader listener-first.** Start `bb10mt`, unplug the phone, power it off fully, then plug it back in. In OS mode (USB `0fca:8014`) bb10mt can't reboot the phone itself.
-- **AutoRoot v3 breaks every Android app.** Its `chmod -R 777 /apps` makes Android `init` skip its config files, so zygote never starts. Our fix adds four `chmod 644` lines: [autoroot-v3-patch.txt.diff](autoroot-v3-patch.txt.diff). The diff also turns on SSH with your own key.
-- **SSH quirks:** the flag file is `use.sshd` (the guide's `use.ssh` is a typo). QNX's OpenSSH 6.2 needs `Ciphers aes128-ctr`, and `scp` needs `-O`.
+## Why these phones still matter
 
-## Root stability & hardening (`scripts/`)
+BlackBerry 10 phones were built with solid hardware, crisp displays, physical keyboards (on Q10/Q5/Classic/Passport), headphone jacks, microSD slots, and a genuine QNX POSIX OS with a built-in **Android 4.3** compatibility layer. On **January 4, 2022**, BlackBerry shut down its cloud servers, leaving stock BB10 phones stuck on a broken setup wizard, cluttered with dead apps (BBM, Blend, Amazon Appstore, BlackBerry World), and running an Android 4.3 layer locked to TLS 1.0 with expired 2018 certificates.
 
-Auditing a live AutoRoot v3 Leap turned up several stability and security bugs in the stock `install.sh`, `btool`, and `sshd_config`:
+**Afterlife** cleans up the dead cloud clutter, fixes and hardens persistent root, upgrades Android 4.3 to modern TLS 1.2 + 2026 root certificates, adds our native **AL Browser** (TLS 1.3 + Mobile/Desktop toggle), and lets you install modern open-source Android apps headlessly from Linux.
 
-1. **`btool` gets killed mid-run by `sud`'s 30 s `execcmd` timeout.** Stock `btool` runs `mod_nvram -b` synchronously (>30 s), so `deckard/installer/transaction.pyc` kills `ota_info_pps.sh` before `btool` finishes. Everything after `mod_nvram` never runs: the NVRAM directory stays `root:nto 0700` without a `latest` symlink, and all 9 dead BlackBerry cloud daemons (`sanitymonitor`, `bbidd`, `racd`, `analyticd`, `bbauthengine`, `ebm`, `ema`, `quip`, `mplog`) stay running.
-2. **Runaway migration logging on every boot.** Triggering `action::switchzone` (`os: true`) starts `/base/scripts/migration_logging.sh preboot`, mounting a 48 MB loopback image (`/var/migration_log.q6fs`) and leaving `devb-loopback` and `slog2info -w` running indefinitely until the 48 MB image fills to 100%.
-3. **Fragile `install.sh` boot script.** Stock `install.sh` has unbounded loops in `wait_android_start`/`wait_android_terminate`, uses a blind `sleep 10` instead of polling for `/base/scripts/ota_info_pps.sh`, starts Android only to kill it when already stopped, and creates a new 2.35 MB `/var/android/getroot.<timestamp>` folder every reboot.
-4. **Off-by-one NVRAM pruning & Hub spam.** QNX `ksh` arrays are 0-indexed (`set -A backups`), but stock `btool`'s pruning loop starts at `i=1`, never pruning `backups[0]`. Stock `btool` also posts a fresh "successfully rooted" Hub notification and wakes the screen on every reboot.
-5. **World-writable root files & Wi-Fi SSH.** Stock `install.sh`, `btool`, `r`, `launcher_patcher`, `autostart.conf`, and `sud.cfg` are `777`/`666`, and `sshd` binds to `* : 22` (including Wi-Fi) with `ChallengeResponseAuthentication yes`.
-6. **Next-boot `getroot` mount contract, `MANIFEST.MF` checks, & PathTrust inodes.** BB10 does not auto-mount unsigned `andrB` `sys.data.getroot` packages on normal boots; Runlevel 0 `sud_start` mounts `fs1.rcfs`/`fs2.rcfs` by processing a staged `/var/pps/.../upd/current/getroot.<ts>@88.88.777` job (and deletes `package_location` afterward). Also, `/base/sbin/launcher` verifies `META-INF/MANIFEST.MF` SHA-512 hashes inside `/apps/sys.android/` at boot before `launcher_patcher` runs, so editing `init.cfg` or stock `cacerts` on disk breaks Android startup on cold boot. Keeping `/apps/sys.android/` 100% stock on disk and applying `init.cfg` and merged `cacerts/` as RAM-only pathspace overlays (`ln -sPf`) inside `btool` avoids cold-boot verification failures. Updating `start-android-core.sh` and `btool` in-place (`cat new > file`) and registering them via `/proc/boot/pathtrust` keeps both trusted live.
+> **Using another BlackBerry 10 model?** The Leap shares its `Z30` autoloader (`STA100`) with the **Z30** and **Classic**. **Z10**, **Q10/Q5**, and **Passport** use their own model-specific autoloaders and AutoRoot v3 images, but once rooted on BB10 10.3.3, our hardening, CA sync, TLS 1.2 unlock, debloat, headless APK installer, clock sync, and **AL Browser** (which auto-detects screen resolution, GPU driver, and RAM) apply across BB10 10.3.3 devices.
 
-### Measured before vs. after on Leap (reboot-verified)
+---
 
-| Metric | Stock AutoRoot v3 | Hardened (`leap/scripts/`) |
+## Stock BB10 vs. Revived BB10
+
+| Capability | Stock BB10 10.3.3 (in 2026) | Revived BB10 (Afterlife) |
 | --- | --- | --- |
-| `ota_info_pps.sh` (`btool`) return time | Killed at 30 s timeout | **0 s** (self-detaches via `on -d`, logged to `/tmp/btool.log`) |
-| Dead BlackBerry cloud daemons after boot | 7+ still running | **0 running** (after `debloat-dead-apps.sh` removes `sys.bbm`) |
-| Runaway `migration_logging` (`slog2info -w` / 48 MB loopback) | Running continuously (8m+ CPU, 100% full) | **Stopped and deleted** |
-| Boot completion time (`Startup Completed`) | 165.2 s | **137.6 s** (-27.6 s) |
-| Free RAM after boot (`pidin info`) | 1118 MB | **1301 MB** (+183 MB) |
-| `sshd` bind address | `0.0.0.0:22` + `[::]:22` (Wi-Fi + USB) | **`169.254.0.1:22` only** (event-driven via `ifwatchd`) |
-| Android 4.3 CA store | 204 certs from Feb 2018 (missing ISRG Root X1) | **236 Mozilla 2026 CAs** in `cacerts-added/` + 428 in system `cacerts/` |
-| Android 4.3 Java/WebView HTTPS (`TlsCheck`) | `TLS 1.0` (`f-droid.org`, `en.wikipedia.org` fail handshake) | **`TLS 1.2` + ECDHE-GCM** (`howsmyssl`, `f-droid.org`, `example.com`, `en.wikipedia.org` all HTTP 200) |
+| **Setup & dead bloat** | Broken BBID setup, 12+ dead cloud apps, Amazon Appstore auto-reinstalls on boot | Setup skipped, 12 dead apps uninstalled, Amazon reinstall permanently blocked, **0 dead cloud daemons** |
+| **Web browsing** | 2012 stock WebKit1 (breaks on modern JS/CSS) | Native **AL Browser** (WPE WebKit 2.36.8, OpenSSL 3.5.0 TLS 1.3 + ML-KEM, Mobile/Desktop toggle, instant page halt) + **Fennec 68.12** |
+| **Android 4.3 HTTPS** | Locked to TLS 1.0 with 204 expired 2018 CAs | **TLS 1.2 + ECDHE-AES-GCM** shim in `zygote` + **428 CAs** (236 Mozilla 2026 + stock), RAM-overlaid so signed `/apps` stays stock |
+| **Video playback** | Native Videos app only | **VLC 3.7.1** (2026 build) using Qualcomm MSM8960 hardware decode (**44.7 fps** 720p / **34.5 fps** 1080p H.264, **56.4 fps** MPEG-4) |
+| **E-books & PDFs** | Legacy Adobe Reader only | **KOReader v2026.07.1** (2026 build, EPUB/PDF/DJVU/MOBI/CBZ with built-in modern OpenSSL) |
+| **Root stability & security** | AutoRoot v3 breaks Android apps (`chmod 777`), `btool` times out at 30 s, runaway 48 MB log loop, Wi-Fi SSH open | **Persistent hardened root:** Android fixed, self-detaching `btool`, `-27.6 s` faster boot (`137.6 s`), `+183 MB` free RAM, **USB-only key-only SSH** (`169.254.0.1`) |
+| **App installation** | Tap APKs manually on phone | One-command headless SSH installer ([scripts/install-apk.sh](scripts/install-apk.sh)) |
 
-### Apply to an already-rooted Leap (no reflash needed)
+---
+
+## Recommended open-source apps
+
+We do not host or link directly to third-party APK files. Every app below is open-source software verified live on the Leap (obtain from its official project release page or F-Droid and check the SHA-256 hash):
+
+| App | Project / License | Version & Build Date | Why We Include It | Verified APK SHA-256 |
+| --- | --- | --- | --- | --- |
+| **AL Browser** | Afterlife (MIT / LGPL-2.1) | Native QNX ([common/al-browser/](../common/al-browser/)) | Modern WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), Mobile/Desktop toggle, instant halt & cache clear on navigation, zero Android overhead | *(built from source)* |
+| **KOReader** | KOReader (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) with bundled modern OpenSSL; turns a 5" 720p BB10 screen into a crisp pocket reader | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
+| **VLC for Android** | VideoLAN (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; leverages hardware H.264/MPEG-4/VC-1 decode up to 1080p30 | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
+| **Open Camera** | Open Camera (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Last Open Camera version supporting Android 4.3; adds manual ISO/exposure/focus, grid overlays, and HDR | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
+| **Chroma Doze** | ChromaDoze (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Clean open-source bedside white-noise generator with live frequency shaping and low CPU use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
+| **Fennec F-Droid** | Mozilla / F-Droid (MPL-2.0) | `68.12.0` / `689400` (`2020-08-28`) | Last Firefox-based browser compiled for Android 4.3; bundles its own NSS TLS 1.3 stack as a backup browser | `22ae009aedbe64c528ceb16021a9c23c4f7c68269849cd5a8c7a2f20136217e4` |
+
+*(Native BlackBerry apps that still work well offline/standard: **BlackBerry Hub** for IMAP/POP/SMTP/Exchange/SMS, **Docs To Go**, **Remember**, **Password Keeper**, **Calculator**, **Clock**, **Calendar**, **Contacts**, **File Manager**, **Pictures/Videos/Music**, and **Assistant** for offline local device search. Optional native terminal: **Term49**.)*
+
+---
+
+## Realistic use cases in 2026
+
+It is a 2015 phone with a dual-core 1.5 GHz Krait CPU, 2 GB RAM, and Android 4.3, so heavy modern social apps and banking/messaging apps requiring Android 6+ (such as Signal or WhatsApp) will not run. Where it genuinely shines:
+
+- **Pocket e-reader & document viewer:** KOReader v2026.07.1 on a sharp 5-inch 720p screen with microSD storage and multi-day standby battery.
+- **Offline media player & bedside white-noise machine:** VLC 3.7.1 with hardware 1080p H.264 decode, 3.5 mm headphone jack, and Chroma Doze 4.4.
+- **Distraction-free web lookup & IMAP email:** Native **AL Browser** (TLS 1.3, fast Mobile mode) plus **BlackBerry Hub** for standard email/calendar without modern smartphone clutter.
+- **Simple camera, voice notes, and offline utilities:** Open Camera, Voice Recorder, offline calculator/notes, and classic ARMv7 Android 4.x apps.
+
+---
+
+## Quick Start (already rooted on BB10 10.3.3)
+
+Once your BB10 phone is flashed with AutoRoot v3 and reachable over USB SSH (`ssh bb10`, `169.254.0.1`):
 
 ```sh
-# 1. Deploy hardened install.sh, btool, USB-only sshd (ifwatchd), and tighter permissions
-#    (backs up originals to /var/rootdata/orig-backup/ first)
+# 1. Harden AutoRoot v3 (self-detaching btool, USB-only SSH, dead-daemon & log-loop cleanup)
+#    Backs up originals to /var/rootdata/orig-backup/ first
 leap/scripts/deploy-hardening.sh bb10
 
-# 2. Sync modern Mozilla CA certs to Android 4.3 (reuses playbook/android-runtime/sync_cacerts.py)
+# 2. Upgrade Android 4.3 HTTPS (236 Mozilla 2026 CAs + TLS 1.2 / ECDHE-GCM shim)
 leap/scripts/sync-cacerts.sh bb10
-
-# 3. Build and deploy the clean-room Android 4.3 TLS 1.2 + ECDHE-GCM shim (requires Psyden GCC 9.3)
 leap/scripts/deploy-tls12.sh bb10
 
-# 4. (Optional) Remove the 12 officially dead cloud apps and permanently block Amazon /base/usr/apk reinstall
+# 3. Remove 12 officially dead cloud apps and permanently block Amazon reinstall
 leap/scripts/debloat-dead-apps.sh bb10
 
-# 5. (Optional) Deploy AL Browser (shared WPE WebKit 2.36.8 + OpenSSL 3.5.0 browser for BB10 & PlayBook)
+# 4. Build and deploy AL Browser (shared native WPE WebKit 2.36.8 + TLS 1.3 browser)
 common/al-browser/build.sh
 common/al-browser/deploy.sh bb10
 
-# 6. (Optional) Sync clock and timezone from your Linux laptop and apply saved Home Screen layout
-leap/scripts/sync-time.sh bb10
-leap/scripts/apply-layout.sh bb10
+# 5. Install any compatible Android 4.3 APK headlessly over SSH
+leap/scripts/install-apk.sh /path/to/koreader.apk org.koreader.launcher org.koreader.launcher.MainActivity KOReader bb10
 
-# 7. Verify live state (also useful after any reboot)
+# 6. Sync clock & timezone from Linux, apply clean Home Screen layout, and verify health
+common/scripts/sync-time.sh bb10
+leap/scripts/apply-layout.sh bb10
 leap/scripts/check-health.sh bb10
 ```
 
-| Script | Purpose |
-| --- | --- |
-| [scripts/deploy-hardening.sh](scripts/deploy-hardening.sh) | Backs up originals, syntax-checks on device, updates `install.sh` and `btool` in-place (PathTrust-safe), deploys USB-only `sshd`, and runs `check-health.sh` |
-| [scripts/install.sh](scripts/install.sh) | Bounded, race-free `/var/rootdata/install.sh` (polls for `/base/scripts/ota_info_pps.sh`, restores `start-android-core.sh` via `trap`, skips redundant preinstall/kill) |
-| [scripts/btool](scripts/btool) | Self-detaching `/apps/.../xbin/btool` with `/tmp/btool.log`, launcher wait loop, `ifwatchd` USB-only SSH, daemon cleanup, migration-log cleanup, first-boot-only Hub alert, fixed 0-indexed NVRAM rotation, and next-boot `getroot` staging |
-| [scripts/sshd-usb.sh](scripts/sshd-usb.sh), [scripts/sshd-usb-down.sh](scripts/sshd-usb-down.sh), [scripts/sshd_config](scripts/sshd_config) | Event-driven USB-only `sshd` (`ListenAddress 169.254.0.1`, key-only auth) managed by `ifwatchd` across unplugged boots and USB replugs |
-| [scripts/sync-cacerts.sh](scripts/sync-cacerts.sh) | Generates SHA-1 + MD5 Android 4.3 `.0` CA files via [../playbook/android-runtime/sync_cacerts.py](../playbook/android-runtime/sync_cacerts.py), installs them to `cacerts-added/`, and stages a merged `/var/rootdata/cacerts/` RAM overlay (leaving signed `/apps/sys.android/` untouched on disk) |
-| [src/tls12_unlock.c](src/tls12_unlock.c), [scripts/build-tls12.py](scripts/build-tls12.py), [scripts/deploy-tls12.sh](scripts/deploy-tls12.sh) | Clean-room `LD_PRELOAD` shim (`/var/rootdata/libtls12_unlock.so`) loaded into `zygote` via a RAM-only `init.cfg` overlay (`ln -sPf`, reapplied by `btool` on boot); clears `SSL_OP_NO_TLSv1_1 \| SSL_OP_NO_TLSv1_2` in `SSL_ctrl`/`SSL_CTX_ctrl` and prepends TLS 1.2 ECDHE-AES-GCM ciphers in `SSL_set_cipher_lists` |
-| [scripts/debloat-dead-apps.sh](scripts/debloat-dead-apps.sh) | Cleanly uninstalls 12 officially dead cloud apps via BB10 `upd` (clearing `permanent` flag first; supports `--dry-run`; keeps Assistant, Story Maker, Hub, and local apps) and plants 0-byte read-only blocker files at `/var/android/com.amazon.*` so Runlevel 0 `barops.sh` cannot reinstall Amazon Appstore or Shopping |
-| [scripts/sync-time.sh](scripts/sync-time.sh) | Syncs Leap UTC clock and IANA timezone (`_CS_TIMEZONE`, `tzDatabaseId`, `/pps/services/clock/status`, Android `persist.sys.timezone`) from the host laptop |
-| [../common/al-browser/](../common/al-browser/) | Shared **AL Browser** (WPE WebKit 2.36.8 + OpenSSL 3.5.0 TLS 1.3) for all BB10 phones and PlayBook: dynamic screen sizing, Mobile/Desktop UA+zoom toggle, instant halt/jettison on navigation, one `build.sh` + `deploy.sh` |
-| [scripts/install-apk.sh](scripts/install-apk.sh) | Headlessly installs any Android `.apk` over SSH via BB10's native `upd` `action::install_apk` wrapper (the same mechanism `/base/scripts/barops.sh` uses) |
-| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the saved 20+8 Home Screen icon layout (`core.personal`, backing up original first) and triggers a clean reboot so `launcher` and `sys.navigator` reload it cleanly |
-| [scripts/check-health.sh](scripts/check-health.sh) | Read-only health check: mounts, next-boot `getroot` staging, `sshd` listeners, dead daemons, migration logging, CA count, RAM-only `init.cfg` overlay + TLS 1.2 shim status in `zygote`, and recent boot logs |
-| [notes/leap-audit-2026-12-12.md](notes/leap-audit-2026-12-12.md) | Hardware audit of native OpenSSL/Browser/libraries, MSM8960 hardware video decode benchmarks (H.264 720p/1080p, MPEG-4, MPEG-2), and read-only dead-app debloat inventory |
+---
 
-## Apps
+## Known limitations
 
-The Android runtime is 4.3 (API 18, `armeabi-v7a`). Install APKs headlessly over SSH with [scripts/install-apk.sh](scripts/install-apk.sh) (or tap them in File Manager).
+- **Android 4.3 (API 18) ceiling:** Apps requiring Android 5.0+ or Google Play Services (e.g., Signal, modern WhatsApp, banking apps) cannot run.
+- **3G/VoLTE carrier sunset:** In regions where 2G/3G networks are shut down, BB10 phones work best as Wi-Fi devices (cellular voice on non-VoLTE networks may not connect).
+- **2012 video silicon:** MSM8960 decodes H.264, MPEG-4, H.263, and VC-1/WMV in hardware; VP8, VP9, HEVC, and AV1 decode on CPU in VLC.
+- **First-time flashing wipes all data:** Always back up anything on the device before flashing.
 
-| App | Version | Download |
-| --- | --- | --- |
-| AL Browser (native QNX) | WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3) | Built from [../common/al-browser/](../common/al-browser/) |
-| Firefox (Fennec F-Droid) | 68.12.0, the last for Android 4.x | [F-Droid archive](https://f-droid.org/archive/org.mozilla.fennec_fdroid_689400.apk) |
-| VLC | 3.7.1 | [F-Droid](https://f-droid.org/en/packages/org.videolan.vlc/) |
-| Open Camera | 1.53.1 | [F-Droid archive](https://f-droid.org/archive/net.sourceforge.opencamera_90.apk) |
-| Chroma Doze (white noise) | 4.4 | [F-Droid](https://f-droid.org/en/packages/net.pmarks.chromadoze/) |
-| KOReader | v2026.07.1 (`minSdk = 18`, ARMv7) | [GitHub Releases](https://github.com/koreader/koreader/releases/tag/v2026.07.1) |
+---
 
-Signal can't work: it needs Android 6+.
+## Reproducing from scratch (flashing & rooting on Linux)
 
-## Reproduce it from scratch
+Download these public prerequisites into git-ignored folders:
 
-Download these into this folder (they are git-ignored):
-
-| What | Put it in | From | Check |
+| Prerequisite | Place in | Source | Verification |
 | --- | --- | --- | --- |
-| Stock autoloader `Z30_10.3.3.3216_STA100.exe` (3.07 GB, shared by Z30, Classic and Leap) | `firmware/` | [Internet Archive](https://archive.org/details/z30-10333216-sta100) | MD5 `497e5a918a214c09f944fb921d3c8c19` |
-| `v3root.zip` (bb10mt binary, loaders, AutoRoot v3 scripts) | unzip to `v3root/` | [bb10.root.sx](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3) | see the write-up |
+| Stock autoloader `Z30_10.3.3.3216_STA100.exe` (3.07 GB, shared by Z30, Classic, and Leap; use your model's 10.3.3 autoloader for Z10/Q10/Passport) | `leap/firmware/` | Internet Archive (`z30-10333216-sta100`) | MD5 `497e5a918a214c09f944fb921d3c8c19` |
+| AutoRoot v3 toolkit (`v3root.zip`) | `leap/v3root/` | `bb10.root.sx` | Includes `bb10mt` and `root_v3.sh` |
+| Psyden GCC 9.3 toolchain (only needed to rebuild `tls12_unlock.so` or AL Browser) | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | `Psyden57/BB-PlayBook-gcc-9.3.0` | See [../playbook/README.md](../playbook/README.md) |
 
-Then:
+High-level Linux flash & root steps (full walkthrough in [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md)):
 
-1. **Host setup:** `sudo pacman -S fuse2 libusb` (Debian/Ubuntu: `libfuse2`), and copy [../common/51-blackberry.rules](../common/51-blackberry.rules) to `/etc/udev/rules.d/`.
-2. **Add the Leap** to `v3root/bb10mt.ini`: `06002e0a=LDR_29` (not needed if building `bb10mt` from upstream `main` after commit `d45b66b`).
-3. **Split the autoloader:** `python3 common/al_inspect.py leap/firmware/Z30_10.3.3.3216_STA100.exe leap/firmware/stock`.
-4. **Stock flash:** from `leap/v3root`, run `./bb10mt flash -i ../firmware/stock/Z30_10.3.3.3216_STA100.0.signed,../firmware/stock/Z30_10.3.3.3216_STA100.1.signed`, catching the phone listener-first.
-5. **Rooted image:** in `leap/v3root`, apply our fix with `patch patch.txt < ../autoroot-v3-patch.txt.diff`. To use SSH, put your own keys in `patchdata/var/etc/ssh/`; otherwise drop the SSH lines. Then build with `./root_v3.sh ../firmware/Z30_10.3.3.3216_STA100.exe work` and flash `work/*.0.unsigned` together with the stock radio `.1.signed`.
-6. **Harden & update CAs:** once booted with SSH, run `leap/scripts/deploy-hardening.sh bb10` and `leap/scripts/sync-cacerts.sh bb10`.
+1. **Host setup:** Install `fuse2` and `libusb`, and copy [../common/51-blackberry.rules](../common/51-blackberry.rules) to `/etc/udev/rules.d/`.
+2. **Leap ID check:** Upstream `bb10mt` (since commit `d45b66b`) already includes the Leap; older `v3root/bb10mt.ini` files need one line added: `06002e0a=LDR_29`.
+3. **Split & flash stock:** `python3 common/al_inspect.py leap/firmware/Z30_10.3.3.3216_STA100.exe leap/firmware/stock`, then flash OS + radio with `bb10mt flash` (start `bb10mt` first, then plug in the powered-off phone).
+4. **Build & flash AutoRoot v3:** Apply our Android-permission fix `patch patch.txt < ../autoroot-v3-patch.txt.diff` inside `leap/v3root/`, place your SSH public key in `patchdata/var/etc/ssh/`, run `./root_v3.sh`, and flash the resulting `.0.unsigned` OS image with the stock `.1.signed` radio.
+5. **Run Quick Start above.**
 
-**Already built:** `firmware/rooted-ssh/Z30_10.3.3.3216_STA100.0.unsigned` is the rooted image with SSH that's on our phone. Flash it with the stock radio to restore that state without rebuilding.
+---
 
-Step-by-step details, expected hashes and troubleshooting are in the [full write-up](notes/flashing-bb10-from-linux.md). `notes/work2-build.log` is a log of a successful image build, for comparison.
+## Scripts and engineering docs
+
+| Path | Purpose |
+| --- | --- |
+| [notes/engineering-notes.md](notes/engineering-notes.md) | **For developers & AI agents:** consolidated BB10 pitfalls, dead ends, benchmarks, cold-boot architecture, AL Browser QNX 8.0 fixes, and headless APK mechanics |
+| [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md) | Step-by-step Linux flashing guide and troubleshooting |
+| [autoroot-v3-patch.txt.diff](autoroot-v3-patch.txt.diff) | Fixes AutoRoot v3's `chmod 777` bug that breaks Android apps |
+| [scripts/deploy-hardening.sh](scripts/deploy-hardening.sh), [scripts/install.sh](scripts/install.sh), [scripts/btool](scripts/btool), [scripts/sshd-usb.sh](scripts/sshd-usb.sh) | Persistent hardened root, USB-only key-only `sshd` (`ifwatchd`), dead-daemon & migration-log cleanup, RAM-only overlays, and AL Browser `pathtrust` |
+| [scripts/sync-cacerts.sh](scripts/sync-cacerts.sh), [src/tls12_unlock.c](src/tls12_unlock.c), [scripts/deploy-tls12.sh](scripts/deploy-tls12.sh) | Android 4.3 Mozilla 2026 CA store + clean-room TLS 1.2 & ECDHE-GCM shim |
+| [scripts/debloat-dead-apps.sh](scripts/debloat-dead-apps.sh) | Uninstalls 12 dead cloud apps via `__upd` and blocks Amazon reinstall |
+| [scripts/install-apk.sh](scripts/install-apk.sh) | Headless CLI `.apk` installer via BB10 `upd` (`action::install_apk`) |
+| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the saved 20+8 Home Screen layout and reboots cleanly |
+| [scripts/check-health.sh](scripts/check-health.sh) | Read-only verification of mounts, `getroot` staging, USB SSH, dead daemons, CA count, and TLS 1.2 shim in `zygote` |

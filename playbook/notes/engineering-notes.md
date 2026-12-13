@@ -20,7 +20,7 @@ These issues caused real downtime or broken apps during initial bring-up:
 - **Stock root image orphans the stock 2.3 Android runtime.** After running Psyden's root script, the stock 2.3 runtime can enter a 5-second crash loop. Fix: installer `Terminate`, kill orphaned `zygote` and `system_server` by PID, and let opening an app start it cleanly.
 - **Root kit security holes in Psyden's V1.4 image.** As shipped, V1.4 starts unauthenticated `qconn` on port 9090 as root, enables password/empty-password root SSH, includes a third-party SSH key, leaves root-kit scripts world-writable (`0777`), polls `sshd-watchdog.sh` every 1 s, and points system URLs at `service.waitberry.com`. Apply [../root-kit-hardening.diff](../root-kit-hardening.diff), replace `.ssh/authorized_keys2` with your own key, and run `chmod -R go-w /accounts/devuser`.
 - **Developer-mode SSH key limits.** PlayBook only accepts RSA keys >= 4096 bits, and BerryShell truncates uploaded keys to 720 bytes. Only a 4096-bit RSA key with public exponent 3 (`-e 3`) and no comment fits both limits. For root SSH over PlayBook's old `sshd`, use `HostKeyAlgorithms +ssh-rsa`, `PubkeyAcceptedAlgorithms +ssh-rsa`, `KexAlgorithms +diffie-hellman-group14-sha1`, `Ciphers +aes128-ctr`, `MACs +hmac-sha1`, and `scp -O`.
-- **Untethered persistence findings (dead ends so far).** Offline inspection of `/base` and `/scripts/startup.sh` confirmed PlayBook 2.1 has no BB10-style `autostart.conf` or RCFS/package-mount bypass. Hooking `start-android-core.sh` (`scripts/on-boot-root.sh`) did not fire from unsigned Android `.bar` apps after reboot because stock `launcher-secure` blocks unsigned apps first. Zero-laptop persistence would require either a BlackBerry-signed Android `.bar` trigger or a modified `/base` QNX6FS image (see [../../common/root-methods.md](../../common/root-methods.md)).
+- **Untethered persistence findings (dead ends so far).** Offline inspection of `/base` and `/scripts/startup.sh` confirmed PlayBook 2.1 has no BB10-style `autostart.conf` or RCFS/package-mount bypass. Hooking `start-android-core.sh` to run an on-boot root script did not fire from unsigned Android `.bar` apps after reboot because stock `launcher-secure` blocks unsigned apps first. Zero-laptop persistence would require either a BlackBerry-signed Android `.bar` trigger or a modified `/base` QNX6FS image (see [../../common/root-methods.md](../../common/root-methods.md)).
 - **Stock Browser TLS ceiling.** `libwebkitplatform.so.0.1` and `libcurl.so.2` directly import OpenSSL 1.0.x symbols, making OpenSSL 1.0.2u (TLS 1.2) the ABI ceiling for the stock Browser. TLS 1.3 and post-quantum ML-KEM require PB Browser (WPE WebKit 2.36.8 + OpenSSL 3.5.0) or an external proxy.
 
 ---
@@ -108,11 +108,9 @@ Inspection of PlayBook's `/base/lib/firmware/ducati/base_image_app_m3.xem3` (Jan
 
 ---
 
-## 6. Historical Session Notes
+## 6. Related Guides
 
-Dated logs and earlier design plans are preserved untouched in this folder:
-
-- [rooting-playbook-from-linux.md](rooting-playbook-from-linux.md): Original Linux flashing, rooting, security hardening, and key-format write-up (Oct 2026).
-- [session-notes-2026-10-02.md](session-notes-2026-10-02.md): Debloating, AIR permissions debugging, and OpenSSL 1.0.2u TLS upgrade log.
-- [step-by-step-plan-2026-10-02.md](step-by-step-plan-2026-10-02.md): Incremental verification checklist used during initial setup.
-- [porting-webkit-to-playbook-plan.md](porting-webkit-to-playbook-plan.md) & [playbook-webkit-port-handoff.md](playbook-webkit-port-handoff.md): WPE WebKit 2.36.8 bring-up notes (superseded as a build guide by [../PB-BROWSER-BUILD-GUIDE.md](../PB-BROWSER-BUILD-GUIDE.md)).
+- [rooting-playbook-from-linux.md](rooting-playbook-from-linux.md): Step-by-step Linux flashing, rooting, security hardening, and key-format write-up.
+- [../PB-BROWSER-BUILD-GUIDE.md](../PB-BROWSER-BUILD-GUIDE.md): Full WPE WebKit 2.36.8 + OpenSSL 3.5.0 cross-compilation guide and QNX 6.5 pitfalls.
+- [../../common/al-browser/README.md](../../common/al-browser/README.md): Shared AL Browser build and deployment guide for both PlayBook and BB10.
+- [../../leap/notes/engineering-notes.md](../../leap/notes/engineering-notes.md): BlackBerry 10 (QNX 8.0 / Leap) engineering notes and pitfalls.

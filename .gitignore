@@ -48,12 +48,13 @@ playbook/analysis/image-diff/*
 !playbook/analysis/image-diff/tree-changed.txt
 !playbook/analysis/image-diff/content-changed.txt
 
-# Upstream bb10mt clone: we ship our change as common/bb10mt-leap-support.patch
+# Upstream bb10mt clone (Leap ID 06002e0a merged upstream in commit d45b66b)
 common/bb10mt-src/
 common/al-browser/build/
 
-# Scratch notes / unedited raw drafts
+# Scratch notes / unedited raw drafts / tidy review staging
 raw/
+_review_then_delete/
 
 __pycache__/
 *.core

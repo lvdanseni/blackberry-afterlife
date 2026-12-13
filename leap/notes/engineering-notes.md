@@ -1,0 +1,88 @@
+# BlackBerry 10 Engineering Notes and Pitfalls (Tested on Leap STR100-2)
+
+This document consolidates the low-level QNX 8.0, AutoRoot v3, Android 4.3, hardware video, debloat, AL Browser (WPE WebKit 2.36.8), and headless APK install findings uncovered on **BlackBerry Leap STR100-2** (BB10 `10.3.3.3216`, QNX 8.0, Qualcomm MSM8960 dual-core 1.5 GHz Krait, Adreno 225, 2 GB RAM, 720x1280). Most of these findings apply directly to all BB10 10.3.3 phones (Z30, Z10, Q10, Q5, Classic, Passport).
+
+It exists as a permanent reference for developers and AI coding agents so nobody repeats debugging work that has already been solved. For the user-facing revival guide, see [../README.md](../README.md).
+
+---
+
+## 1. Flashing, AutoRoot v3, and Cold-Boot Root Stability
+
+| Area / Pitfall | Root Cause | Verified Fix |
+| --- | --- | --- |
+| **Linux flashing ("red-blink" myth)** | Earlier research saw `bb10mt` bricks when flashing modified OS images. Signed stock images and user-partition-only AutoRoot images flash cleanly from Linux once the bootloader is caught listener-first (start `bb10mt`, then plug in powered-off phone). | Use upstream `bb10mt` (Leap ID `06002e0a=LDR_29` merged in commit `d45b66b`, OS-to-bootrom reboot in `6d130b9`). Older `v3root.zip` binaries just need `06002e0a=LDR_29` added to `bb10mt.ini`. See [flashing-bb10-from-linux.md](flashing-bb10-from-linux.md). |
+| **AutoRoot v3 breaks every Android app** | Stock AutoRoot runs `chmod -R 777 /apps`. Android `init` refuses world-writable `.cfg` files, so `zygote` never starts. | Four `chmod 644` lines on `*.cfg` in [../autoroot-v3-patch.txt.diff](../autoroot-v3-patch.txt.diff). |
+| **`btool` killed mid-run at 30 s** | `sud` (`deckard/installer/transaction.pyc`) kills `ota_info_pps.sh` after 30 s (`execcmd` timeout). Synchronous `mod_nvram -b` exceeds 30 s, so dead-daemon cleanup and NVRAM symlink creation never finish. | Self-detach immediately via `on -d /bin/ksh "$BTOOL_SELF" --worker` in [../scripts/btool](../scripts/btool), logging to `/tmp/btool.log` and writing `/tmp/btool.done`. |
+| **Runaway `migration_logging.sh` loop** | `action::switchzone` (`os: true`) triggers `migration_logging.sh preboot`, mounting a 48 MB `/var/migration_log.q6fs` loopback image and leaving `slog2info -w` running until the image hits 100%. | `btool` stops `migration_logging` (`devb-loopback`, `sloginfo -w`, `slog2info -w`) and deletes `/var/migration_log.q6fs`. |
+| **On-disk edits to `/apps/sys.android/` break cold boot** | At boot, `/base/sbin/launcher` verifies `META-INF/MANIFEST.MF` SHA-512 hashes inside `/apps/sys.android/` **before** `btool` runs `launcher_patcher`. Editing `init.cfg` or stock `cacerts` on disk causes `err::22 Error loading application package: Invalid argument`, preventing `install.sh` from triggering `btool`. | Keep `/apps/sys.android/` 100% stock on disk (0 `MANIFEST.MF` mismatches). Stage modified `init.cfg` and merged `cacerts/` under `/var/rootdata/` and apply them as **RAM-only** pathspace symlinks (`ln -sPf`) inside `btool`, then restart Android once. |
+| **`install.sh` restore race** | Restoring `start-android-core.sh` immediately upon seeing `/base/scripts/ota_info_pps.sh` truncated the script while `sh` was still reading it (`status=0x100`). | Wait 3 seconds before restoring in-place (`cat new > file`), using a `trap` in [../scripts/install.sh](../scripts/install.sh). |
+| **Next-boot `getroot` mount contract** | BB10 does not auto-mount unsigned `andrB` `sys.data.getroot` packages on normal boots; Runlevel 0 `sud_start` mounts `fs1.rcfs`/`fs2.rcfs` by consuming a staged job in `/var/pps/system@.../upd@.../current@.../getroot.<ts>@88.88.777` and deleting `package_location` afterward. | `btool` unpacks `getroot.bar` into `/var/android/getroot` and stages the next-boot `getroot.<ts>@88.88.777` job on every boot. |
+| **PathTrust inode invalidation** | Replacing a binary via `mv` changes its inode, invalidating `/proc/boot/pathtrust`. | Update `btool` and `start-android-core.sh` in-place (`cat new > file`) and register new binaries/libs with `/proc/boot/pathtrust !/path`. `btool` re-trusts `/var/albrowser/` and `al-launcher` on every boot. |
+| **Off-by-one NVRAM pruning & Hub spam** | QNX `ksh` arrays are 0-indexed (`set -A`), so stock `btool`'s `i=1` loop never pruned `backups[0]`. Stock `btool` also posted a Hub notification on every reboot. | Fixed 0-indexed loop, run NVRAM backup on first boot or when `/var/rootdata/do.nvram.backup` exists, and alert Hub on first boot only. |
+| **Wi-Fi SSH & world-writable root scripts** | Stock AutoRoot binds `sshd` to `*:22` (including Wi-Fi) with `ChallengeResponseAuthentication yes` and `0777` permissions. | Key-only `sshd` bound to `169.254.0.1:22`, managed across USB replugs by `ifwatchd` ([../scripts/sshd-usb.sh](../scripts/sshd-usb.sh)), with tightened permissions. Note: flag file is `use.sshd` (`use.ssh` in older guides is a typo), and QNX OpenSSH 6.2 needs `Ciphers aes128-ctr` and `scp -O`. |
+
+**Cold-boot verification metrics (hands-free, Dev Mode off):**
+- `Startup Completed`: `165.2 s -> 137.6 s` (`-27.6 s`)
+- Free RAM after boot: `1118 MB -> 1301 MB` (`+183 MB`)
+- Dead BlackBerry daemons & migration logging: `7+` -> `0` (`NONE`)
+
+---
+
+## 2. Android 4.3 HTTPS Upgrade (2026 CAs + TLS 1.2 + ECDHE-GCM)
+
+- **CA store:** BB10's patched `TrustedCertificateStore` looks up OpenSSL 1.0+ SHA-1 `-subject_hash` filenames (unlike stock AOSP 4.3's MD5 `-subject_hash_old`). [../../common/scripts/sync_cacerts.py](../../common/scripts/sync_cacerts.py) writes both hashes (`236` Mozilla 2026 `.0` files), deployed persistently to `cacerts-added/` and merged with the 204 stock certs into `/var/rootdata/cacerts/` (`428` total, RAM-overlaid by `btool`).
+- **TLS 1.2 + ECDHE-AES-GCM shim ([../src/tls12_unlock.c](../src/tls12_unlock.c)):** Stock Android 4.3 disables TLS 1.1/1.2 (`SSL_OP_NO_TLSv1_1 | SSL_OP_NO_TLSv1_2`, `0x18000000`) and omits ECDHE-GCM from its default cipher string. Our clean-room `LD_PRELOAD` shim (`/var/rootdata/libtls12_unlock.so`, loaded into `zygote` via the RAM-only `init.cfg` overlay) clears `0x18000000` in `SSL_ctrl`/`SSL_CTX_ctrl` and prepends `ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384` in `SSL_set_cipher_lists`/`SSL_set_cipher_list`/`SSL_CTX_set_cipher_list`.
+- **Verified live (`TlsCheck`):** `HTTP 200` with TLS 1.2 + ECDHE-GCM on `www.howsmyssl.com`, `f-droid.org`, `example.com`, and `en.wikipedia.org/robots.txt`.
+
+---
+
+## 3. Native Libraries, Browser, and MSM8960 Video Decode Audit
+
+- **Native OpenSSL (`/base/usr/lib/libssl.so.2`):** BB10 10.3.3 already ships **OpenSSL 1.0.2g** (TLS 1.2 + ECDHE-GCM) and **libcurl 7.42.0**, unlike PlayBook's OpenSSL 1.0.0. No OpenSSL 1.0.2u rebuild is needed on BB10.
+- **Stock BB10 Browser (`libwebkit.so.0.1`):** `AppleWebKit/534.34` (`Chrome/19`, 2012-2013) lacks ES6+ and CSS Grid. Not worth patching; use **AL Browser** (WPE WebKit 2.36.8 + OpenSSL 3.5.0) or **Fennec F-Droid 68.12.0** instead.
+- **Hardware video decode (MSM8960):** Unlike PlayBook (which needed a custom Ducati OMX plugin), BB10 on MSM8960 already exposes Qualcomm `videoCore` (`libmmiVdec_asic_8960.so`) to Android 4.3 and VLC 3.7.1 out of the box:
+
+| Codec & Resolution | Stock OMX Decoder | Measured Live on Leap | Notes |
+| --- | --- | --- | --- |
+| **H.264** 720p30 High L4.1 | `OMX.qcom.video.decoder.avc` | **44.7 fps** (`60/60` in `1.342 s`) | Real-time with headroom |
+| **H.264** 1080p30 High L4.1 | `OMX.qcom.video.decoder.avc` | **34.5 fps** (`60/60` in `1.737 s`) | Full 1080p30 hardware decode |
+| **MPEG-4 ASP** 720p30 | `OMX.qcom.video.decoder.mpeg4` | **56.4 fps** (`60/60` in `1.065 s`) | Real-time |
+| **H.263 / VC-1 / WMV** | `OMX.qcom.video.decoder.{h263,vc1,wmv}` | Confirmed live in `videoCore` | Registered in `media_codecs.xml` |
+| **MPEG-2** | `OMX.qcom.video.decoder.mpeg2` | Opens in `videoCore`, blocked in Android `ACodec` (`-1010`) | Works in native BB10 Videos app (`e7_video_decoder.so`) |
+| **VP8 / VP9 / HEVC / AV1** | Not in 2012 silicon | CPU software decode in VLC | Dual-core 1.5 GHz Krait + NEON |
+
+---
+
+## 4. Debloating Dead Cloud Apps & Blocking Amazon Reinstall
+
+- **12 dead apps removed** via [../scripts/debloat-dead-apps.sh](../scripts/debloat-dead-apps.sh) using `__upd` (`action::update_app_metadata` clearing `permanent` + `action::uninstall`): `com.amazon.venezia`, `com.amazon.mShop.android`, `sys.bbm`, `sys.fuse`, `sys.rcse`, `sys.paymentsystem`, `sys.wdmcclient`, `sys.cfs.webdav.todtm`, `sys.deviceswitch`, `sys.places.cards`, `sys.bug_reporter_3`, `sys.pim.provider.traveler`.
+- **Blocking Amazon auto-reinstall:** Runlevel 0 `/base/scripts/barops.sh` checks `sud_is_permanent com.amazon.*.andr`, runs `cp -r /base/usr/apk/com.amazon.* /var/android/`, and feeds `action::install_apk` to `upd`. Planting 0-byte read-only (`0444`) regular files at `/var/android/com.amazon.venezia` and `/var/android/com.amazon.mShop.android` (re-asserted by `btool`) makes `cp -r` fail cleanly so neither Amazon app ever returns.
+- **Keep `sys.zbbiocm`:** Only 0.1 MB, no Home Screen icon, and listed as `nokill=sys.zbbiocm` in `nav.conf`.
+- **Keep `sys.search` (Assistant) if you use local search:** Cloud voice/Bing is dead, but offline Universal Device Search (`libUniversalSearch.so`) and offline `vocon3200` commands still work. **BlackBerry Hub** still works for IMAP/POP/SMTP, Exchange, CalDAV/CardDAV, and SMS.
+
+---
+
+## 5. Porting AL Browser (WPE WebKit 2.36.8 + OpenSSL 3.5.0) to BB10
+
+PlayBook's QNX 6.5 WPE WebKit 2.36.8 binary bundle is **100% ABI-compatible** with BB10's QNX 8.0 system libraries (`/proc/boot/{libc.so.3,libm.so.2,libsocket.so.3,libz.so.2}`, `/base/usr/lib/{libscreen.so.1,libEGL.so.1,libGLESv2.so.1,libbps.so.3,libfontconfig.so.1,libfreetype.so.1,libpng16.so.0}`, `/base/lib/libjpeg.so.4`). No WebKit recompile was required. Four BB10-specific bugs were found and solved in [../../common/al-browser/](../../common/al-browser/):
+
+1. **QNX 8.0 `ldqnx.so.2` stripped-ELF bug:** Stripped copies of `libwebp.so.8`, `libgpg-error.so.38`, `libcairo.so.11602`, and `libgcc_s.so.1` from PlayBook's `dist/lib/` produced corrupted `real soname` errors or missing `__aeabi_l2d` on QNX 8.0. **Fix:** [../../common/al-browser/deploy.sh](../../common/al-browser/deploy.sh) stages unstripped libs from `playbook/webkit/sysroot/lib/` + Psyden GCC 9's `libgcc_s.so.1` on BB10 while keeping PlayBook's rebuilt ICU-71 `libsqlite3.so.1` (avoiding BB10's `libcpp-ne.so.4` C++ ABI clash) and GCC 9 `libstdc++.so.6`.
+2. **`LD_PRELOAD=libEGL.so.1` segfault (`_egl_tls`, `ref=0x0c`):** On PlayBook, preloading `libEGL.so.1:libGLESv2.so.1` exposed `_egl_tls`/`_gles2_fntbl` to `libepoxy`. On BB10 QNX 8.0, preloading `libEGL.so.1` crashed `WPEWebProcess` inside `libEGL.so.1` offset `0x453c` (`str r5, [r3, r4]` with `_egl_tls.array == NULL`). **Fix:** Removed `libEGL.so.1` from `LD_PRELOAD` and called `dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL)` + `dlopen("libGLESv2.so.1", RTLD_NOW | RTLD_GLOBAL)` inside `egl_create()` in [../../common/al-browser/wpe_backend_qnx.c](../../common/al-browser/wpe_backend_qnx.c). Works on both QNX 6.5 and QNX 8.0.
+3. **BB10 `launcher` `LANG=C` GLib abort:** BB10's `launcher` exports `LANG=C`, causing GLib to attempt `iconv("UTF-8" -> "C")`, fail (`NULL` error message), and abort inside `g_dbus_address_get_stream_sync`. **Fix:** `unsetenv("LANG")`, `unsetenv("LC_ALL")`, `unsetenv("LC_CTYPE")`, plus `G_FILENAME_ENCODING=UTF-8`, `NO_AT_BRIDGE=1`, `GSETTINGS_BACKEND=memory` in [../../common/al-browser/al_launcher.c](../../common/al-browser/al_launcher.c).
+4. **Cross-device display, GPU, and RAM scaling:** `al_launcher.c` preserves `GRAPHICS_ROOT`/`ADRENO`/`ASIC_PATH` from BB10 `launcher` (so one binary works across Adreno 225/320/330 and SGX544 devices), and `al_browser.c` queries `SCREEN_PROPERTY_SIZE` and `PHY_RAM_SIZE_KB` dynamically.
+
+---
+
+## 6. Headless APK Installation on BB10 (Dead Ends + Working Method)
+
+- **Dead ends:**
+  - Running Android `pm install` as root fails with `SecurityException` (QNX UID 800 lacks `INSTALL_PACKAGES`).
+  - Passing a raw `.apk` path directly to `upd` `action::install_apk` fails because `upd` expects an extracted `Embedded Apk2Bar` directory.
+- **Working method ([../scripts/install-apk.sh](../scripts/install-apk.sh)):** Match the exact directory layout `/base/scripts/barops.sh` uses: stage `META-INF/MANIFEST.MF` (`Entry-Point-Type: Qnx/Android`, `Entry-Point: android://<pkg>?activity-name=<act>`, SHA-512 asset digests), `android/<app>.apk`, and extracted PNG launcher icons under `/var/android/<pkg>` (`chown -R android_system:upd`), then submit `action::install_apk`, `package_location::/var/android/<pkg>`, `extras::source::apk` to `/pps/system/installer/upd/current/job.<pkg>` as `__upd`. BB10 installs the app, runs `dexopt`, registers invoke targets, and adds the Home Screen icon automatically.
+
+---
+
+## 7. Clock, Timezone, and Home Screen Layout
+
+- **Clock/TZ ([../../common/scripts/sync-time.sh](../../common/scripts/sync-time.sh)):** Unlike PlayBook (which wants a raw POSIX TZ string like `EST5EDT,...`), BB10 10.3.3 requires canonical IANA zone IDs backed by `/base/usr/share/zoneinfo` (e.g., `America/New_York`) written to `_CS_TIMEZONE`, `tzDatabaseId`, `/pps/services/clock/status`, and Android `persist.sys.timezone`, followed by `cat /pps/.flush`.
+- **Home Screen layout ([../scripts/apply-layout.sh](../scripts/apply-layout.sh)):** Never kill `sys.navigator` live after editing `core.personal` (its `screen` session breaks and leaves a blank Home Screen until reboot). Write `core.personal` cleanly and trigger a normal reboot (`shutdown -b`).
