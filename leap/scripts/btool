@@ -58,6 +58,13 @@ mkdir -p /var/android/recovery
 [ -f "/apps/${ANDROID_PLAYER}/native/scripts/start-android-core.sh" ] && /proc/boot/pathtrust !"/apps/${ANDROID_PLAYER}/native/scripts/start-android-core.sh"
 [ -f "${RD}/libtls12_unlock.so" ] && /proc/boot/pathtrust !"${RD}/libtls12_unlock.so"
 
+# Trust AL Browser runtime and native launcher if installed
+if [ -d /var/albrowser ]; then
+    for _f in /var/albrowser/bin/* /var/albrowser/lib/*.so* /var/albrowser/lib/gio/modules/*.so /apps/com.afterlife.browser.*/native/al-launcher; do
+        [ -f "$_f" ] && [ ! -L "$_f" ] && /proc/boot/pathtrust !"$_f" 2>/dev/null || true
+    done
+fi
+
 if [ -e "${RD}/use.root" ]; then
     /proc/boot/pathtrust !/base/bin/__root
     /proc/boot/pathtrust !/base/bin/u_root

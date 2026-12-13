@@ -1,7 +1,9 @@
+com.afterlife.browser.testEAlBrowserWpe2368ArmV7a,0
 org.mozilla.fennec_fdroid.andrB0O96mBCvIPezlPT5J7cjsA,0
 org.videolan.vlc.andrBSu0yV_J4_Pe_o6vWROIzMw,0
 net.pmarks.chromadoze.andrBfdjByU3w4pe4fQ7uuHnkoA,0
 net.sourceforge.opencamera.andrBZw6yGe46FG4w8JD7c2BRDQ,0
+org.koreader.launcher.andrBXJG3lU66skC5Nj5x.1KzKw,0
 com.example.Term49.gYABgFEqMSpja5S6kL.DWpWmq50,0
 sys.uri.bbhub.gYABgLHAH6GDpj4gMAmSS_IrIUo,0
 sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0,0
@@ -15,9 +17,9 @@ sys.airtunes.gYABgCWWhIycHhiFjXeIyW1Qvpo,0
 sys.pim.remember.gYABgF9PcqaN7GRKPlDPuqOyda0,0
 sys.dxtg.launcher.gYABgHFqGG632tetjwVL_egrHHc,0
 sys.pim.contacts.gYABgGsAOuzqCT1fu5Zx4sqrJdY,0
-sys.mmagic.gYABgGN_jnGTnVoC_K.mfaBq87g,0
-com.rim.bb.app.adobeReader.gYABgAxBqJsMx5M..e.RfW5WpTU,0
 sys.settings.gYABgFXZghhSmuJ6oBTACT1DwpQ,0
+sys.mmagic.gYABgGN_jnGTnVoC_K.mfaBq87g,1
+com.rim.bb.app.adobeReader.gYABgAxBqJsMx5M..e.RfW5WpTU,1
 sys.phone.gYABgB3m3BHdGLR4aicCyzCVsYQ,1
 sys.uri.textmessaging.gYABgC1AkonoVIxtIxK0rTR1LAw,1
 sys.search.gYABgPp5WMkB_07CE6wzbflslRQ,1

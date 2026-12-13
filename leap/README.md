@@ -52,11 +52,15 @@ leap/scripts/deploy-tls12.sh bb10
 # 4. (Optional) Remove the 12 officially dead cloud apps and permanently block Amazon /base/usr/apk reinstall
 leap/scripts/debloat-dead-apps.sh bb10
 
-# 5. (Optional) Sync clock and timezone from your Linux laptop and apply saved Home Screen layout
+# 5. (Optional) Deploy AL Browser (shared WPE WebKit 2.36.8 + OpenSSL 3.5.0 browser for BB10 & PlayBook)
+common/al-browser/build.sh
+common/al-browser/deploy.sh bb10
+
+# 6. (Optional) Sync clock and timezone from your Linux laptop and apply saved Home Screen layout
 leap/scripts/sync-time.sh bb10
 leap/scripts/apply-layout.sh bb10
 
-# 6. Verify live state (also useful after any reboot)
+# 7. Verify live state (also useful after any reboot)
 leap/scripts/check-health.sh bb10
 ```
 
@@ -70,20 +74,24 @@ leap/scripts/check-health.sh bb10
 | [src/tls12_unlock.c](src/tls12_unlock.c), [scripts/build-tls12.py](scripts/build-tls12.py), [scripts/deploy-tls12.sh](scripts/deploy-tls12.sh) | Clean-room `LD_PRELOAD` shim (`/var/rootdata/libtls12_unlock.so`) loaded into `zygote` via a RAM-only `init.cfg` overlay (`ln -sPf`, reapplied by `btool` on boot); clears `SSL_OP_NO_TLSv1_1 \| SSL_OP_NO_TLSv1_2` in `SSL_ctrl`/`SSL_CTX_ctrl` and prepends TLS 1.2 ECDHE-AES-GCM ciphers in `SSL_set_cipher_lists` |
 | [scripts/debloat-dead-apps.sh](scripts/debloat-dead-apps.sh) | Cleanly uninstalls 12 officially dead cloud apps via BB10 `upd` (clearing `permanent` flag first; supports `--dry-run`; keeps Assistant, Story Maker, Hub, and local apps) and plants 0-byte read-only blocker files at `/var/android/com.amazon.*` so Runlevel 0 `barops.sh` cannot reinstall Amazon Appstore or Shopping |
 | [scripts/sync-time.sh](scripts/sync-time.sh) | Syncs Leap UTC clock and IANA timezone (`_CS_TIMEZONE`, `tzDatabaseId`, `/pps/services/clock/status`, Android `persist.sys.timezone`) from the host laptop |
-| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the saved 20+6 Home Screen icon layout (`core.personal`, backing up original first) and triggers a clean reboot so `launcher` and `sys.navigator` reload it cleanly |
+| [../common/al-browser/](../common/al-browser/) | Shared **AL Browser** (WPE WebKit 2.36.8 + OpenSSL 3.5.0 TLS 1.3) for all BB10 phones and PlayBook: dynamic screen sizing, Mobile/Desktop UA+zoom toggle, instant halt/jettison on navigation, one `build.sh` + `deploy.sh` |
+| [scripts/install-apk.sh](scripts/install-apk.sh) | Headlessly installs any Android `.apk` over SSH via BB10's native `upd` `action::install_apk` wrapper (the same mechanism `/base/scripts/barops.sh` uses) |
+| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the saved 20+8 Home Screen icon layout (`core.personal`, backing up original first) and triggers a clean reboot so `launcher` and `sys.navigator` reload it cleanly |
 | [scripts/check-health.sh](scripts/check-health.sh) | Read-only health check: mounts, next-boot `getroot` staging, `sshd` listeners, dead daemons, migration logging, CA count, RAM-only `init.cfg` overlay + TLS 1.2 shim status in `zygote`, and recent boot logs |
 | [notes/leap-audit-2026-12-12.md](notes/leap-audit-2026-12-12.md) | Hardware audit of native OpenSSL/Browser/libraries, MSM8960 hardware video decode benchmarks (H.264 720p/1080p, MPEG-4, MPEG-2), and read-only dead-app debloat inventory |
 
 ## Apps
 
-The Android runtime is 4.3 (API 18, `armeabi-v7a`). Install APKs by tapping them in File Manager; command-line installs are refused.
+The Android runtime is 4.3 (API 18, `armeabi-v7a`). Install APKs headlessly over SSH with [scripts/install-apk.sh](scripts/install-apk.sh) (or tap them in File Manager).
 
 | App | Version | Download |
 | --- | --- | --- |
+| AL Browser (native QNX) | WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3) | Built from [../common/al-browser/](../common/al-browser/) |
 | Firefox (Fennec F-Droid) | 68.12.0, the last for Android 4.x | [F-Droid archive](https://f-droid.org/archive/org.mozilla.fennec_fdroid_689400.apk) |
 | VLC | 3.7.1 | [F-Droid](https://f-droid.org/en/packages/org.videolan.vlc/) |
 | Open Camera | 1.53.1 | [F-Droid archive](https://f-droid.org/archive/net.sourceforge.opencamera_90.apk) |
 | Chroma Doze (white noise) | 4.4 | [F-Droid](https://f-droid.org/en/packages/net.pmarks.chromadoze/) |
+| KOReader | v2026.07.1 (`minSdk = 18`, ARMv7) | [GitHub Releases](https://github.com/koreader/koreader/releases/tag/v2026.07.1) |
 
 Signal can't work: it needs Android 6+.
 

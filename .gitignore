@@ -50,6 +50,7 @@ playbook/analysis/image-diff/*
 
 # Upstream bb10mt clone: we ship our change as common/bb10mt-leap-support.patch
 common/bb10mt-src/
+common/al-browser/build/
 
 # Scratch notes / unedited raw drafts
 raw/

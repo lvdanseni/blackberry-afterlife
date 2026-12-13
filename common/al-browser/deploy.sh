@@ -1,0 +1,131 @@
+#!/bin/bash
+# Deploy AL Browser (shared WPE WebKit 2.36.8 + OpenSSL 3.5.0 browser) to any
+# rooted BlackBerry 10 phone (Leap, Z10, Z30, Q10, Q5, Classic, Passport) or
+# rooted BlackBerry PlayBook over SSH.
+# Usage: common/al-browser/deploy.sh [ssh-host]   (default: bb10)
+set -euo pipefail
+
+HOST="${1:-bb10}"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+PB_ROOT="$REPO_ROOT/playbook"
+DIST="$PB_ROOT/webkit/pb-browser/dist"
+SYS="$PB_ROOT/webkit/sysroot"
+SDK_GCC_LIB="$PB_ROOT/sdk/psyden-gcc9/playbook-gcc9/qnx650/arm-blackberry-qnx8eabi/lib"
+OUT="$SCRIPT_DIR/build"
+
+if [ ! -f "$OUT/bin/al-browser" ] || [ ! -f "$OUT/al-browser-bb10.bar" ]; then
+    echo "Build outputs missing; running common/al-browser/build.sh..."
+    "$SCRIPT_DIR/build.sh"
+fi
+
+echo "=== Detecting target platform on $HOST ==="
+PLATFORM=$(ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" \
+    'if [ -d /base/usr/lib ]; then echo bb10; else echo playbook; fi')
+echo "Target platform: $PLATFORM"
+
+# Stage a clean runtime tree locally before streaming over SSH
+STAGE="$(mktemp -d)"
+trap 'rm -rf "$STAGE"' EXIT
+mkdir -p "$STAGE/bin" "$STAGE/lib/gio/modules"
+
+cp "$OUT/bin/al-browser" "$STAGE/bin/al-browser"
+cp "$DIST/bin/WPEWebProcess" "$STAGE/bin/WPEWebProcess"
+cp "$DIST/bin/WPENetworkProcess" "$STAGE/bin/WPENetworkProcess"
+cp "$OUT/lib/libWPEBackend-al.so" "$STAGE/lib/libWPEBackend-al.so"
+cp "$DIST/lib/gio/modules/libgioopenssl.so" "$STAGE/lib/gio/modules/"
+cp "$DIST/lib/gio/modules/giomodule.cache" "$STAGE/lib/gio/modules/"
+
+if [ "$PLATFORM" = "bb10" ]; then
+    # BB10 QNX 8.0 ldqnx.so.2 misparses stripped ELF sonames on a few libs
+    # (libwebp, libgpg-error, libcairo, libgcc_s); stage unstripped sysroot libs
+    # and keep dist's rebuilt libsqlite3.so.1 (ICU-71) and GCC 9 libstdc++.so.6.
+    for f in "$DIST/lib/"*.so*; do
+        base="$(basename "$f")"
+        case "$base" in
+            libWPEBackend-*|libGLESv2.so.2|libgcc_s.so.1) continue ;;
+            libstdc++.so.6|libsqlite3.so.1|libWPEWebKit-*)
+                cp -a "$f" "$STAGE/lib/$base"
+                ;;
+            *)
+                if [ -f "$SYS/lib/$base" ] && [ ! -L "$SYS/lib/$base" ]; then
+                    cp "$SYS/lib/$base" "$STAGE/lib/$base"
+                elif [ -e "$SYS/lib/$base" ]; then
+                    cp -L "$SYS/lib/$base" "$STAGE/lib/$base"
+                else
+                    cp -a "$f" "$STAGE/lib/$base"
+                fi
+                ;;
+        esac
+    done
+    if [ -f "$SDK_GCC_LIB/libgcc_s.so.1" ]; then
+        cp -L "$SDK_GCC_LIB/libgcc_s.so.1" "$STAGE/lib/libgcc_s.so.1"
+    else
+        cp -L "$DIST/lib/libgcc_s.so.1" "$STAGE/lib/libgcc_s.so.1"
+    fi
+    BAR_FILE="$OUT/al-browser-bb10.bar"
+else
+    # PlayBook QNX 6.5 uses the compact stripped dist/ bundle directly
+    for f in "$DIST/lib/"*.so*; do
+        base="$(basename "$f")"
+        case "$base" in
+            libWPEBackend-*|libGLESv2.so.2) continue ;;
+            *) cp -a "$f" "$STAGE/lib/$base" ;;
+        esac
+    done
+    BAR_FILE="$OUT/al-browser-playbook.bar"
+fi
+
+echo "=== Streaming runtime to /var/albrowser on $HOST ==="
+tar -C "$STAGE" -cf - bin lib | ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" '
+set -e
+mkdir -p /var/albrowser
+tar -xf - -C /var/albrowser
+ln -sf libWPEBackend-al.so /var/albrowser/lib/libWPEBackend-default.so
+if [ -d /base/usr/lib ]; then
+    ln -sf /base/usr/lib/libGLESv2.so.1 /var/albrowser/lib/libGLESv2.so.2
+else
+    ln -sf /usr/lib/libGLESv2.so.1 /var/albrowser/lib/libGLESv2.so.2
+fi
+chmod -R a+rX /var/albrowser
+for f in /var/albrowser/bin/* /var/albrowser/lib/*.so* /var/albrowser/lib/gio/modules/*.so; do
+    if [ -f "$f" ] && [ ! -L "$f" ]; then
+        chmod 755 "$f"
+        [ -x /proc/boot/pathtrust ] && /proc/boot/pathtrust !"$f" 2>/dev/null || true
+    fi
+done
+'
+
+echo "=== Installing $(basename "$BAR_FILE") on $HOST ==="
+cat "$BAR_FILE" | ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" '
+set -e
+cat > /var/tmp/al-browser.bar
+if [ -d /base/usr/lib ]; then
+    __upd << "EOF"
+JOB=/pps/system/installer/upd/current/job.albrowser
+rm -f "$JOB"
+print "action::install\npackage_location::/var/tmp/al-browser.bar\nextras::source::developer\n" > "$JOB"
+i=0
+while [ "$i" -lt 30 ]; do
+    grep -q "^result::" "$JOB" 2>/dev/null && break
+    sleep 1; i=$((i+1))
+done
+grep -E "^(result|actual_dname)::" "$JOB" 2>/dev/null || true
+rm -f "$JOB"
+EOF
+else
+    P=/pps/system/installer/upd/current/external_albrowser
+    touch "$P" && chmod 666 "$P"
+    printf "action::install\npackage_location::/var/tmp/al-browser.bar\nextras::source::developer\n" > "$P"
+    sleep 4
+fi
+rm -f /var/tmp/al-browser.bar
+for f in /apps/com.afterlife.browser.*/native/al-launcher; do
+    if [ -f "$f" ]; then
+        chmod 755 "$f"
+        [ -x /proc/boot/pathtrust ] && /proc/boot/pathtrust !"$f" 2>/dev/null || true
+    fi
+done
+'
+
+echo "=== AL Browser deployed cleanly to $HOST ($PLATFORM) ==="
