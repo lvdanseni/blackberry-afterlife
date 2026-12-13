@@ -19,13 +19,18 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/opt/www/cgi/RLoggi
      sleep 1.5
  else
      cp -R /accounts/devuser/.ssh /root/
-@@ -36,4 +34,4 @@
+@@ -36,4 +34,9 @@
  echo "red::off" >> /pps/services/led/status
  echo "blue::off" >> /pps/services/led/status
  
 -/accounts/devuser/sshd-watchdog.sh &
 \ No newline at end of file
 +/accounts/devuser/sshd-watchdog.sh &
++
++# Start on-demand Android 4.3 launcher watcher (one-tap launch from PlayBook Home Screen)
++if [ -x /var/bb10rt/android43_ctl ] && ! pidin -F "%n" | grep -q "android43_ctl"; then
++    cd / && on -d /var/bb10rt/android43_ctl </dev/null >/dev/null 2>&1
++fi
 diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/restart-launcher.sh devuser-hardened/restart-launcher.sh
 --- devuser-orig/restart-launcher.sh	2026-12-11 12:17:55.382900241 -0500
 +++ devuser-hardened/restart-launcher.sh	2026-12-11 12:17:55.847887901 -0500
@@ -47,7 +52,7 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/root.sh devuser-ha
  
      ln -sPf /accounts/devuser/.ssh /root/.ssh
  
-@@ -39,4 +37,7 @@
+@@ -39,4 +37,12 @@
  
  # 2. Start the watchdog process in the background
  # (Change this path if you saved the watchdog script somewhere else)
@@ -57,6 +62,11 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/root.sh devuser-ha
 +
 +# 3. Re-apply the OpenSSL 1.0.2u / CA overlay for the Browser (non-persistent; idempotent; log: /accounts/devuser/tls-new/switch.log)
 +cd / && on -d /bin/sh /accounts/devuser/tls-new/tls-switch.sh
++
++# 4. Start on-demand Android 4.3 launcher watcher (one-tap launch from PlayBook Home Screen)
++if [ -x /var/bb10rt/android43_ctl ] && ! pidin -F "%n" | grep -q "android43_ctl"; then
++    cd / && on -d /var/bb10rt/android43_ctl </dev/null >/dev/null 2>&1
++fi
 diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/sshd_config devuser-hardened/sshd_config
 --- devuser-orig/sshd_config	2026-10-02 17:06:32.362937156 -0400
 +++ devuser-hardened/sshd_config	2026-10-02 17:06:46.341786262 -0400

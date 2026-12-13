@@ -862,6 +862,45 @@ void *eglGetProcAddress(const char *procname) {
 }
 
 /*
+ * Android 4.3 ACodec::setComponentRole() and ACodec::setupVideoDecoder() omit
+ * "video/mpeg2" from kMimeToRole / GetVideoCodingTypeFromMime, returning
+ * ERROR_UNSUPPORTED (-1010) even when OMX.playbook.video.decoder.mpeg2 is
+ * registered in media_codecs.xml. Accept "video/mpeg2" and delegate port setup
+ * through "video/mp4v-es" (which OMX.playbook.video.decoder.mpeg2 accepts
+ * alongside OMX_VIDEO_CodingMPEG2).
+ */
+int _ZN7android6ACodec16setComponentRoleEbPKc(void *self, int isEncoder, const char *mime) {
+    typedef int (*fn_t)(void *, int, const char *);
+    static fn_t real_fn = NULL;
+    if (!isEncoder && mime && strcasecmp(mime, "video/mpeg2") == 0) {
+        return 0;
+    }
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "_ZN7android6ACodec16setComponentRoleEbPKc");
+    if (!real_fn) {
+        void *h = dlopen("/var/bb10rt/native/system/lib/libstagefright.so", RTLD_LAZY | RTLD_LOCAL);
+        if (!h) h = dlopen("libstagefright.so", RTLD_LAZY | RTLD_LOCAL);
+        if (h) real_fn = (fn_t)dlsym(h, "_ZN7android6ACodec16setComponentRoleEbPKc");
+    }
+    return real_fn ? real_fn(self, isEncoder, mime) : -38;
+}
+
+int _ZN7android6ACodec17setupVideoDecoderEPKcii(void *self, const char *mime, int32_t width, int32_t height) {
+    typedef int (*fn_t)(void *, const char *, int32_t, int32_t);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "_ZN7android6ACodec17setupVideoDecoderEPKcii");
+    if (!real_fn) {
+        void *h = dlopen("/var/bb10rt/native/system/lib/libstagefright.so", RTLD_LAZY | RTLD_LOCAL);
+        if (!h) h = dlopen("libstagefright.so", RTLD_LAZY | RTLD_LOCAL);
+        if (h) real_fn = (fn_t)dlsym(h, "_ZN7android6ACodec17setupVideoDecoderEPKcii");
+    }
+    if (!real_fn) return -38;
+    if (mime && strcasecmp(mime, "video/mpeg2") == 0) {
+        return real_fn(self, "video/mp4v-es", width, height);
+    }
+    return real_fn(self, mime, width, height);
+}
+
+/*
  * PlayBook's 2013 mm-renderer emits md_title_duration/bitrate/samplerate in
  * @metadata but omits BB10's md_title_seekable attribute. QNXMediaPlayerImpl::parsePpsObj()
  * only moves mPrepareState to PREPARED (5) and broadcasts mPrepareCond when

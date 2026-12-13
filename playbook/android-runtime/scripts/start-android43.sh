@@ -38,19 +38,32 @@ chmod 777 /pps/services/bluetooth/remote_devices 2>/dev/null
 /bin/ln -sPf /var/bb10rt/native/system /system
 /bin/ln -sPf /var/bb10rt/data /data
 
-# 3b. Register PlayBook OMAP4430 IVA-HD Ducati H.264 decoder in media_codecs.xml (idempotent)
+# 3b. Register PlayBook OMAP4430 IVA-HD Ducati hardware decoders in media_codecs.xml (idempotent)
 MC_XML=/var/bb10rt/native/system/etc/media_codecs.xml
 if [ -f "$MC_XML" ] && [ -f /var/bb10rt/shims/libstagefrighthw.so ]; then
-    if ! grep -q "OMX.playbook.video.decoder.avc" "$MC_XML"; then
-        [ -f "${MC_XML}.orig" ] || cp "$MC_XML" "${MC_XML}.orig"
-        awk '{
-            print
-            if (!done && $0 ~ /<Decoders>/) {
-                print "        <MediaCodec name=\"OMX.playbook.video.decoder.avc\" type=\"video/avc\" />"
-                done = 1
-            }
-        }' "$MC_XML" > "${MC_XML}.tmp" && mv "${MC_XML}.tmp" "$MC_XML"
-    fi
+    [ -f "${MC_XML}.orig" ] || cp "$MC_XML" "${MC_XML}.orig"
+    for entry in \
+        "OMX.playbook.video.decoder.avc|video/avc" \
+        "OMX.playbook.video.decoder.mpeg4|video/mp4v-es" \
+        "OMX.playbook.video.decoder.h263|video/3gpp" \
+        "OMX.playbook.video.decoder.mpeg2|video/mpeg2"
+    do
+        cname=$(echo "$entry" | cut -d'|' -f1)
+        cmime=$(echo "$entry" | cut -d'|' -f2)
+        if ! grep -q "$cname" "$MC_XML"; then
+            awk -v cn="$cname" -v cm="$cmime" '{
+                print
+                if (!done && $0 ~ /<Decoders>/) {
+                    print "        <MediaCodec name=\"" cn "\" >"
+                    print "            <Type name=\"" cm "\" />"
+                    print "            <Quirk name=\"requires-allocate-on-input-ports\" />"
+                    print "            <Quirk name=\"requires-allocate-on-output-ports\" />"
+                    print "        </MediaCodec>"
+                    done = 1
+                }
+            }' "$MC_XML" > "${MC_XML}.tmp" && mv "${MC_XML}.tmp" "$MC_XML"
+        fi
+    done
 fi
 
 # 3c. Grant Android BLUETOOTH processes PlayBook's bt_remotedevices GID (301)
