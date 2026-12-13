@@ -33,13 +33,44 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/opt/www/cgi/RLoggi
 +fi
 diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/restart-launcher.sh devuser-hardened/restart-launcher.sh
 --- devuser-orig/restart-launcher.sh	2026-12-11 12:17:55.382900241 -0500
-+++ devuser-hardened/restart-launcher.sh	2026-12-11 12:17:55.847887901 -0500
-@@ -1,4 +1,5 @@
++++ devuser-hardened/restart-launcher.sh	2026-12-12 20:56:00.000000000 -0500
+@@ -1,28 +1,30 @@
  #!/bin/sh
 +umask 002
  
  LD_LIBRARY_PATH="/usr/lib:/lib:/lib/dll:${QT_LIB_PATH}"
  export LD_LIBRARY_PATH="/base/usr/lib:/base/lib/dll:/base/lib:/base/lib/dll/font:/base/usr/photon/lib:/radio/usr/lib:/radio/lib/dll:/radio/lib:/proc/boot:/base/lib:/base/usr/lib:/base/lib/dll:/base/opt/lib"
+ PATH="/base/bin:/base/usr/bin:/base/sbin:/base/usr/sbin:/base/usr/photon/bin:/base/scripts:/radio/bin:/radio/usr/bin:/radio/sbin:/radio/usr/sbin:/radio/scripts:/proc/boot:/base/bin:/base/sbin:/base/usr/bin:/base/usr/sbin:/base/opt/bin:/base/usr/sbin:/accounts/devuser/bin"
+ export PATH
+ export GRAPHICS_ROOT=/usr/lib/graphics/omap4430
+-export PPSDIR=/var/pps
++export PPSDIR=/pps
+ 
+ # Kill processes by matching full argument string
+ kill_by_arg() {
+     echo "[*] Searching for $1..."
+-    
++
+     for p in $(pidin arg | awk "/$1/ && !/awk/ {print \$1}"); do
+         if [ -n "$p" ]; then
+-            echo "    -> Sending SIGTERM to PID $p ($1)"
+-            slay -TERM $p 2>/dev/null
++            echo "    -> Sending SIGKILL to PID $p ($1)"
++            kill -9 $p 2>/dev/null
+         fi
+     done
+ }
+ 
+ kill_by_arg "sys.navigator"
+ kill_by_arg "launcher-secure"
+ kill_by_arg "SystemTray-app.xml"
+ 
+-sleep 1
++sleep 2
+ 
+-on -d launcher-secure -U 89:0 -m 970 -t 4 -p / -v -b sys.navigator > /dev/null 2>&1 &
++cd /
++on -d /base/sbin/launcher-secure -U 89:0 -m 970 -t 4 -p / -v -b sys.navigator > /dev/null 2>&1
 diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/root.sh devuser-hardened/root.sh
 --- devuser-orig/root.sh	2026-10-02 17:06:31.768952968 -0400
 +++ devuser-hardened/root.sh	2026-10-02 22:23:39.338464810 -0400
