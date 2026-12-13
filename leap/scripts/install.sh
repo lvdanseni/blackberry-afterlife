@@ -114,6 +114,8 @@ wait_android_start_and_link() {
     while [ "$waited" -lt "$max_wait" ]; do
         if [ -L "$TARGET_LINK" ]; then
             log "Symlink ${TARGET_LINK} confirmed after ${waited}s."
+            # Give start-android-core.sh time to finish before we overwrite it in-place
+            sleep 3
             return 0
         fi
         if [ "$launched" -eq 0 ] || [ $((waited % 15)) -eq 0 ]; then
@@ -125,6 +127,7 @@ wait_android_start_and_link() {
         fi
         if [ -L "$TARGET_LINK" ]; then
             log "Symlink ${TARGET_LINK} confirmed after ${waited}s."
+            sleep 3
             return 0
         fi
         sleep 1

@@ -27,9 +27,11 @@ pidin -F "%a %A" | grep -E "bbidd|racd|analyticd|bbauthengine|emalauncher|ebmser
 
 echo "=== ANDROID RUNTIME, CA CERTS & TLS 1.2 SHIM ==="
 cat /pps/services/android/status 2>&1 | grep -E "state::|mode::" || true
-echo "cacerts-added: $(ls /data/misc/keychain/cacerts-added 2>/dev/null | wc -l) files"
+USER_CA=/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/misc/keychain/cacerts-added
+echo "cacerts-added: $(ls "$USER_CA" 2>/dev/null | wc -l) files"
 echo "system cacerts: $(ls /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/system/etc/security/cacerts 2>/dev/null | wc -l) files"
-[ -f /data/misc/keychain/cacerts-added/4042bcee.0 ] && echo "ISRG Root X1 (4042bcee.0): PRESENT" || echo "ISRG Root X1: MISSING"
+[ -f "$USER_CA/4042bcee.0" ] && echo "ISRG Root X1 (4042bcee.0): PRESENT" || echo "ISRG Root X1: MISSING"
+[ -L /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/init.cfg ] && echo "init.cfg overlay: RAM symlink (on-disk stock)" || echo "init.cfg overlay: NOT active"
 zpid=$(pidin -F "%a %A" | awk "/zygote/ && !/awk/ {print \$1; exit}")
 if [ -n "$zpid" ] && pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so"; then
     echo "TLS 1.2 shim (libtls12_unlock.so): LOADED in zygote ($zpid)"

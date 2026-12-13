@@ -1,9 +1,11 @@
 #!/bin/sh
 # Sync modern system Mozilla CA certificates to a rooted BlackBerry Leap's Android 4.3 runtime.
 # Reuses playbook/android-runtime/sync_cacerts.py to write both SHA-1 (-subject_hash) and
-# legacy MD5 (-subject_hash_old) .0 files, then deploys them to:
-#   - /data/misc/keychain/cacerts-added/   (read by BB10 Android TrustedCertificateStore)
-#   - /apps/sys.android.../native/system/etc/security/cacerts/ (fallback for NDK/OpenSSL apps)
+# legacy MD5 (-subject_hash_old) .0 files, then deploys them WITHOUT modifying signed /apps/sys.android
+# on disk (editing files inside /apps/sys.android breaks META-INF/MANIFEST.MF verification at boot):
+#   - /accounts/1000/appdata/sys.android.../data/apdata/misc/keychain/cacerts-added/
+#     (mounted at /data/misc/keychain/cacerts-added; read by Android TrustedCertificateStore)
+#   - /var/rootdata/cacerts/ (stock 204 + Mozilla certs, RAM-overlaid by btool for NDK/OpenSSL apps)
 set -eu
 
 HOST="${1:-bb10}"
@@ -23,10 +25,12 @@ python3 "$SYNC_PY" "$BUNDLE" "$TMPDIR"
 
 tar -cf - -C "$TMPDIR" . | ssh -o BatchMode=yes -o ConnectTimeout=5 "$HOST" '
 set -e
-SYS_CA=/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/system/etc/security/cacerts
-USER_CA=/data/misc/keychain/cacerts-added
+APP=/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns
+SYS_CA="$APP/native/system/etc/security/cacerts"
+USER_CA=/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/misc/keychain/cacerts-added
+OVERLAY_CA=/var/rootdata/cacerts
 
-if [ ! -f /var/rootdata/orig-backup/android-cacerts.tar ]; then
+if [ ! -f /var/rootdata/orig-backup/android-cacerts.tar ] && [ ! -L "$SYS_CA" ]; then
     mkdir -p /var/rootdata/orig-backup
     tar -cf /var/rootdata/orig-backup/android-cacerts.tar -C "$SYS_CA" .
 fi
@@ -41,16 +45,27 @@ if [ "$COUNT" -lt 100 ]; then
     exit 1
 fi
 
+# 1. Persistent Android user-trusted CA dir (outside /apps/sys.android)
 mkdir -p "$USER_CA"
 cp -f /tmp/new_cacerts/*.0 "$USER_CA/"
 chown -R 810:810 "$USER_CA"
 chmod 755 "$USER_CA"
 chmod 644 "$USER_CA"/*.0
 
-cp -f /tmp/new_cacerts/*.0 "$SYS_CA/"
-chmod 755 "$SYS_CA"
-chmod 644 "$SYS_CA"/*.0
+# 2. Merged cert dir outside /apps/sys.android for RAM-only overlay (NDK/OpenSSL apps)
+rm -rf "$OVERLAY_CA"
+mkdir -p "$OVERLAY_CA"
+if [ -f /var/rootdata/orig-backup/android-cacerts.tar ]; then
+    tar -xf /var/rootdata/orig-backup/android-cacerts.tar -C "$OVERLAY_CA"
+else
+    cp -f "$SYS_CA"/*.0 "$OVERLAY_CA/"
+fi
+cp -f /tmp/new_cacerts/*.0 "$OVERLAY_CA/"
+chown -R 89:10011 "$OVERLAY_CA"
+chmod 755 "$OVERLAY_CA"
+chmod 644 "$OVERLAY_CA"/*.0
+ln -sPf "$OVERLAY_CA" "$SYS_CA"
 
 rm -rf /tmp/new_cacerts
-echo "Deployed $COUNT CA files (cacerts-added=$(ls "$USER_CA" | wc -l), system=$(ls "$SYS_CA" | wc -l))"
+echo "Deployed $COUNT CA files (cacerts-added=$(ls "$USER_CA" | wc -l), ram-overlay=$(ls "$OVERLAY_CA" | wc -l))"
 '

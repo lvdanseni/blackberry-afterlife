@@ -1252,6 +1252,93 @@ long SSL_CTX_ctrl(void *ctx, int cmd, long larg, void *parg) {
     return real_fn(ctx, cmd, larg, parg);
 }
 
+/*
+ * Android 4.3's Java NativeCrypto configures ciphers via SSL_set_cipher_lists
+ * with a 2013 cipher list that omits TLS 1.2 ECDHE+AES-GCM suites (even though
+ * OpenSSL 1.0.1e supports them). Prepend ECDHE AES-GCM suites while preserving
+ * caller-requested ciphers as fallback so AEAD-only sites (Wikipedia, etc.) work.
+ */
+static const char *bb10_tls12_gcm_prefix =
+    "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
+    "ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:";
+
+static void *resolve_bb10_ssl_sym(const char *name) {
+    void *fn = dlsym(RTLD_NEXT, name);
+    if (!fn) {
+        void *h = get_bb10_libssl_handle();
+        if (h) fn = dlsym(h, name);
+    }
+    return fn;
+}
+
+int SSL_set_cipher_list(void *ssl, const char *str) {
+    typedef int (*fn_t)(void *, const char *);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)resolve_bb10_ssl_sym("SSL_set_cipher_list");
+    if (!real_fn) return 0;
+    if (str && !strstr(str, "GCM")) {
+        char buf[2048];
+        if (snprintf(buf, sizeof(buf), "%s%s", bb10_tls12_gcm_prefix, str) < (int)sizeof(buf)) {
+            int rc = real_fn(ssl, buf);
+            if (rc) return rc;
+        }
+    }
+    return real_fn(ssl, str);
+}
+
+int SSL_CTX_set_cipher_list(void *ctx, const char *str) {
+    typedef int (*fn_t)(void *, const char *);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)resolve_bb10_ssl_sym("SSL_CTX_set_cipher_list");
+    if (!real_fn) return 0;
+    if (str && !strstr(str, "GCM")) {
+        char buf[2048];
+        if (snprintf(buf, sizeof(buf), "%s%s", bb10_tls12_gcm_prefix, str) < (int)sizeof(buf)) {
+            int rc = real_fn(ctx, buf);
+            if (rc) return rc;
+        }
+    }
+    return real_fn(ctx, str);
+}
+
+int SSL_set_cipher_lists(void *ssl, void *sk) {
+    typedef int (*ciphers_fn_t)(void *, void *);
+    typedef const char *(*get_cipher_fn_t)(const void *, int);
+    typedef int (*set_cipher_fn_t)(void *, const char *);
+    static ciphers_fn_t real_fn = NULL;
+    static get_cipher_fn_t get_cipher = NULL;
+    static set_cipher_fn_t set_cipher_list = NULL;
+    if (!real_fn) real_fn = (ciphers_fn_t)resolve_bb10_ssl_sym("SSL_set_cipher_lists");
+    if (!real_fn) return 0;
+    int rc = real_fn(ssl, sk);
+    if (!rc || !ssl) return rc;
+    if (!get_cipher) get_cipher = (get_cipher_fn_t)resolve_bb10_ssl_sym("SSL_get_cipher_list");
+    if (!set_cipher_list) set_cipher_list = (set_cipher_fn_t)resolve_bb10_ssl_sym("SSL_set_cipher_list");
+    if (!get_cipher || !set_cipher_list) return rc;
+    char buf[2048];
+    size_t pos = (size_t)snprintf(buf, sizeof(buf), "%s", bb10_tls12_gcm_prefix);
+    int has_gcm = 0;
+    int i;
+    for (i = 0; i < 64; i++) {
+        const char *c = get_cipher(ssl, i);
+        if (!c) break;
+        if (strstr(c, "GCM")) {
+            has_gcm = 1;
+            break;
+        }
+        size_t len = strlen(c);
+        if (pos + len + 2 >= sizeof(buf)) break;
+        if (i > 0) buf[pos++] = ':';
+        memcpy(buf + pos, c, len);
+        pos += len;
+        buf[pos] = '\0';
+    }
+    if (!has_gcm && pos > strlen(bb10_tls12_gcm_prefix)) {
+        (void)set_cipher_list(ssl, buf);
+    }
+    return rc;
+}
+
 int ictrl_cursor_changed(void *a, void *b) { return 0; }
 
 /*

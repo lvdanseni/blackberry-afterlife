@@ -56,7 +56,7 @@ mkdir -p /var/android/recovery
 [ -f "${RD}/sshd-usb.sh" ] && /proc/boot/pathtrust !"${RD}/sshd-usb.sh"
 [ -f "${RD}/sshd-usb-down.sh" ] && /proc/boot/pathtrust !"${RD}/sshd-usb-down.sh"
 [ -f "/apps/${ANDROID_PLAYER}/native/scripts/start-android-core.sh" ] && /proc/boot/pathtrust !"/apps/${ANDROID_PLAYER}/native/scripts/start-android-core.sh"
-[ -f "/apps/${ANDROID_PLAYER}/native/system/lib/libtls12_unlock.so" ] && /proc/boot/pathtrust !"/apps/${ANDROID_PLAYER}/native/system/lib/libtls12_unlock.so"
+[ -f "${RD}/libtls12_unlock.so" ] && /proc/boot/pathtrust !"${RD}/libtls12_unlock.so"
 
 if [ -e "${RD}/use.root" ]; then
     /proc/boot/pathtrust !/base/bin/__root
@@ -230,6 +230,72 @@ if [ "$has_backup" -eq 0 ] || [ -e "${RD}/do.nvram.backup" ]; then
     fi
 else
     log "NVRAM backup already present; skipping (touch ${RD}/do.nvram.backup to force)."
+fi
+
+# --- RAM-only Android TLS 1.2 + CA cert overlays (never edit signed /apps/sys.android on disk) ---
+# Editing files inside /apps/sys.android breaks META-INF/MANIFEST.MF SHA-512 checks at boot before
+# launcher_patcher runs. QNX 'ln -sPf' creates RAM-only pathspace overlays that vanish on reboot.
+TLS_SO="${RD}/libtls12_unlock.so"
+STOCK_INIT="/apps/${ANDROID_PLAYER}/native/init.cfg"
+OVERLAY_INIT="${RD}/init.cfg"
+ANDROID_NEEDS_RESTART=0
+
+if [ -d "${RD}/cacerts" ] && [ ! -L "/apps/${ANDROID_PLAYER}/native/system/etc/security/cacerts" ]; then
+    ln -sPf "${RD}/cacerts" "/apps/${ANDROID_PLAYER}/native/system/etc/security/cacerts"
+    log "Applied RAM-only CA cert overlay (${RD}/cacerts)."
+fi
+
+if [ -f "$TLS_SO" ]; then
+    chmod 755 "$TLS_SO" 2>/dev/null || true
+    /proc/boot/pathtrust !"$TLS_SO"
+    if [ ! -L "$STOCK_INIT" ] && [ -f "$STOCK_INIT" ]; then
+        awk '
+            /^service zygote / { in_z=1 }
+            in_z && /^$/ {
+                print "    setenv LD_PRELOAD /var/rootdata/libtls12_unlock.so"
+                in_z=0
+            }
+            { print }
+        ' "$STOCK_INIT" > "${OVERLAY_INIT}.tmp" && mv "${OVERLAY_INIT}.tmp" "$OVERLAY_INIT"
+        chown 89:10011 "$OVERLAY_INIT" 2>/dev/null || true
+        chmod 644 "$OVERLAY_INIT" 2>/dev/null || true
+    fi
+    if [ -f "$OVERLAY_INIT" ]; then
+        ln -sPf "$OVERLAY_INIT" "$STOCK_INIT"
+        log "Applied RAM-only init.cfg overlay for libtls12_unlock.so."
+        zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
+        if [ -z "$zpid" ] || ! pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so"; then
+            ANDROID_NEEDS_RESTART=1
+        fi
+    fi
+fi
+
+if [ "$ANDROID_NEEDS_RESTART" -eq 1 ]; then
+    log "Restarting Android runtime so zygote loads libtls12_unlock.so..."
+    tries=0
+    while [ "$tries" -lt 8 ] && [ "$(ls -ld /proc/[0-9]*/as 2>/dev/null | grep -c ' android_')" -gt 0 ]; do
+        [ -e /dev/android/lowmemorykiller ] && echo shrink:-20 > /dev/android/lowmemorykiller 2>/dev/null || true
+        sleep 1
+        slay -f init 2>/dev/null || true
+        slay -f shrimp 2>/dev/null || true
+        sleep 2
+        tries=$((tries + 1))
+    done
+    print "msg::start\ndat::${ANDROID_PLAYER},ORIENTATION=0\nid::btool_tls" > /pps/services/launcher/control
+    w=0
+    while [ "$w" -lt 25 ]; do
+        if grep -q "state::running" /pps/services/android/status 2>/dev/null; then
+            break
+        fi
+        sleep 1
+        w=$((w + 1))
+    done
+    zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
+    if [ -n "$zpid" ] && pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so"; then
+        log "Android restarted in ${w}s; libtls12_unlock.so verified in zygote ($zpid)."
+    else
+        log "WARNING: Android restart finished (${w}s) but libtls12_unlock.so not seen in zygote ($zpid)."
+    fi
 fi
 
 # Restart sud.py so it picks up the unsigned sud.cfg module on next package install
