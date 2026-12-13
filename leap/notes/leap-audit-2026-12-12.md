@@ -15,9 +15,8 @@ We also caught a race in `install.sh`: overwriting `start-android-core.sh` immed
 - Store the 236 Mozilla 2026 CA `.0` files (SHA-1 + MD5) in `/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/misc/keychain/cacerts-added/` (mounted as `/data/misc/keychain/cacerts-added`).
 - In `btool` (after `launcher_patcher` and USB-only `sshd` are up), apply **RAM-only** QNX pathspace overlays (`ln -sPf`) for `init.cfg` and `cacerts/` and restart Android once so `zygote` and `system_server` inherit `LD_PRELOAD=/var/rootdata/libtls12_unlock.so`. RAM overlays disappear automatically on reboot so cold boots always see stock files.
 
-### Verified vs. deferred
-- **Verified live:** `zygote` and `system_server` map `/var/rootdata/libtls12_unlock.so`; `TlsCheck` returns `HTTP 200` with `TLS 1.2` + `ECDHE-AES-GCM` on `www.howsmyssl.com`, `f-droid.org`, `example.com`, and `en.wikipedia.org/robots.txt`; `check-health.sh` is green (USB-only `sshd` on `169.254.0.1:22`, 0 dead daemons, 0 migration logging, next-boot `getroot` staged).
-- **Deferred until awake:** One clean cold reboot with the new RAM-only overlay in `btool` (kept live overnight so Dev Mode remains enabled as a safety net).
+### Verified
+- **Verified across hands-free cold boot (2026-12-13, Dev Mode off):** `Startup Completed` in `137.6 s`, `1301 MB` free RAM, USB-only `sshd` on `169.254.0.1:22`, `getroot` auto-mounted + next-boot job staged, `btool` reapplied RAM-only `init.cfg` and `cacerts/` (428 certs) overlays and restarted Android in `24 s` with `/var/rootdata/libtls12_unlock.so` verified in `zygote`, and live `TlsCheck` returned `HTTP 200` (`TLS 1.2` + `ECDHE-AES-GCM`) on `www.howsmyssl.com`, `f-droid.org`, `example.com`, and `en.wikipedia.org/robots.txt`.
 - **PlayBook backport (`playbook/android-runtime/build_shims.py`):** Ported the `SSL_set_cipher_lists` / `SSL_set_cipher_list` / `SSL_CTX_set_cipher_list` ECDHE-AES-GCM cipher prepend into `libbb10_compat.so.1`. Cross-compiled cleanly with Psyden GCC 9.3 (`nm -D` confirms all 4 symbols exported); not yet tested on PlayBook hardware (tablet not connected).
 
 ---
@@ -97,5 +96,8 @@ Disk usage is light (`3.1 GB` / `13 GB` used, `10 GB` free). The real payoff of 
 - **Core OS & hardware apps:** `sys.android`, `sys.settings`, `sys.phone`, `sys.chat` (SMS), `sys.camera`, `sys.pictures`, `sys.videoplayer`, `sys.airtunes` (Music), `sys.clock`, `sys.calculator`, `sys.perimeterbrowser` (File Manager), `sys.pim.contacts`, `sys.pim.calendar`, `sys.browser` (lightweight fallback), `sys.AudioRecorder`.
 - **Your installed apps:** `org.mozilla.fennec_fdroid` (Firefox 68.12), `org.videolan.vlc` (VLC 3.7.1), `net.sourceforge.opencamera` (Open Camera), `net.pmarks.chromadoze` (Chroma Doze), `com.example.Term49` (Term49).
 
-### Safe removal method (when approved)
-BB10 ships `/base/scripts/sudtools.sh` with `sud_uninstall_package <pkg_id>`, which cleanly strips the permanent flag (`sud_remove_permanent_flag`) and submits `action::uninstall` to `upd` so the package registry, Home Screen icons, and autostart hooks stay consistent (unlike raw `rm -rf /apps/...`). Always back up `/apps/<pkg>` or test one app first, and verify `sys.pim.messages` (Hub) still opens cleanly after removing `sys.bbm` and `sys.zbbiocm`.
+### Completed debloat (2026-12-13)
+Ran [../scripts/debloat-dead-apps.sh](../scripts/debloat-dead-apps.sh) via BB10's official `upd` installer (`action::update_app_metadata` clearing `permanent` + `action::uninstall` as `__upd`):
+- **Removed (12 officially dead apps):** `com.amazon.venezia`, `com.amazon.mShop.android`, `sys.bbm`, `sys.fuse`, `sys.rcse`, `sys.paymentsystem`, `sys.wdmcclient`, `sys.cfs.webdav.todtm`, `sys.deviceswitch`, `sys.places.cards`, `sys.bug_reporter_3`, `sys.pim.provider.traveler`.
+- **Kept intentionally:** `sys.zbbiocm` (0.1 MB, listed as `nokill=sys.zbbiocm` in `nav.conf`, no Home Screen icon), `sys.search` (Assistant), `sys.mmagic` (Story Maker), `sys.pim.messages` (Hub), and all local/working apps.
+- **Measured before vs. after:** Home Screen icons `30 -> 26`, dead background processes `NONE` (including `ebmservice` / `sys.bbm` x2 / `sys.fuse` x4 gone), disk used `3.1 GB (24%) -> 2.8 GB (22%)`, Hub + `pimmain` + Android 4.3 (`libtls12_unlock.so` in `zygote`) verified healthy.

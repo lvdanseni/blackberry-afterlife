@@ -1,0 +1,114 @@
+#!/bin/sh
+# Uninstall officially dead cloud apps from a rooted BlackBerry Leap via BB10's official upd/sud
+# installer (removing permanent flags first so Home Screen icons and registry stay consistent).
+# Keeps half-working / local-only apps (Assistant, Story Maker, BBVE, Docs To Go, Hub, etc.).
+# Usage: leap/scripts/debloat-dead-apps.sh [host] [--dry-run]
+set -eu
+
+HOST="${1:-bb10}"
+DRY_RUN=0
+if [ "${2:-}" = "--dry-run" ] || [ "${1:-}" = "--dry-run" ]; then
+    DRY_RUN=1
+    [ "${1:-}" = "--dry-run" ] && HOST="bb10"
+fi
+
+ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" "DRY_RUN=$DRY_RUN sh -s" << 'REMOTE'
+set -e
+
+DEAD_APPS="
+com.amazon.venezia
+com.amazon.mShop.android
+sys.bbm
+sys.fuse
+sys.rcse
+sys.paymentsystem
+sys.wdmcclient
+sys.cfs.webdav.todtm
+sys.deviceswitch
+sys.places.cards
+sys.bug_reporter_3
+sys.pim.provider.traveler
+"
+
+removed=0
+skipped=0
+failed=0
+
+for pkg in $DEAD_APPS; do
+    appdir=""
+    for d in /apps/${pkg}.*; do
+        if [ -d "$d" ]; then
+            appdir="$d"
+            break
+        fi
+    done
+
+    if [ -z "$appdir" ]; then
+        echo "SKIP (not installed): $pkg"
+        skipped=$((skipped + 1))
+        continue
+    fi
+
+    pkg_id=$(awk -F': ' '/^Package-Id:/ {gsub(/\r/, "", $2); print $2; exit}' "$appdir/META-INF/MANIFEST.MF")
+    if [ -z "$pkg_id" ]; then
+        echo "FAIL (missing Package-Id in $appdir/META-INF/MANIFEST.MF): $pkg"
+        failed=$((failed + 1))
+        continue
+    fi
+
+    if [ "$DRY_RUN" -eq 1 ]; then
+        echo "DRY-RUN would uninstall: $pkg ($pkg_id)"
+        continue
+    fi
+
+    echo "Uninstalling $pkg ($pkg_id)..."
+    out=$(__upd << EOF
+JOB=/pps/system/installer/upd/current/job.${pkg_id}
+rm -f "\$JOB"
+cat > "\$JOB" << __EOT__
+action::update_app_metadata
+package_id::${pkg_id}
+metadata:json:{"permanent":""}
+__EOT__
+i=0
+while [ "\$i" -lt 20 ]; do
+    grep -q "^result::" "\$JOB" 2>/dev/null && break
+    sleep 1; i=\$((i+1))
+done
+r1=\$(grep "^result::" "\$JOB" 2>/dev/null || echo "result::timeout")
+rm -f "\$JOB"
+if [ "\$r1" != "result::success" ]; then
+    echo "META_FAIL \$r1"
+    exit 1
+fi
+cat > "\$JOB" << __EOT__
+action::uninstall
+package_id::${pkg_id}
+__EOT__
+i=0
+while [ "\$i" -lt 45 ]; do
+    grep -q "^result::" "\$JOB" 2>/dev/null && break
+    sleep 1; i=\$((i+1))
+done
+r2=\$(grep "^result::" "\$JOB" 2>/dev/null || echo "result::timeout")
+rm -f "\$JOB"
+if [ "\$r2" != "result::success" ]; then
+    echo "UNINST_FAIL \$r2"
+    exit 1
+fi
+echo "OK"
+exit 0
+EOF
+)
+    if echo "$out" | grep -qx "OK"; then
+        echo "  OK: removed $pkg"
+        removed=$((removed + 1))
+    else
+        echo "  FAIL: $pkg -> $out"
+        failed=$((failed + 1))
+    fi
+done
+
+echo "=== Summary: removed=$removed skipped=$skipped failed=$failed ==="
+[ "$failed" -eq 0 ]
+REMOTE

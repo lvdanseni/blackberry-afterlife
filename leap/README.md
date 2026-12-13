@@ -28,10 +28,10 @@ Auditing a live AutoRoot v3 Leap turned up several stability and security bugs i
 | Metric | Stock AutoRoot v3 | Hardened (`leap/scripts/`) |
 | --- | --- | --- |
 | `ota_info_pps.sh` (`btool`) return time | Killed at 30 s timeout | **0 s** (self-detaches via `on -d`, logged to `/tmp/btool.log`) |
-| Dead BlackBerry cloud daemons after boot | 7+ still running | **8 of 9 stopped** (`ebmservice` may respawn on demand via `bslauncher`) |
+| Dead BlackBerry cloud daemons after boot | 7+ still running | **0 running** (after `debloat-dead-apps.sh` removes `sys.bbm`) |
 | Runaway `migration_logging` (`slog2info -w` / 48 MB loopback) | Running continuously (8m+ CPU, 100% full) | **Stopped and deleted** |
-| Boot completion time (`Startup Completed`) | 165.2 s | **139.1 s** (-26.1 s) |
-| Free RAM after boot (`pidin info`) | 1118 MB | **1222 MB** (+104 MB) |
+| Boot completion time (`Startup Completed`) | 165.2 s | **137.6 s** (-27.6 s) |
+| Free RAM after boot (`pidin info`) | 1118 MB | **1301 MB** (+183 MB) |
 | `sshd` bind address | `0.0.0.0:22` + `[::]:22` (Wi-Fi + USB) | **`169.254.0.1:22` only** (event-driven via `ifwatchd`) |
 | Android 4.3 CA store | 204 certs from Feb 2018 (missing ISRG Root X1) | **236 Mozilla 2026 CAs** in `cacerts-added/` + 428 in system `cacerts/` |
 | Android 4.3 Java/WebView HTTPS (`TlsCheck`) | `TLS 1.0` (`f-droid.org`, `en.wikipedia.org` fail handshake) | **`TLS 1.2` + ECDHE-GCM** (`howsmyssl`, `f-droid.org`, `example.com`, `en.wikipedia.org` all HTTP 200) |
@@ -49,7 +49,10 @@ leap/scripts/sync-cacerts.sh bb10
 # 3. Build and deploy the clean-room Android 4.3 TLS 1.2 + ECDHE-GCM shim (requires Psyden GCC 9.3)
 leap/scripts/deploy-tls12.sh bb10
 
-# 4. Verify live state (also useful after any reboot)
+# 4. (Optional) Remove the 12 officially dead cloud apps (BBM, Blend/Fuse, Amazon Appstore/Shopping, etc.)
+leap/scripts/debloat-dead-apps.sh bb10
+
+# 5. Verify live state (also useful after any reboot)
 leap/scripts/check-health.sh bb10
 ```
 
@@ -61,6 +64,7 @@ leap/scripts/check-health.sh bb10
 | [scripts/sshd-usb.sh](scripts/sshd-usb.sh), [scripts/sshd-usb-down.sh](scripts/sshd-usb-down.sh), [scripts/sshd_config](scripts/sshd_config) | Event-driven USB-only `sshd` (`ListenAddress 169.254.0.1`, key-only auth) managed by `ifwatchd` across unplugged boots and USB replugs |
 | [scripts/sync-cacerts.sh](scripts/sync-cacerts.sh) | Generates SHA-1 + MD5 Android 4.3 `.0` CA files via [../playbook/android-runtime/sync_cacerts.py](../playbook/android-runtime/sync_cacerts.py), installs them to `cacerts-added/`, and stages a merged `/var/rootdata/cacerts/` RAM overlay (leaving signed `/apps/sys.android/` untouched on disk) |
 | [src/tls12_unlock.c](src/tls12_unlock.c), [scripts/build-tls12.py](scripts/build-tls12.py), [scripts/deploy-tls12.sh](scripts/deploy-tls12.sh) | Clean-room `LD_PRELOAD` shim (`/var/rootdata/libtls12_unlock.so`) loaded into `zygote` via a RAM-only `init.cfg` overlay (`ln -sPf`, reapplied by `btool` on boot); clears `SSL_OP_NO_TLSv1_1 \| SSL_OP_NO_TLSv1_2` in `SSL_ctrl`/`SSL_CTX_ctrl` and prepends TLS 1.2 ECDHE-AES-GCM ciphers in `SSL_set_cipher_lists` |
+| [scripts/debloat-dead-apps.sh](scripts/debloat-dead-apps.sh) | Cleanly uninstalls 12 officially dead cloud apps via BB10 `upd` (clearing `permanent` flag first; supports `--dry-run`; keeps Assistant, Story Maker, Hub, and local apps) |
 | [scripts/check-health.sh](scripts/check-health.sh) | Read-only health check: mounts, next-boot `getroot` staging, `sshd` listeners, dead daemons, migration logging, CA count, RAM-only `init.cfg` overlay + TLS 1.2 shim status in `zygote`, and recent boot logs |
 | [notes/leap-audit-2026-12-12.md](notes/leap-audit-2026-12-12.md) | Hardware audit of native OpenSSL/Browser/libraries, MSM8960 hardware video decode benchmarks (H.264 720p/1080p, MPEG-4, MPEG-2), and read-only dead-app debloat inventory |
 
