@@ -4,11 +4,12 @@
  * IVA-HD Ducati DSP via /usr/lib/libdce.so.1 (VIDDEC3) and
  * /usr/lib/libmemmgr.so.1 (2D TILER NV12).
  *
- * Exposes four hardware OMX components backed by PlayBook's Ducati firmware:
+ * Exposes five hardware OMX components backed by PlayBook's Ducati firmware:
  *   - OMX.playbook.video.decoder.avc   (video_decoder.avc,   ivahd_h264dec)
  *   - OMX.playbook.video.decoder.mpeg4 (video_decoder.mpeg4, ivahd_mpeg4vdec)
  *   - OMX.playbook.video.decoder.h263  (video_decoder.h263,  ivahd_mpeg4vdec)
  *   - OMX.playbook.video.decoder.mpeg2 (video_decoder.mpeg2, ivahd_mpeg2vdec)
+ *   - OMX.playbook.video.decoder.vc1   (video_decoder.vc1,   ivahd_vc1vdec)
  *
  * Outputs tightly packed OMX_COLOR_FormatYUV420Planar (I420) via dual-core ARM
  * NEON NV12->I420 deinterleaving (and 2x anti-aliased half-scaling for >720p)
@@ -89,6 +90,7 @@ typedef char    *OMX_STRING;
 #define OMX_VIDEO_CodingMPEG2            2u
 #define OMX_VIDEO_CodingH263             3u
 #define OMX_VIDEO_CodingMPEG4            4u
+#define OMX_VIDEO_CodingWMV              5u
 #define OMX_VIDEO_CodingAVC              7u
 
 #define OMX_COLOR_FormatUnused           0u
@@ -114,6 +116,7 @@ typedef char    *OMX_STRING;
 #define OMX_IndexParamVideoMpeg2                    0x06000002u
 #define OMX_IndexParamVideoH263                     0x06000003u
 #define OMX_IndexParamVideoMpeg4                    0x06000004u
+#define OMX_IndexParamVideoWmv                      0x06000005u
 #define OMX_IndexParamVideoAvc                      0x0600000du
 #define OMX_IndexParamVideoProfileLevelCurrent      0x0600000eu
 #define OMX_IndexParamVideoProfileLevelQuerySupported 0x0600000fu
@@ -572,7 +575,8 @@ typedef enum {
     PB_CODEC_MPEG4 = 1,
     PB_CODEC_H263 = 2,
     PB_CODEC_MPEG2 = 3,
-    PB_CODEC_COUNT = 4
+    PB_CODEC_VC1 = 4,
+    PB_CODEC_COUNT = 5
 } PbCodecKind;
 
 typedef struct {
@@ -592,6 +596,7 @@ static const PbCodecInfo g_codecs[PB_CODEC_COUNT] = {
     { PB_CODEC_MPEG4, "OMX.playbook.video.decoder.mpeg4", "video_decoder.mpeg4", "ivahd_mpeg4vdec", OMX_VIDEO_CodingMPEG4, 72,                            48,                                   548, 1 },
     { PB_CODEC_H263,  "OMX.playbook.video.decoder.h263",  "video_decoder.h263",  "ivahd_mpeg4vdec", OMX_VIDEO_CodingH263,  72,                            48,                                   548, 0 },
     { PB_CODEC_MPEG2, "OMX.playbook.video.decoder.mpeg2", "video_decoder.mpeg2", "ivahd_mpeg2vdec", OMX_VIDEO_CodingMPEG2, 72,                            48,                                   548, 1 },
+    { PB_CODEC_VC1,   "OMX.playbook.video.decoder.vc1",   "video_decoder.vc1",   "ivahd_vc1vdec",   OMX_VIDEO_CodingWMV,   72,                            48,                                   548, 1 },
 };
 
 static const PbCodecInfo *find_codec_by_name(const char *name) {
@@ -648,10 +653,11 @@ typedef struct {
     BufQueue   out_q;
     ReadyQueue ready_q;
 
-    /* CSD (SPS/PPS) accumulation */
+    /* CSD (SPS/PPS / VOL / SEQ / VC-1 RCV or Annex-E) accumulation */
     uint8_t csd[MAX_CSD_SIZE];
     int     csd_len;
     int     need_csd;
+    int     vc1_is_ap; /* 1 = VC-1 Advanced Profile (00 00 01 0f), 0 = WMV3/SMP (RCV v2) */
 
     /* Active Ducati IVA-HD VIDDEC3 session */
     void *codec;
@@ -935,6 +941,113 @@ static int parse_mpeg2_seq(const uint8_t *buf, uint32_t len, int *out_w, int *ou
     return 0;
 }
 
+static int parse_vc1_csd(const uint8_t *buf, uint32_t len, int *out_w, int *out_h, int *out_is_ap) {
+    if (!buf || len < 4) return 0;
+    /* Case 1: RCV v2 sequence header (36 bytes, magic byte 3 = 0xc5) */
+    if (len >= 20 && buf[3] == 0xc5u) {
+        uint32_t h = (uint32_t)buf[12] | ((uint32_t)buf[13] << 8) |
+                     ((uint32_t)buf[14] << 16) | ((uint32_t)buf[15] << 24);
+        uint32_t w = (uint32_t)buf[16] | ((uint32_t)buf[17] << 8) |
+                     ((uint32_t)buf[18] << 16) | ((uint32_t)buf[19] << 24);
+        if (out_is_ap) *out_is_ap = 0;
+        if (w >= 16 && w <= 4096 && h >= 16 && h <= 2304) {
+            *out_w = (int)w;
+            *out_h = (int)h;
+            return 1;
+        }
+        return 0;
+    }
+    /* Case 2: VC-1 Advanced Profile sequence header (00 00 01 0f) */
+    for (uint32_t i = 0; i + 8 < len; i++) {
+        if (buf[i] == 0 && buf[i + 1] == 0 && buf[i + 2] == 1 && buf[i + 3] == 0x0fu) {
+            uint8_t rbsp[16];
+            int rlen = 0;
+            for (uint32_t j = i + 4; j < len && rlen < (int)sizeof(rbsp); j++) {
+                if (j + 2 < len && buf[j] == 0 && buf[j + 1] == 0 && buf[j + 2] == 3) {
+                    rbsp[rlen++] = 0;
+                    if (rlen < (int)sizeof(rbsp)) rbsp[rlen++] = 0;
+                    j += 2;
+                } else {
+                    rbsp[rlen++] = buf[j];
+                }
+            }
+            if (out_is_ap) *out_is_ap = 1;
+            if (rlen >= 5 && ((rbsp[0] >> 6) & 3u) == 3u) {
+                /* 16 header bits, then MAX_CODED_WIDTH (12b) and MAX_CODED_HEIGHT (12b) */
+                int mw = (((int)rbsp[2] << 4) | ((int)rbsp[3] >> 4));
+                int mh = ((((int)rbsp[3] & 0x0f) << 8) | (int)rbsp[4]);
+                int w = (mw + 1) * 2;
+                int h = (mh + 1) * 2;
+                if (w >= 16 && w <= 4096 && h >= 16 && h <= 2304) {
+                    *out_w = w;
+                    *out_h = h;
+                    return 1;
+                }
+            }
+            return 0;
+        }
+    }
+    return 0;
+}
+
+static void normalize_vc1_csd(PbAvcDec *d, int w, int h) {
+    if (d->csd_len < 4) return;
+    /* RCV v2 header (e.g. VLC ParseVideoExtraWmv3): set NUMFRAMES=0xffffff so Ducati never caps frame count */
+    if (d->csd_len >= 20 && d->csd[3] == 0xc5u) {
+        d->csd[0] = 0xff;
+        d->csd[1] = 0xff;
+        d->csd[2] = 0xff;
+        d->vc1_is_ap = 0;
+        return;
+    }
+    /* VC-1 Advanced Profile: strip any leading ASF binding byte before 00 00 01 0f */
+    for (int i = 0; i + 4 <= d->csd_len; i++) {
+        if (d->csd[i] == 0 && d->csd[i + 1] == 0 && d->csd[i + 2] == 1 && d->csd[i + 3] == 0x0fu) {
+            if (i > 0) {
+                memmove(d->csd, d->csd + i, (size_t)(d->csd_len - i));
+                d->csd_len -= i;
+            }
+            d->vc1_is_ap = 1;
+            return;
+        }
+    }
+    /* Raw 4-byte WMV3 STRUCT_C: wrap into standard 36-byte RCV v2 sequence header */
+    if (d->csd_len >= 4 && d->csd_len < 20 && w > 0 && h > 0) {
+        uint8_t sc[4];
+        memcpy(sc, d->csd, 4);
+        memset(d->csd, 0, 36);
+        d->csd[0] = 0xff; d->csd[1] = 0xff; d->csd[2] = 0xff; d->csd[3] = 0xc5;
+        d->csd[4] = 0x04;
+        memcpy(d->csd + 8, sc, 4);
+        uint32_t uh = (uint32_t)h, uw = (uint32_t)w;
+        d->csd[12] = (uint8_t)(uh & 0xffu);
+        d->csd[13] = (uint8_t)((uh >> 8) & 0xffu);
+        d->csd[14] = (uint8_t)((uh >> 16) & 0xffu);
+        d->csd[15] = (uint8_t)((uh >> 24) & 0xffu);
+        d->csd[16] = (uint8_t)(uw & 0xffu);
+        d->csd[17] = (uint8_t)((uw >> 8) & 0xffu);
+        d->csd[18] = (uint8_t)((uw >> 16) & 0xffu);
+        d->csd[19] = (uint8_t)((uw >> 24) & 0xffu);
+        d->csd[20] = 0x0c;
+        d->csd_len = 36;
+        d->vc1_is_ap = 0;
+    }
+}
+
+static int vc1_buf_has_startcode(const uint8_t *buf, uint32_t len) {
+    if (len >= 4 && buf[0] == 0 && buf[1] == 0 && buf[2] == 1 &&
+        (buf[3] == 0x0du || buf[3] == 0x0eu || buf[3] == 0x0fu)) {
+        return 1;
+    }
+    uint32_t scan = len < 64u ? len : 64u;
+    for (uint32_t i = 0; i + 3 < scan; i++) {
+        if (buf[i] == 0 && buf[i + 1] == 0 && buf[i + 2] == 1 && buf[i + 3] == 0x0du) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int dce_setup_codec(PbAvcDec *d, int w, int h, const H264SpsInfo *sps) {
     const PbCodecInfo *ci = d->ci;
     if (ensure_dce_engine() != 0) return -1;
@@ -991,7 +1104,7 @@ static int dce_setup_codec(PbAvcDec *d, int w, int h, const H264SpsInfo *sps) {
         d->dce_params->maxHeight = (h + 15) & ~15;
     }
     d->dce_params->maxFrameRate = 60000;
-    d->dce_params->maxBitRate = 20000000;
+    d->dce_params->maxBitRate = (ci->kind == PB_CODEC_VC1) ? 45000000 : 20000000;
     d->dce_params->dataEndianness = 1;
     d->dce_params->forceChromaFormat = 9; /* XDM_YUV_420SP */
     d->dce_params->operatingMode = 0;
@@ -1025,6 +1138,10 @@ static int dce_setup_codec(PbAvcDec *d, int w, int h, const H264SpsInfo *sps) {
     memset(d->dce_dyn, 0, (size_t)ci->dyn_size);
     d->dce_dyn->size = ci->dyn_size;
     d->dce_dyn->newFrameFlag = 1;
+    if (ci->kind == PB_CODEC_VC1) {
+        /* ivahd_vc1vdec requires lateAcquireArg = -1 (offset +0x2c) for XDM_SETPARAMS */
+        ((int32_t *)d->dce_dyn)[11] = -1;
+    }
 
     memset(d->dce_status, 0, (size_t)ci->status_size);
     *(int32_t *)d->dce_status = ci->status_size;
@@ -1040,6 +1157,10 @@ static int dce_setup_codec(PbAvcDec *d, int w, int h, const H264SpsInfo *sps) {
     err = p_VIDDEC3_control(d->codec, 5 /* XDM_GETBUFINFO */, d->dce_dyn, d->dce_status);
     int32_t *st32 = (int32_t *)d->dce_status;
     uint32_t in_sz = (err == 0 && st32[22] > 0) ? (uint32_t)st32[22] : 2500000u;
+    if (ci->kind == PB_CODEC_VC1 && in_sz > 2500000u) {
+        /* ivahd_vc1vdec reports 5.6 MB worst-case uncompressed size; 2.5 MB suffices for 1080p frames */
+        in_sz = 2500000u;
+    }
     int raw_pad_w = (err == 0 && st32[54] > 0) ? st32[54] : ((w + 191) & ~127);
     int raw_pad_h = (err == 0 && st32[55] > 0) ? st32[55] : (((h + 31) & ~31) + 96);
     int pad_w = raw_pad_w;
@@ -1346,8 +1467,10 @@ static void record_outargs_locked(PbAvcDec *d, IVIDDEC3_OutArgs *oa) {
         ox = oa32[65]; oy = oa32[66];
         rx = oa32[67]; ry = oa32[68];
     }
-    int def_ox = (d->ci->kind == PB_CODEC_AVC) ? 32 : ((d->ci->kind == PB_CODEC_MPEG2) ? 0 : 16);
-    int def_oy = (d->ci->kind == PB_CODEC_AVC) ? 24 : ((d->ci->kind == PB_CODEC_MPEG2) ? 0 : 16);
+    int def_ox = (d->ci->kind == PB_CODEC_AVC || d->ci->kind == PB_CODEC_VC1) ? 32
+                 : ((d->ci->kind == PB_CODEC_MPEG2) ? 0 : 16);
+    int def_oy = (d->ci->kind == PB_CODEC_VC1) ? 40
+                 : ((d->ci->kind == PB_CODEC_AVC) ? 24 : ((d->ci->kind == PB_CODEC_MPEG2) ? 0 : 16));
     if (ox < 0 || ox > 256) ox = def_ox;
     if (oy < 0 || oy > 256) oy = def_oy;
     int cw = (rx > ox && (rx - ox) <= 1920) ? (rx - ox) : d->codec_w;
@@ -1598,9 +1721,21 @@ static void *worker_main(void *arg) {
                     if (!has_dim && d->csd_len > 0) {
                         has_dim = parse_mpeg2_seq(d->csd, (uint32_t)d->csd_len, &parsed_w, &parsed_h);
                     }
+                } else if (d->ci->kind == PB_CODEC_VC1) {
+                    int is_ap = d->vc1_is_ap;
+                    if (!d->codec || (in->nFlags & OMX_BUFFERFLAG_SYNCFRAME)) {
+                        has_dim = parse_vc1_csd(in->pBuffer + in->nOffset, probe_len, &parsed_w, &parsed_h, &is_ap);
+                    }
+                    if (!has_dim && d->csd_len > 0) {
+                        has_dim = parse_vc1_csd(d->csd, (uint32_t)d->csd_len, &parsed_w, &parsed_h, &is_ap);
+                    }
+                    d->vc1_is_ap = is_ap;
                 }
                 int w = has_dim ? parsed_w : (int)d->port[0].video.nFrameWidth;
                 int h = has_dim ? parsed_h : (int)d->port[0].video.nFrameHeight;
+                if (d->ci->kind == PB_CODEC_VC1 && d->need_csd && d->csd_len > 0) {
+                    normalize_vc1_csd(d, w, h);
+                }
                 if (!d->codec || (has_dim && (w > d->codec_w || h > d->codec_h))) {
                     int rc = dce_setup_codec(d, w, h, has_sps ? &sps : NULL);
                     if (rc != 0) {
@@ -1620,10 +1755,18 @@ static void *worker_main(void *arg) {
                 }
 
                 uint32_t total = 0;
-                if (d->need_csd && d->csd_len > 0 && (uint32_t)d->csd_len + data_len <= d->tiler_in_size) {
+                if (d->need_csd && d->csd_len > 0 && (uint32_t)d->csd_len + data_len + 4u <= d->tiler_in_size) {
                     memcpy(d->tiler_in_virt, d->csd, (size_t)d->csd_len);
                     total += (uint32_t)d->csd_len;
                     d->need_csd = 0;
+                }
+                if (d->ci->kind == PB_CODEC_VC1 && d->vc1_is_ap &&
+                    !vc1_buf_has_startcode(in->pBuffer + in->nOffset, data_len) &&
+                    total + 4u + data_len <= d->tiler_in_size) {
+                    d->tiler_in_virt[total++] = 0x00;
+                    d->tiler_in_virt[total++] = 0x00;
+                    d->tiler_in_virt[total++] = 0x01;
+                    d->tiler_in_virt[total++] = 0x0d;
                 }
                 if (total + data_len > d->tiler_in_size) {
                     data_len = d->tiler_in_size - total;
@@ -1838,8 +1981,8 @@ static OMX_ERRORTYPE pb_get_parameter(OMX_HANDLETYPE h, OMX_U32 index, OMX_PTR p
         if (f->nPortIndex == 0) {
             if (f->nIndex == 0) {
                 f->eCompressionFormat = d->ci->omx_coding;
-            } else if (f->nIndex == 1 && d->ci->kind == PB_CODEC_MPEG2) {
-                /* Accept MPEG4 coding format for Android 4.3 ACodec video/mpeg2 bridge */
+            } else if (f->nIndex == 1 && (d->ci->kind == PB_CODEC_MPEG2 || d->ci->kind == PB_CODEC_VC1)) {
+                /* Accept MPEG4 coding format for Android 4.3 ACodec video/mpeg2 & video/wvc1/wmv bridge */
                 f->eCompressionFormat = OMX_VIDEO_CodingMPEG4;
             } else {
                 err = OMX_ErrorNoMore;
@@ -1894,6 +2037,7 @@ static OMX_ERRORTYPE pb_get_parameter(OMX_HANDLETYPE h, OMX_U32 index, OMX_PTR p
     case OMX_IndexParamVideoMpeg4:
     case OMX_IndexParamVideoH263:
     case OMX_IndexParamVideoMpeg2:
+    case OMX_IndexParamVideoWmv:
         break;
     default:
         err = OMX_ErrorUnsupportedIndex;
@@ -1913,7 +2057,8 @@ static OMX_ERRORTYPE pb_set_parameter(OMX_HANDLETYPE h, OMX_U32 index, OMX_PTR p
     switch (index) {
     case OMX_IndexParamStandardComponentRole: {
         OMX_PARAM_COMPONENTROLETYPE *r = (OMX_PARAM_COMPONENTROLETYPE *)params;
-        if (strcmp((const char *)r->cRole, d->ci->omx_role) != 0)
+        if (strcmp((const char *)r->cRole, d->ci->omx_role) != 0 &&
+            !(d->ci->kind == PB_CODEC_VC1 && strcmp((const char *)r->cRole, "video_decoder.wmv") == 0))
             err = OMX_ErrorBadParameter;
         break;
     }
@@ -1949,6 +2094,7 @@ static OMX_ERRORTYPE pb_set_parameter(OMX_HANDLETYPE h, OMX_U32 index, OMX_PTR p
     case OMX_IndexParamVideoMpeg4:
     case OMX_IndexParamVideoH263:
     case OMX_IndexParamVideoMpeg2:
+    case OMX_IndexParamVideoWmv:
     case OMX_IndexParamVideoProfileLevelCurrent:
         break;
     default:

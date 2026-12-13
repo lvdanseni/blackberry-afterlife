@@ -46,16 +46,20 @@ if [ -f "$MC_XML" ] && [ -f /var/bb10rt/shims/libstagefrighthw.so ]; then
         "OMX.playbook.video.decoder.avc|video/avc" \
         "OMX.playbook.video.decoder.mpeg4|video/mp4v-es" \
         "OMX.playbook.video.decoder.h263|video/3gpp" \
-        "OMX.playbook.video.decoder.mpeg2|video/mpeg2"
+        "OMX.playbook.video.decoder.mpeg2|video/mpeg2" \
+        "OMX.playbook.video.decoder.vc1|video/wvc1,video/x-ms-wmv"
     do
         cname=$(echo "$entry" | cut -d'|' -f1)
-        cmime=$(echo "$entry" | cut -d'|' -f2)
+        cmimes=$(echo "$entry" | cut -d'|' -f2)
         if ! grep -q "$cname" "$MC_XML"; then
-            awk -v cn="$cname" -v cm="$cmime" '{
+            awk -v cn="$cname" -v cms="$cmimes" '{
                 print
                 if (!done && $0 ~ /<Decoders>/) {
                     print "        <MediaCodec name=\"" cn "\" >"
-                    print "            <Type name=\"" cm "\" />"
+                    n = split(cms, arr, ",")
+                    for (i = 1; i <= n; i++) {
+                        print "            <Type name=\"" arr[i] "\" />"
+                    }
                     print "            <Quirk name=\"requires-allocate-on-input-ports\" />"
                     print "            <Quirk name=\"requires-allocate-on-output-ports\" />"
                     print "        </MediaCodec>"

@@ -114,7 +114,7 @@ Work is gated into four fail-fast phases so the highest-risk unknowns (dynamic l
   - **Chroma Doze 4.4 (`net.pmarks.chromadoze_30.apk`):** Third-party Android 4.0+ AndroidX AppCompat APK installed via `pm install` (`Success`), rendered its full-color 30-band equalizer UI live at 1024x600 (`Displayed +1s787ms`, `477 MB` free RAM), and played live stereo white noise through the PlayBook speakers (`AudioFlinger` 48 kHz 16-bit PCM).
   - **VLC 3.7.1 (`org.videolan.vlc_13070105.apk`, 45 MB, ARMv7 NDK):** Installed via `pm install` (`Success`), extracted all 4 ARMv7 native libraries into `/data/app-lib/org.videolan.vlc-1/` (`libc++_shared.so` 0.55 MB, `libmla.so` 5.32 MB, `libvlc.so` 38.40 MB, `libvlcjni.so` 0.08 MB), completed 6-file MultiDex `dexopt`, loaded all 4 NDK libraries inside Dalvik, and initialized `VLC media player 3.0.23 Vetinari` (`373 modules`, `CPU has capabilities ARM_NEON FPU`, GnuTLS 3.8.10, `dav1d 1.5.3`, Lua, SQLite MediaLibrary). Verified live HTTPS/HTTP2 video + `android_audiotrack` playback across codecs and resolutions on PlayBook hardware (`android_display`, full-quality `deblocking=-1`, `hardware_acceleration=0`, 0 crashes across all 8 clips):
     - **Smooth software decode (360p-480p):** H.264 360p 30fps (`10` dropped, max `142 ms`), H.264 480p 24fps Sintel (`10` dropped, max `174 ms`, down from `138` under `gles2`), VP8 360p 30fps (`4` dropped, max `83 ms`), VP9 360p 30fps (`0` dropped), HEVC/H.265 360p 30fps (`0-1` dropped), and AV1 360p 30fps via `dav1d 1.5.3` (`19` dropped over 10 s, max `247 ms`, pixel-verified live frame).
-    - **OMAP4430 IVA-HD Ducati hardware video decode (`OMX.playbook.video.decoder.{avc,mpeg4,h263,mpeg2}`, VLC `hardware_acceleration="1"`, `opengl="0"`):**
+    - **OMAP4430 IVA-HD Ducati hardware video decode (`OMX.playbook.video.decoder.{avc,mpeg4,h263,mpeg2,vc1}`, VLC `hardware_acceleration="1"`, `opengl="0"`):**
 
       | Clip | Before (CPU `avcodec`) | After (Ducati IVA-HD + dual-core NEON) | Notes |
       |---|---|---|---|
@@ -127,6 +127,8 @@ Work is gated into four fail-fast phases so the highest-risk unknowns (dynamic l
       | H.263 4CIF 704x576 30fps (150f, 5s) | `avcodec` (80 late, max `56 ms`) | **29.6 fps** (`150/150`f in `5.04s`, dec `8.5 ms`, NEON `7.5 ms`) | `ivahd_mpeg4vdec`, full 704x576 output |
       | MPEG-2 720p30 (`bf=2`, 150f, 5s) | `avcodec` (81 late, max `57 ms`) | **26.8 fps** (`150/150`f in `5.56s`, dec `16.7 ms`, NEON `16.8 ms`) | `ivahd_mpeg2vdec` + `ACodec` `video/mpeg2` bridge, full 1280x720 |
       | MPEG-2 1080p30 (`bf=2`, 150f, 5s) | `avcodec` (84 late, max `158 ms`) | **28.9 fps** (`150/150`f in `5.15s`, dec `20.2 ms`, NEON `17.1 ms`) | `ivahd_mpeg2vdec`, 2x NEON half-scale (`960x540`) |
+      | WMV3/VC-1 720p30 (all-I, 149f, 5s) | CPU `avcodec` | **26.6 fps** (`149/149`f in `5.57s`, dec `16.7 ms`, NEON `15.9 ms`) | `ivahd_vc1vdec` + `ACodec` `video/x-ms-wmv`/`video/wvc1` bridge, RCV v2 header patched |
+      | WMV3/VC-1 1080p30 (all-I, 149f, 5s) | CPU `avcodec` | **23.6 fps** (`149/149`f in `6.27s`, dec `34.7 ms`, NEON `18.7 ms`) | `ivahd_vc1vdec`, 2x NEON half-scale (`960x540`) |
 - **Standalone ARMv7 Android NDK test:** `test_ndk` loaded VLC 3.7.1's `lib/armeabi-v7a/libc++_shared.so` through BB10's `smart_dlopen` + Bionic `libc.so` + `libchost.so` and executed `__cxa_demangle("_ZN7android14SurfaceFlinger4initEv")` -> `"android::SurfaceFlinger::init()"` (`status=0`).
 
 ## Installing Android Apps (APKs)
@@ -169,15 +171,14 @@ You should see `Success`. (If you see `INSTALL_FAILED_OLDER_SDK`, the APK requir
 ### Optional future ideas
 1. **Test more ARMv7 NDK APKs:** Sideload and catalog additional Android 4.3-compatible ARMv7 NDK apps (retro emulators, offline readers, media players, older VLC/Kodi builds) via `/var/bb10rt/a43 pm install`.
 2. **OpenSSL 1.0.2u drop-in (if needed):** If any specific TLS 1.2 site rejects OpenSSL 1.0.1e's cipher suite list, drop in an ABI-compatible OpenSSL 1.0.2u `libssl.so`/`libcrypto.so`.
-3. **Additional Ducati codecs:** Expose MPEG-4/VC-1 hardware decode via `libdce.so.1` (only H.264/AVC is wired today; MPEG-4, VP8/VP9, HEVC, and AV1 remain on software decode).
-4. **Bluetooth SPP / A2DP audio routing:** Classic adapter control, discovery, pairing, and device queries are wired; RFCOMM/SPP data sockets (`bt_spp_open*`) and Android-initiated A2DP streaming stay stubbed (`ENOSYS`), and BLE/GATT is unavailable on PlayBook's Bluetooth 2.1+EDR TI WL1273 hardware.
+3. **Bluetooth SPP / A2DP audio routing:** Classic adapter control, discovery, pairing, and device queries are wired; RFCOMM/SPP data sockets (`bt_spp_open*`) and Android-initiated A2DP streaming stay stubbed (`ENOSYS`), and BLE/GATT is unavailable on PlayBook's Bluetooth 2.1+EDR TI WL1273 hardware.
 
 ## Files in this directory
 
 | File | Purpose |
 |---|---|
 | `build_shims.py` | Cross-compiles all 19 shims/stubs (`libbb10_compat`, `libslog2`, `libaudio_manager`, `libstagefrighthw`, `liblocation_manager`, `libbtapi`, 13 stubs) + `bb10_exec`, `test_ndk`, `android43_ctl`, `android43_host`, and `pb_grab` into `out/` (git-ignored) |
-| `src/playbook_omx_dce.c` | Clean-room Android 4.3 `libstagefrighthw.so` (`OMX.playbook.video.decoder.avc`) backed by PlayBook's OMAP4430 IVA-HD Ducati DSP (`libdce.so.1` `VIDDEC3` + `libmemmgr.so.1` 2D TILER) with H.264 SPS parsing, pipelined decode/output threads, and dual-core ARM NEON NV12-to-I420 conversion |
+| `src/playbook_omx_dce.c` | Clean-room Android 4.3 `libstagefrighthw.so` (`OMX.playbook.video.decoder.{avc,mpeg4,h263,mpeg2,vc1}`) backed by PlayBook's OMAP4430 IVA-HD Ducati DSP (`libdce.so.1` `VIDDEC3` + `libmemmgr.so.1` 2D TILER) with SPS/VOL/MPEG-2/VC-1 parsers, pipelined decode/output threads, and dual-core ARM NEON NV12-to-I420 conversion |
 | `src/playbook_location.c` | Clean-room 29-symbol `liblocation_manager.so.1` shim bridging `gps.default.so` and `libqnxlocationservice.so` to PlayBook's `/pps/services/geolocation/control` (TI WL128x GNSS) |
 | `src/playbook_bt.c` | Clean-room 99-symbol `libbtapi.so.1` shim (`listdl_*`, `btjobq_*`, classic Bluetooth 2.1+EDR adapter/discovery/pairing/remote-device bridge) over PlayBook's `/pps/services/bluetooth/` |
 | `patch_rel32.py` | Pre-resolves the 24 intra-DSO `R_ARM_REL32` relocations in 6 BB10 `.so` files into `out/patched_syslib/` |

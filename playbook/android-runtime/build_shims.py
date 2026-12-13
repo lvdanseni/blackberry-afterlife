@@ -863,16 +863,23 @@ void *eglGetProcAddress(const char *procname) {
 
 /*
  * Android 4.3 ACodec::setComponentRole() and ACodec::setupVideoDecoder() omit
- * "video/mpeg2" from kMimeToRole / GetVideoCodingTypeFromMime, returning
- * ERROR_UNSUPPORTED (-1010) even when OMX.playbook.video.decoder.mpeg2 is
- * registered in media_codecs.xml. Accept "video/mpeg2" and delegate port setup
- * through "video/mp4v-es" (which OMX.playbook.video.decoder.mpeg2 accepts
- * alongside OMX_VIDEO_CodingMPEG2).
+ * "video/mpeg2", "video/wvc1", and "video/x-ms-wmv" from kMimeToRole /
+ * GetVideoCodingTypeFromMime, returning ERROR_UNSUPPORTED (-1010) even when
+ * our Ducati OMX decoders are registered in media_codecs.xml. Accept those
+ * MIME types and delegate port setup through "video/mp4v-es" (which our
+ * mpeg2 and vc1 OMX components accept alongside their native coding formats).
  */
+static int is_playbook_bridged_video_mime(const char *mime) {
+    if (!mime) return 0;
+    return strcasecmp(mime, "video/mpeg2") == 0 ||
+           strcasecmp(mime, "video/wvc1") == 0 ||
+           strcasecmp(mime, "video/x-ms-wmv") == 0;
+}
+
 int _ZN7android6ACodec16setComponentRoleEbPKc(void *self, int isEncoder, const char *mime) {
     typedef int (*fn_t)(void *, int, const char *);
     static fn_t real_fn = NULL;
-    if (!isEncoder && mime && strcasecmp(mime, "video/mpeg2") == 0) {
+    if (!isEncoder && is_playbook_bridged_video_mime(mime)) {
         return 0;
     }
     if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "_ZN7android6ACodec16setComponentRoleEbPKc");
@@ -894,7 +901,7 @@ int _ZN7android6ACodec17setupVideoDecoderEPKcii(void *self, const char *mime, in
         if (h) real_fn = (fn_t)dlsym(h, "_ZN7android6ACodec17setupVideoDecoderEPKcii");
     }
     if (!real_fn) return -38;
-    if (mime && strcasecmp(mime, "video/mpeg2") == 0) {
+    if (is_playbook_bridged_video_mime(mime)) {
         return real_fn(self, "video/mp4v-es", width, height);
     }
     return real_fn(self, mime, width, height);
