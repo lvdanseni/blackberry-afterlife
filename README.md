@@ -15,7 +15,7 @@ BlackBerry shut down its backend services on January 4, 2022, leaving stock devi
 
 | Capability | BlackBerry 10 (Leap) | BlackBerry PlayBook |
 | --- | --- | --- |
-| **Flash & root from Linux (no Windows)** | Yes (`bb10mt` + hardened persistent AutoRoot v3) | Yes (`bb10mt` + hardened tethered root, ~15 s after reboot) |
+| **Flash & root from Linux (no Windows)** | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened persistent [AutoRoot v3](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3)) | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened tethered root by [Psyden57](https://github.com/Psyden57), ~15 s after reboot) |
 | **Dead cloud bloat removed** | 12 dead apps removed + Amazon reinstall blocked | 20 dead apps removed |
 | **Modern HTTPS web browsing** | **AL Browser** (native QNX, WPE WebKit 2.36.8, TLS 1.3 + ML-KEM, Mobile/Desktop toggle) + Fennec 68.12 | **AL / PB Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM) + upgraded stock Browser (TLS 1.2) + Android 4.3 Browser (TLS 1.2) |
 | **Android compatibility layer** | Built-in **Android 4.3** (API 18), upgraded to TLS 1.2 + ECDHE-GCM + 236 Mozilla 2026 CAs | **Ported Android 4.3** (API 18) from BB10, with ARMv7 NDK support + TLS 1.2 + 236 CAs |
@@ -31,11 +31,11 @@ We do not host or link directly to third-party APK binaries. Every app below is 
 | App | Project / License | Tested Version & Build Date | Why We Include It | Verified APK SHA-256 |
 | --- | --- | --- | --- | --- |
 | **AL Browser** | Afterlife (MIT / LGPL-2.1) | Built from [common/al-browser/](common/al-browser/) | Native QNX WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), Mobile/Desktop toggle, instant page halt & memory cleanup | *(built locally from source)* |
-| **KOReader** | KOReader (AGPL-3.0) | `v2026.07.1` (ARMv7, `2026-08-01`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) with its own modern OpenSSL stack; still targets Android 4.3 (`minSdk = 18`) | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
-| **VLC for Android** | VideoLAN (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; uses hardware video decode on both BB10 (MSM8960) and PlayBook (Ducati DSP) | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
-| **Chroma Doze** | ChromaDoze (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Clean, lightweight bedside white-noise generator with customizable spectrum; works smoothly on both BB10 and PlayBook | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
-| **Open Camera** | Open Camera (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Last Open Camera release supporting Android 4.3; adds manual exposure/ISO/focus and HDR on BB10 phones | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
-| **Fennec F-Droid** | Mozilla / F-Droid (MPL-2.0) | `68.12.0` / `689400` (`2020-08-28`) | Last Firefox-based browser compiled for Android 4.3; bundles its own NSS TLS 1.3 stack as a backup browser on BB10 | `22ae009aedbe64c528ceb16021a9c23c4f7c68269849cd5a8c7a2f20136217e4` |
+| **KOReader** | [KOReader](https://github.com/koreader/koreader) (AGPL-3.0) | `v2026.07.1` (ARMv7, `2026-08-01`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) with its own modern OpenSSL stack; still targets Android 4.3 (`minSdk = 18`) | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
+| **VLC for Android** | [VideoLAN](https://code.videolan.org/videolan/vlc-android) (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; uses hardware video decode on both BB10 (MSM8960) and PlayBook (Ducati DSP) | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
+| **Chroma Doze** | [ChromaDoze](https://github.com/pmarks-net/chromadoze) (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Clean, lightweight bedside white-noise generator with customizable spectrum; works smoothly on both BB10 and PlayBook | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
+| **Open Camera** | [Open Camera](https://sourceforge.net/projects/opencamera/) (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Last Open Camera release supporting Android 4.3; adds manual exposure/ISO/focus and HDR on BB10 phones and PlayBook | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
+| **Fennec F-Droid** | [Mozilla / F-Droid](https://f-droid.org/packages/org.mozilla.fennec_fdroid/) (MPL-2.0) | `68.12.0` / `689400` (`2020-08-28`) | Last Firefox-based browser compiled for Android 4.3; bundles its own NSS TLS 1.3 stack as a backup browser on BB10 | `22ae009aedbe64c528ceb16021a9c23c4f7c68269849cd5a8c7a2f20136217e4` |
 
 *(Optional native BB10 terminal: **Term49** provides a local QNX shell directly on BB10 phones.)*
 
@@ -74,8 +74,8 @@ To avoid repeating solved debugging work or known dead ends, read the consolidat
 
 ## Ground rules, license, and credits
 
-- **Linux only:** Never run Windows `cap.exe`. `common/al_inspect.py` splits autoloader `.exe` archives into raw `.signed` images on Linux, and open-source `bb10mt` flashes them over USB.
+- **Linux only:** Never run Windows `cap.exe`. `common/al_inspect.py` splits autoloader `.exe` archives into raw `.signed` images on Linux, and open-source [`bb10mt`](https://github.com/bb10root/bb10mt) flashes them over USB.
 - **No third-party binaries in git:** Firmware, toolkits, SDKs, and APKs are excluded via `.gitignore`.
 - **License:** Original scripts, source code, and guides are under the [MIT License](LICENSE). Patches to upstream projects keep their original licenses (`playbook/webkit/patches/` follow WebKit's LGPL-2.1/BSD licenses).
 - **Disclaimer:** Independent hobby project, not affiliated with or endorsed by BlackBerry Limited. "BlackBerry", "PlayBook", and "Leap" are trademarks used only to identify the hardware. Flashing and rooting erase device data and are done at your own risk.
-- **Credits:** `bb10mt` and AutoRoot v3 by the `bb10.root.sx` team; PlayBook root image, scripts, and GCC 9.3 toolchain by Psyden; earlier BB10 flashing research by `stanw47/Blackberry-Research`; firmware preserved by the Internet Archive community.
+- **Credits:** [`bb10mt`](https://github.com/bb10root/bb10mt) and [AutoRoot v3](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3) by the [bb10.root.sx](https://bb10.root.sx) team; PlayBook root image ([PlayBook-ROOT-patch](https://archive.org/details/PlayBook-ROOT-patch)), scripts, and [GCC 9.3 PlayBook toolchain](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) by [Psyden57](https://github.com/Psyden57); earlier BB10 flashing research by [stanw47/Blackberry-Research](https://github.com/stanw47/Blackberry-Research); [WPE WebKit](https://wpewebkit.org/) and [OpenSSL](https://github.com/openssl/openssl); firmware preserved by the [Internet Archive](https://archive.org/) community.

@@ -43,6 +43,10 @@ else
     sed "s/,0$//" /tmp/dock > /var/etc/default_dock
 fi
 cp /tmp/core.all /var/etc/default_order
+A43_APP="com.local.android43.testEAndroid43HostArmV7a001"
+if [ -d "/apps/$A43_APP" ]; then
+    echo "$A43_APP,0" >> /var/etc/default_order
+fi
 echo "uri.nav.0001,0" >> /var/etc/default_order
 echo "uri.nav.0002,0" >> /var/etc/default_order
 chmod 644 /var/etc/default_dock /var/etc/default_order
@@ -63,6 +67,9 @@ else
     cp /tmp/dock "$NAV/dock"
 fi
 cp /tmp/core.all "$NAV/core.all"
+if [ -d "/apps/$A43_APP" ]; then
+    echo "$A43_APP,0" >> "$NAV/core.all"
+fi
 echo "uri.nav.0001,0" >> "$NAV/core.all"
 echo "uri.nav.0002,0" >> "$NAV/core.all"
 cp /tmp/catstate "$NAV/catstate"
@@ -71,6 +78,7 @@ cp /tmp/catstate "$NAV/catstate"
     echo "uri.nav.0001"
     echo "uri.nav.0002"
     [ -n "$DOCK_BROWSER" ] && echo "$DOCK_BROWSER" || true
+    [ -d "/apps/$A43_APP" ] && echo "$A43_APP" || true
 } | sort -u > "$NAV/userapps"
 cp /tmp/devmode-icon-86.png "$NAV/uri.nav.0001.png"
 cp /tmp/fast-icon-86.png "$NAV/uri.nav.0002.png"

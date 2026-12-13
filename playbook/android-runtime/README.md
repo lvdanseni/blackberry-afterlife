@@ -83,7 +83,7 @@ The new app shows up immediately under **Installed Apps** in PBLauncher.
 
 ## Building from source
 
-Prerequisites: rooted PlayBook over USB (`ssh playbook`), Psyden GCC 9.3 toolchain in `../sdk/psyden-gcc9/playbook-gcc9/`, and the BB10 10.3.3 `sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native` tree extracted locally (default path expected by `patch_rel32.py`: `../analysis/bb10rt/bb10-apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/system/lib`).
+Prerequisites: rooted PlayBook over USB (`ssh playbook`), [Psyden57's GCC 9.3 toolchain](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) in `../sdk/psyden-gcc9/playbook-gcc9/`, and the BB10 10.3.3 `sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native` tree extracted locally (default path expected by `patch_rel32.py`: `../analysis/bb10rt/bb10-apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/system/lib`).
 
 ```sh
 # 1. Build all 19 QNX shims/stubs and helper binaries into out/

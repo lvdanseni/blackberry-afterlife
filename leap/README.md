@@ -104,9 +104,9 @@ Download these public prerequisites into git-ignored folders:
 
 | Prerequisite | Place in | Source | Verification |
 | --- | --- | --- | --- |
-| Stock autoloader `Z30_10.3.3.3216_STA100.exe` (3.07 GB, shared by Z30, Classic, and Leap; use your model's 10.3.3 autoloader for Z10/Q10/Passport) | `leap/firmware/` | Internet Archive (`z30-10333216-sta100`) | MD5 `497e5a918a214c09f944fb921d3c8c19` |
-| AutoRoot v3 toolkit (`v3root.zip`) | `leap/v3root/` | `bb10.root.sx` | Includes `bb10mt` and `root_v3.sh` |
-| Psyden GCC 9.3 toolchain (only needed to rebuild `tls12_unlock.so` or AL Browser) | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | `Psyden57/BB-PlayBook-gcc-9.3.0` | See [../playbook/README.md](../playbook/README.md) |
+| Stock autoloader `Z30_10.3.3.3216_STA100.exe` (3.07 GB, shared by Z30, Classic, and Leap; use your model's 10.3.3 autoloader for Z10/Q10/Passport) | `leap/firmware/` | [Internet Archive (`z30-10333216-sta100`)](https://archive.org/details/z30-10333216-sta100) | MD5 `497e5a918a214c09f944fb921d3c8c19` |
+| AutoRoot v3 toolkit (`v3root.zip`) | `leap/v3root/` | [bb10.root.sx](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3) | Includes [`bb10mt`](https://github.com/bb10root/bb10mt) and `root_v3.sh` |
+| [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain (only needed to rebuild `tls12_unlock.so` or AL Browser) | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | See [../playbook/README.md](../playbook/README.md) |
 
 High-level Linux flash & root steps (full walkthrough in [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md)):
 

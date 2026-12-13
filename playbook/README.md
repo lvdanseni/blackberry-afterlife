@@ -80,9 +80,10 @@ We do not host or link directly to third-party APK binaries. Obtain open-source 
 | App | Project / License | Version & Build Date | Why We Include It | Verified APK SHA-256 |
 | --- | --- | --- | --- | --- |
 | **AL / PB Browser** | Afterlife (MIT / LGPL-2.1) | Native QNX ([../common/al-browser/](../common/al-browser/)) | Modern WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), GPU composited, tuned for 1 GB RAM | *(built from source)* |
-| **VLC for Android** | VideoLAN (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; drives all 5 OMAP4430 Ducati hardware video codecs | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
-| **Chroma Doze** | ChromaDoze (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Bedside white-noise generator over PlayBook's stereo speakers with low RAM use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
-| **KOReader** | KOReader (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) targeting Android 4.3 | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
+| **VLC for Android** | [VideoLAN](https://code.videolan.org/videolan/vlc-android) (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; drives all 5 OMAP4430 Ducati hardware video codecs | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
+| **Chroma Doze** | [ChromaDoze](https://github.com/pmarks-net/chromadoze) (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Bedside white-noise generator over PlayBook's stereo speakers with low RAM use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
+| **KOReader** | [KOReader](https://github.com/koreader/koreader) (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) targeting Android 4.3 | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
+| **Open Camera** | [Open Camera](https://sourceforge.net/projects/opencamera/) (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Manual exposure/ISO/focus camera app; full-width landscape viewfinder on PlayBook | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
 
 ---
 
@@ -154,12 +155,12 @@ Download these public prerequisites into the git-ignored paths below:
 
 | Prerequisite | Place in | Source | Verification |
 | --- | --- | --- | --- |
-| Official `PlayBook_2.1.0.1917_R1315.signed` | `firmware/official/` | Internet Archive (`playbook-root-downgrade-1.0`) | MD5 `794ec09697a45379711cd82e01682a0c` |
-| Root image `PlayBook_2.1.0.1917_ROOT_V1.4.EXE` | `firmware/` | Internet Archive (`PlayBook-ROOT-patch`) | MD5 `1897c3fa211bcef627c5afe65b72303a` |
-| `PlayBook-root-setup-V3.py`, `BerryShell-V2.py`, `QCL.py` | `third-party/psyden/` | same item | Loaded by helper scripts |
-| `bb10mt` + `loaders.dat` | `../leap/v3root/` | `v3root.zip` from `bb10.root.sx` | PlayBook ID already mapped |
-| BlackBerry Native SDK 2.1.0 for Linux | `sdk/bbndk-2.1.0/` | Internet Archive (`native-sdk-for-blackberry-tablet`) | MD5 `933c13c934c6312a6ff45b09b790b870` |
-| Psyden GCC 9.3 toolchain | `sdk/psyden-gcc9/playbook-gcc9/` | `Psyden57/BB-PlayBook-gcc-9.3.0` | Toolchain `fe7c6fc8...dfabf`, libs `8e6f5c9d...ecf0` |
+| Official `PlayBook_2.1.0.1917_R1315.signed` | `firmware/official/` | [Internet Archive (`playbook-root-downgrade-1.0`)](https://archive.org/details/playbook-root-downgrade-1.0) | MD5 `794ec09697a45379711cd82e01682a0c` |
+| Root image `PlayBook_2.1.0.1917_ROOT_V1.4.EXE` | `firmware/` | [Psyden57](https://github.com/Psyden57) via [Internet Archive (`PlayBook-ROOT-patch`)](https://archive.org/details/PlayBook-ROOT-patch) | MD5 `1897c3fa211bcef627c5afe65b72303a` |
+| `PlayBook-root-setup-V3.py`, `BerryShell-V2.py`, `QCL.py` | `third-party/psyden/` | [Internet Archive (`PlayBook-ROOT-patch`)](https://archive.org/details/PlayBook-ROOT-patch) | Loaded by helper scripts |
+| [`bb10mt`](https://github.com/bb10root/bb10mt) + `loaders.dat` | `../leap/v3root/` | [`v3root.zip` from `bb10.root.sx`](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3) | PlayBook ID already mapped |
+| BlackBerry Native SDK 2.1.0 for Linux | `sdk/bbndk-2.1.0/` | [Internet Archive (`native-sdk-for-blackberry-tablet`)](https://archive.org/details/native-sdk-for-blackberry-tablet) | MD5 `933c13c934c6312a6ff45b09b790b870` |
+| [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain | `sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | Toolchain `fe7c6fc8...dfabf`, libs `8e6f5c9d...ecf0` |
 | BB10 10.3.3 `sys.android` package | `analysis/bb10rt/bb10-apps/` | Extracted from your own BB10 10.3.3 firmware (see [../leap/README.md](../leap/README.md)) | Required to deploy Android 4.3 |
 
 Build guides for each component:

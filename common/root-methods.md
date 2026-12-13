@@ -12,7 +12,7 @@ BB10 added a boot-time startup list, `/var/etc/autostart.conf`, and it lives on 
 
 ## PlayBook (Tablet OS 2.1): no boot hook, so break in live
 
-On the PlayBook, everything that runs at boot lives on the signed partitions, so there's no boot hook to plant root in. Psyden's script has to break in live every time:
+On the PlayBook, everything that runs at boot lives on the signed partitions, so there's no boot hook to plant root in. [Psyden57's](https://github.com/Psyden57) script ([PlayBook-ROOT-patch](https://archive.org/details/PlayBook-ROOT-patch)) has to break in live every time:
 
 1. It uses a path-traversal bug in the Development Mode web service to overwrite the Android runtime's startup script.
 2. It starts the Android runtime, which runs that script as root.
@@ -22,7 +22,7 @@ On the PlayBook, everything that runs at boot lives on the signed partitions, so
 
 ## The two roots are close relatives
 
-Both hijack the same file, the Android runtime's `start-android-core.sh`, and Psyden credits the AutoRoot team for the trick. The difference is that on the Leap, BB10's boot list runs the hijacked file automatically.
+Both hijack the same file, the Android runtime's `start-android-core.sh`, and [Psyden57](https://github.com/Psyden57) credits the [AutoRoot / bb10.root.sx](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3) team for the trick. The difference is that on the Leap, BB10's boot list runs the hijacked file automatically.
 
 ## PlayBook untethered root investigation log (tested vs. open vectors)
 
@@ -62,6 +62,6 @@ On 2026-12-13, editing `start-android-core.sh` + adding `start-android-core.sh.o
 Modifying `/base` or `ifs` inside `PlayBook_2.1.0.1917_ROOT_V1.4.0.signed` will fail PlayBook's OMAP4430 HS bootrom / `rfs_validator -c` signature checks, so any image-level untethered root must live in the unsigned **user partition (`/dev/hd3`)**, just like Psyden's V1.4 image.
 
 Vectors **not yet exhausted** (safe to audit read-only once rooted again, without touching `start-android-core.sh`):
-1. **Full `/base` root-daemon boot audit:** Read every script in `/base/scripts/` and every `RUN_LEVEL_1` / `RUN_LEVEL_2` daemon (`dhcpd`, `wpa_supplicant`, `pps`, `pim`, `ema`, `printd`, `rlogging`, `quip`, `mmsynclite`, `updater`, `bmetrics`, `syslogd`) to see if ANY process running as `uid=0` loads a config, hook script, library, or Python module from writable `/var` or `/accounts` on `/dev/hd3` at boot. If one exists, it can be planted directly into `/dev/hd3` (or baked into a custom `ROOT_V1.4` user partition via `bb10mt qnx6`).
+1. **Full `/base` root-daemon boot audit:** Read every script in `/base/scripts/` and every `RUN_LEVEL_1` / `RUN_LEVEL_2` daemon (`dhcpd`, `wpa_supplicant`, `pps`, `pim`, `ema`, `printd`, `rlogging`, `quip`, `mmsynclite`, `updater`, `bmetrics`, `syslogd`) to see if ANY process running as `uid=0` loads a config, hook script, library, or Python module from writable `/var` or `/accounts` on `/dev/hd3` at boot. If one exists, it can be planted directly into `/dev/hd3` (or baked into a custom `ROOT_V1.4` user partition via [`bb10mt`](https://github.com/bb10root/bb10mt) `qnx6`).
 2. **Untested `rfs_validator -c` behavior on PlayBook 2.1:** Confirm in `/base/scripts/` and `ifs` (read-only disassembly) whether `rfs_validator -c` actually enforces a cryptographic signature on `/base` QNX6FS on PlayBook 2.1.0.1917 or only checks integrity/flags, before ruling out a modified `/base` image forever.
 3. **Device-local CGI/loopback trigger:** Check whether a signed stock PlayBook app (such as Browser or a local HTML page) can talk to `appInstaller.cgi` or `RLogging.cgi` on `127.0.0.1` once Development Mode is turned on, turning tethered root into a PC-free browser bookmark (no cable needed, though still requiring Development Mode toggle).
