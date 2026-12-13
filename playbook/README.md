@@ -18,6 +18,8 @@ Its biggest disappointment was software support. PlayBook shipped with an early 
 
 **This repository makes good on the canceled BlackBerry 10 promise** by porting BlackBerry 10's full Android 4.3 runtime (with native ARMv7 app support and hardware-accelerated video decoding) onto the PlayBook, adding a modern TLS 1.3 web browser, updating root certificates across the device, hardening the root kit, and stripping out the dead BlackBerry services.
 
+> **Why did BlackBerry never ship this?** PlayBook 2.1 already shared the QNX 6.6 kernel and PowerVR SGX graphics family with BlackBerry 10, so BB10's Android 4.3 runtime runs cleanly on top of Tablet OS 2.1's lighter shell once Dalvik heaps are trimmed for 1 GB RAM (`48m`/`64m`). Running the *full* BlackBerry 10 OS and Android 4.3 together inside 1 GB of non-overcommit QNX RAM (BB10 phones had 2 GB) would have been genuinely tight, and once BlackBerry canceled BB10 for PlayBook in June 2013, they never funded a standalone Android 4.3 backport to Tablet OS 2.1.
+
 ---
 
 ## Stock PlayBook vs. Revived PlayBook
