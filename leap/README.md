@@ -66,13 +66,15 @@ It is a 2015 phone with a dual-core 1.5 GHz Krait CPU, 2 GB RAM, and Android 4.3
 Once you have downloaded the prerequisites below into `leap/firmware/` and `leap/v3root/`:
 
 ```sh
-# 1. Flash stock OS + radio, then build and flash patched AutoRoot v3 (auto-retries BootROM,
-#    guards device password attempts, patches Android *.cfg perms, generates unique SSH host key)
+# 1. Flash stock OS + radio, then build and flash hardened AutoRoot v3 (auto-retries BootROM,
+#    guards password attempts, patches Android *.cfg perms, bakes hardened btool/install.sh/USB SSH,
+#    and generates a unique SSH host key)
 leap/scripts/flash-bb10.sh --all --pubkey ~/.ssh/bb10_leap.pub
 
-# 2. One-command post-flash setup (hardening, Android + native 2026 CAs, TLS 1.2 shim,
-#    debloat 12 dead apps + Amazon block, clock/TZ sync, optional AL Browser / APKs / layout)
-leap/scripts/setup-bb10.sh --with-al-browser --apply-layout bb10 [vlc.apk koreader.apk opencamera.apk chromadoze.apk]
+# 2. One-command post-flash setup (--wait polls for USB SSH automatically after first boot;
+#    runs hardening, Android + native 2026 CAs, TLS 1.2 shim, debloat 12 dead apps + Amazon block,
+#    clock/TZ sync, optional AL Browser / APKs / Home Screen layout + 1-tap Dev Mode shortcut)
+leap/scripts/setup-bb10.sh --wait --with-al-browser --apply-layout bb10 [vlc.apk koreader.apk opencamera.apk chromadoze.apk]
 ```
 
 Or run the base setup and optional components step by step:
@@ -135,5 +137,5 @@ High-level Linux flash & root steps (full walkthrough in [notes/flashing-bb10-fr
 | [scripts/sync-cacerts.sh](scripts/sync-cacerts.sh), [src/tls12_unlock.c](src/tls12_unlock.c), [scripts/deploy-tls12.sh](scripts/deploy-tls12.sh) | Android 4.3 + native BB10 OpenSSL Mozilla 2026 CA store + clean-room TLS 1.2 & ECDHE-GCM shim |
 | [scripts/debloat-dead-apps.sh](scripts/debloat-dead-apps.sh) | Uninstalls 12 dead cloud apps via `__upd` and blocks Amazon reinstall |
 | [scripts/install-apk.sh](scripts/install-apk.sh) | Headless CLI `.apk` installer via BB10 `upd` (`action::install_apk`) with automatic `AndroidManifest.xml` / `resources.arsc` parsing and BB10 hardware permission mapping |
-| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the saved 20+8 Home Screen layout (resolving `/apps/<pkg>.*` across install methods) and reboots cleanly |
+| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the saved 20+9 Home Screen layout (resolving `/apps/<pkg>.*` across install methods), adds a native 1-tap `settings://devmode` **Dev Mode** shortcut, and reboots cleanly |
 | [scripts/check-health.sh](scripts/check-health.sh) | Read-only pass/skip/warn verification (non-zero exit on warnings) of clock, `getroot`, USB SSH, hardening, dead daemons, Amazon block, Android + native CAs, TLS 1.2 shim, and optional AL Browser |

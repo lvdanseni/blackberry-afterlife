@@ -6,6 +6,8 @@
 #   - Auto-splits the stock autoloader .exe into leap/firmware/stock/
 #   - Ensures bb10mt has libfuse.so.2 and Leap hardware ID 06002e0a=LDR_29
 #   - Applies leap/autoroot-v3-patch.txt.diff (Android *.cfg 0644 + SSH keys)
+#   - Bakes hardened install.sh, btool, sshd-usb*.sh, and USB-only sshd_config into
+#     the AutoRoot image so first boot comes up hardened without stock 30s timeouts
 #   - Replaces v3root's public SSH host key with a unique PEM RSA-2048 host key
 #     and refuses to ship the toolkit author's authorized_keys2
 #   - Auto-retries BootROM detection and guards against wrong device passwords
@@ -43,7 +45,7 @@ PUBKEY_EXPLICIT=0
 REBUILD=0
 
 usage() {
-    sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -139,7 +141,19 @@ ensure_split() {
 
 prepare_autoroot() {
     local ssh_dir="$V3ROOT/patchdata/var/etc/ssh"
-    mkdir -p "$ssh_dir"
+    local rd_dir="$V3ROOT/patchdata/var/rootdata"
+    local btool_dir="$V3ROOT/patchdata/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/system/xbin"
+    local stock_bk="$V3ROOT/.stock-backup"
+    mkdir -p "$ssh_dir" "$rd_dir" "$btool_dir"
+
+    # Preserve stock v3root scripts once before baking hardened versions
+    if [ ! -d "$stock_bk" ]; then
+        mkdir -p "$stock_bk"
+        cp -p "$V3ROOT/patch.txt" "$stock_bk/patch.txt" 2>/dev/null || true
+        cp -p "$rd_dir/install.sh" "$stock_bk/install.sh" 2>/dev/null || true
+        cp -p "$btool_dir/btool" "$stock_bk/btool" 2>/dev/null || true
+        cp -p "$ssh_dir/sshd_config" "$stock_bk/sshd_config" 2>/dev/null || true
+    fi
 
     # 1. Ensure autoroot-v3-patch.txt.diff is applied (Android *.cfg 0644 + SSH key copy)
     if ! grep -q 'chmod 644 "/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/init.cfg"' "$V3ROOT/patch.txt"; then
@@ -147,7 +161,37 @@ prepare_autoroot() {
         patch -d "$V3ROOT" -p1 < "$LEAP_ROOT/autoroot-v3-patch.txt.diff"
     fi
 
-    # 2. Ensure user's own SSH public key is staged (never ship the toolkit author's key)
+    # 2. Bake hardened install.sh, btool, USB-only sshd helpers, and sshd_config into patchdata/
+    cp "$SCRIPT_DIR/install.sh" "$rd_dir/install.sh"
+    cp "$SCRIPT_DIR/btool" "$btool_dir/btool"
+    cp "$SCRIPT_DIR/sshd-usb.sh" "$rd_dir/sshd-usb.sh"
+    cp "$SCRIPT_DIR/sshd-usb-down.sh" "$rd_dir/sshd-usb-down.sh"
+    cp "$SCRIPT_DIR/sshd_config" "$ssh_dir/sshd_config"
+    chmod 755 "$rd_dir/install.sh" "$btool_dir/btool" "$rd_dir/sshd-usb.sh" "$rd_dir/sshd-usb-down.sh"
+    chmod 644 "$ssh_dir/sshd_config"
+
+    if ! grep -q 'sshd-usb\.sh' "$V3ROOT/patch.txt"; then
+        echo "Adding hardened sshd-usb helpers and tightened perms to $V3ROOT/patch.txt..."
+        cat <<'EOF' >> "$V3ROOT/patch.txt"
+
+# --- Afterlife hardening (USB-only sshd helpers + tightened root-executed perms) ---
+push "patchdata/var/rootdata/sshd-usb.sh" "/var/rootdata/sshd-usb.sh"
+push "patchdata/var/rootdata/sshd-usb-down.sh" "/var/rootdata/sshd-usb-down.sh"
+chown 0:0 "/var/rootdata/sshd-usb.sh"
+chown 0:0 "/var/rootdata/sshd-usb-down.sh"
+chmod 755 "/var/rootdata"
+chmod 755 "/var/rootdata/install.sh"
+chmod 755 "/var/rootdata/launcher_patcher"
+chmod 755 "/var/rootdata/sshd-usb.sh"
+chmod 755 "/var/rootdata/sshd-usb-down.sh"
+chmod 755 "/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/system/bin/r"
+chmod 755 "/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/system/xbin/btool"
+chmod 644 "/var/etc/autostart.conf"
+chmod 644 "/var/etc/system/config/sud.cfg"
+EOF
+    fi
+
+    # 3. Ensure user's own SSH public key is staged (never ship the toolkit author's key)
     if [ "$PUBKEY_EXPLICIT" -eq 1 ]; then
         if [ ! -f "$PUBKEY" ]; then
             echo "ERROR: SSH public key not found: $PUBKEY" >&2
@@ -170,7 +214,7 @@ prepare_autoroot() {
     fi
     chmod 644 "$ssh_dir/authorized_keys2"
 
-    # 3. Ensure a unique PEM RSA-2048 host key (QNX OpenSSH 6.2 requires PEM format)
+    # 4. Ensure a unique PEM RSA-2048 host key (QNX OpenSSH 6.2 requires PEM format)
     if [ ! -f "$ssh_dir/ssh_host_rsa_key" ] || [ "$(sha256sum "$ssh_dir/ssh_host_rsa_key" | awk '{print $1}')" = "$STOCK_HOST_SHA" ]; then
         echo "Generating a unique PEM RSA-2048 SSH host key for the device..."
         rm -f "$ssh_dir/ssh_host_rsa_key" "$ssh_dir/ssh_host_rsa_key.pub"
@@ -195,6 +239,10 @@ build_autoroot() {
     ufs="$(find "$work_dir" -maxdepth 1 -name "*.ufs" | head -n 1)"
     if [ -z "$ufs" ] || [ "$(grep -c -a -F 'autorun::0' "$ufs" || true)" -lt 1 ]; then
         echo "ERROR: autorun::0 flag not found in built UFS ($ufs); aborting." >&2
+        exit 1
+    fi
+    if [ "$(grep -c -a -F 'sshd-usb.sh' "$ufs" || true)" -lt 1 ]; then
+        echo "ERROR: hardened sshd-usb.sh not found in built UFS ($ufs); aborting." >&2
         exit 1
     fi
     built="$(find "$work_dir" -maxdepth 1 -name "*.0.unsigned" | head -n 1)"
@@ -270,6 +318,9 @@ if [ "$MODE" = "check" ]; then
         && echo "patch.txt:  patched (Android *.cfg 0644)" || echo "patch.txt:  unpatched (will patch on build)"
     grep -qi "^06002e0a=" "$V3ROOT/bb10mt.ini" \
         && echo "bb10mt.ini: Leap ID 06002e0a present" || echo "bb10mt.ini: Leap ID missing"
+    grep -q 'sshd-usb\.sh' "$V3ROOT/patch.txt" \
+        && echo "hardening:  baked into patch.txt (install.sh, btool, sshd-usb, 755/644)" \
+        || echo "hardening:  not yet baked (will bake on build)"
     exit 0
 fi
 

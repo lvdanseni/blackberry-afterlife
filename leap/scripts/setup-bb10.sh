@@ -14,7 +14,9 @@
 #   leap/scripts/setup-bb10.sh [options] [ssh-host] [app1.apk app2.apk ...]
 #
 # Options:
+#   --wait [SECONDS]    Wait up to SECONDS (default 300) for SSH to come up after flash
 #   --with-al-browser   Also build/deploy AL Browser (common/al-browser/deploy.sh)
+#   --reinstall-apks    Pass --reinstall to install-apk.sh when an APK is already installed
 #   --apply-layout      Apply leap/layout/core.personal at the end (triggers clean reboot)
 #   --skip-debloat      Keep dead BlackBerry/Amazon apps
 #   --skip-prefs        Do not seed Android compat-tip / VLC first-run preferences
@@ -28,7 +30,9 @@ REPO_ROOT="$(cd "$LEAP_ROOT/.." && pwd)"
 
 HOST="bb10"
 HOST_SET=0
+WAIT_SECS=0
 WITH_AL_BROWSER=0
+REINSTALL_APKS=0
 APPLY_LAYOUT=0
 SKIP_DEBLOAT=0
 SKIP_PREFS=0
@@ -36,13 +40,26 @@ SKIP_HEALTH=0
 APKS=()
 
 usage() {
-    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
     case "$1" in
+        --wait)
+            if [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]]; then
+                WAIT_SECS="$2"
+                shift 2
+            else
+                WAIT_SECS=300
+                shift
+            fi
+            ;;
         --with-al-browser)
             WITH_AL_BROWSER=1
+            shift
+            ;;
+        --reinstall-apks)
+            REINSTALL_APKS=1
             shift
             ;;
         --apply-layout)
@@ -91,6 +108,22 @@ done
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
 
 echo "=== 0. Verifying USB SSH connectivity to $HOST ==="
+if [ "$WAIT_SECS" -gt 0 ]; then
+    echo "Waiting up to ${WAIT_SECS}s for USB root SSH on $HOST..."
+    waited=0
+    while [ "$waited" -lt "$WAIT_SECS" ]; do
+        if timeout 8 ssh "${SSH_OPTS[@]}" "$HOST" 'true' 2>/dev/null; then
+            echo "SSH ready after ${waited}s."
+            break
+        fi
+        sleep 5
+        waited=$((waited + 5))
+    done
+    if [ "$waited" -ge "$WAIT_SECS" ]; then
+        echo "ERROR: Timed out after ${WAIT_SECS}s waiting for SSH on $HOST." >&2
+        exit 1
+    fi
+fi
 timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'echo "Connected: $(pidin info | sed -n 2p)"'
 
 echo ""
@@ -127,7 +160,9 @@ fi
 if [ "${#APKS[@]}" -gt 0 ]; then
     echo ""
     echo "=== 7. Installing ${#APKS[@]} Android APK(s) ==="
-    "$SCRIPT_DIR/install-apk.sh" --host "$HOST" "${APKS[@]}"
+    APK_FLAGS=(--host "$HOST")
+    [ "$REINSTALL_APKS" -eq 1 ] && APK_FLAGS+=(--reinstall)
+    "$SCRIPT_DIR/install-apk.sh" "${APK_FLAGS[@]}" "${APKS[@]}"
 fi
 
 if [ "$SKIP_PREFS" -eq 0 ]; then
@@ -178,7 +213,15 @@ rm -f '${QNX_DB_REMOTE}.new'
     fi
 
     VLC_DIR="/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/data/org.videolan.vlc"
-    timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "
+    timeout 40 ssh "${SSH_OPTS[@]}" "$HOST" "
+if ls -d /apps/org.videolan.vlc.* >/dev/null 2>&1; then
+    # Wait up to 25s for Android background dexopt/PackageManager to create VLC's data dir
+    w=0
+    while [ \$w -lt 25 ] && [ ! -d '$VLC_DIR' ]; do
+        sleep 1
+        w=\$((w + 1))
+    done
+fi
 if [ -d '$VLC_DIR' ] && [ ! -f '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' ]; then
     VLC_OWN=\$(ls -ldn '$VLC_DIR' | awk '{print \$3 \":\" \$4}')
     mkdir -p '$VLC_DIR/shared_prefs'
@@ -193,6 +236,8 @@ EOF
     chmod 771 '$VLC_DIR/shared_prefs' 2>/dev/null || true
     chmod 660 '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' 2>/dev/null || true
     echo '  Seeded VLC onboarding_done preference.'
+elif [ -f '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' ]; then
+    echo '  [OK] VLC preferences already present.'
 fi
 "
 fi

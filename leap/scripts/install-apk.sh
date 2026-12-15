@@ -9,8 +9,13 @@
 # etc. to BB10 Entry-Point-User-Actions).
 #
 # Usage:
-#   leap/scripts/install-apk.sh [--host HOST] [--inspect] <app1.apk> [app2.apk ...]
+#   leap/scripts/install-apk.sh [--host HOST] [--reinstall] [--inspect] <app1.apk> [app2.apk ...]
 #   leap/scripts/install-apk.sh <apk> <package_name> <main_activity> <display_name> [host]
+#
+# Options:
+#   --host HOST   Target SSH host (default: bb10)
+#   --reinstall   Uninstall any existing package with the same name first, then reinstall
+#   --inspect     Parse manifest, icons, and BB10 permissions locally without touching the phone
 #
 # Examples:
 #   leap/scripts/install-apk.sh leap/apks/net.sourceforge.opencamera_90.apk
@@ -20,13 +25,14 @@ set -euo pipefail
 
 HOST="bb10"
 INSPECT=0
+REINSTALL=0
 OVERRIDE_PKG=""
 OVERRIDE_ACT=""
 OVERRIDE_NAME=""
 APKS=()
 
 usage() {
-    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 # Detect legacy 4- or 5-argument positional syntax:
@@ -46,6 +52,10 @@ else
                 ;;
             --inspect|--dry-run)
                 INSPECT=1
+                shift
+                ;;
+            --reinstall)
+                REINSTALL=1
                 shift
                 ;;
             -h|--help)
@@ -494,6 +504,46 @@ PYEOF
 
     if [ "$INSPECT" -eq 1 ]; then
         return 0
+    fi
+
+    # Check if already installed (skip by default; cleanly uninstall first if --reinstall)
+    local existing
+    existing=$(timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "ls -d /apps/${pkg}.* 2>/dev/null | sed -n '1p'" || true)
+    if [ -n "$existing" ]; then
+        if [ "$REINSTALL" -eq 0 ]; then
+            echo "[SKIP] $pkg already installed ($existing); pass --reinstall to replace."
+            return 0
+        fi
+        echo "=== Reinstalling $pkg: uninstalling existing $existing first ==="
+        timeout 90 ssh "${SSH_OPTS[@]}" "$HOST" "
+set -e
+apid=\$(awk -F': ' '/^Package-Id:/ {gsub(/\r/, \"\", \$2); print \$2; exit}' '${existing}/META-INF/MANIFEST.MF')
+if [ -n \"\$apid\" ]; then
+    __upd << EOF
+JOB=/pps/system/installer/upd/current/job.uninst_${pkg}
+rm -f \"\\\$JOB\"
+print \"action::uninstall\npackage_id::\${apid}\n\" > \"\\\$JOB\"
+EOF
+    _w=0
+    while [ \$_w -lt 3 ]; do
+        pidin -F '%a %A' 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q . && break
+        sleep 1; _w=\$((_w + 1))
+    done
+    if ! pidin -F '%a %A' 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q .; then
+        cd / && on -d /base/usr/sbin/sud.sh </dev/null >/dev/null 2>&1
+    fi
+    __upd << EOF
+JOB=/pps/system/installer/upd/current/job.uninst_${pkg}
+i=0
+while [ \"\\\$i\" -lt 45 ]; do
+    grep -q \"^result::\" \"\\\$JOB\" 2>/dev/null && break
+    sleep 1; i=\\\$((i+1))
+done
+grep -E \"^result::\" \"\\\$JOB\" 2>/dev/null || true
+rm -f \"\\\$JOB\"
+EOF
+fi
+"
     fi
 
     echo "=== Streaming $pkg wrapper to $HOST:/var/android/$pkg ==="

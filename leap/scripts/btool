@@ -87,9 +87,11 @@ cat /tmp/launcher_patcher.log
 # --- USB-only SSH via ifwatchd ---
 if [ -e "${RD}/use.sshd" ]; then
     # Only write usbdnet_ipaddr if not already set (avoids forcing USB re-enumeration)
+    usbd_changed=0
     if ! grep -q '^usbdnet_ipaddr::169\.254\.0\.1$' /pps/services/usbd/settings 2>/dev/null; then
         log "Setting usbdnet_ipaddr::169.254.0.1"
         print -r -- "usbdnet_ipaddr::169.254.0.1" >> /pps/services/usbd/settings
+        usbd_changed=1
     fi
 
     # Stop any previous sshd-usb ifwatchd instance (never touch system dtm-up.sh ifwatchd)
@@ -100,8 +102,12 @@ if [ -e "${RD}/use.sshd" ]; then
     if [ -x "${RD}/sshd-usb.sh" ] && [ -x "${RD}/sshd-usb-down.sh" ]; then
         log "Starting ifwatchd for USB-only sshd (rndis0 ecm0 ncm0)..."
         on -d /base/sbin/ifwatchd -q -u "${RD}/sshd-usb.sh" -d "${RD}/sshd-usb-down.sh" -D "${RD}/sshd-usb-down.sh" rndis0 ecm0 ncm0
-        # Also run once directly in case 169.254.0.1 is already up
+        # Also run directly (and retry after USB re-enumeration if usbdnet_ipaddr just changed)
         "${RD}/sshd-usb.sh"
+        if [ "$usbd_changed" -eq 1 ]; then
+            sleep 3
+            "${RD}/sshd-usb.sh"
+        fi
     else
         # Fallback if helper scripts are not installed
         if ! pidin -F "%A" 2>/dev/null | grep -qx "/usr/sbin/sshd"; then
