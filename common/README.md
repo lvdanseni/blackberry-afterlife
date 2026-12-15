@@ -5,6 +5,7 @@ Tools, source code, and documentation shared by all **BlackBerry 10** devices (L
 | Path | Purpose |
 | --- | --- |
 | [al-browser/](al-browser/README.md) | **AL Browser** (Afterlife Browser): shared WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM) native QNX browser with dynamic display scaling, Mobile/Desktop toggle, instant page halt/jettison, `build.sh`, and `deploy.sh` |
+| [scripts/bb10mt_pw_guard.py](scripts/bb10mt_pw_guard.py) | PTY wrapper for `bb10mt` that answers BootROM password prompts automatically and aborts immediately if the device attempts counter ever drops |
 | [scripts/sync-time.sh](scripts/sync-time.sh) | Syncs clock and timezone from Linux to any rooted BB10 phone (IANA zoneinfo) or PlayBook (POSIX TZ + `/sbin/rtc`) over SSH |
 | [scripts/sync_cacerts.py](scripts/sync_cacerts.py) | Converts a Linux PEM CA bundle (`/etc/ssl/certs/ca-certificates.crt`) into Android 4.3 / BB10 hashed `.0` CA files (both SHA-1 `-subject_hash` and MD5 `-subject_hash_old`) |
 | [al_inspect.py](al_inspect.py) | Read-only splitter for BlackBerry autoloader `.exe` files: finds the end of the Windows `cap.exe` stub and writes out each `.signed` payload (`python3 common/al_inspect.py <autoloader.exe> <out-dir>`) |
@@ -13,10 +14,9 @@ Tools, source code, and documentation shared by all **BlackBerry 10** devices (L
 
 ## Catching the bootloader (both device families)
 
-`bb10mt` must be listening before the device's bootrom appears, because the bootrom only waits a few seconds:
+Start the flash script (`leap/scripts/flash-bb10.sh` or `playbook/scripts/flash-playbook.sh`) first:
 
-1. Start the `bb10mt` command (`info` or `flash`).
-2. Unplug the device and power it off fully.
-3. Plug it back in while it is off. It appears as USB `0fca:0001` and `bb10mt` connects.
+- If the device is already powered on and connected over USB (not in BB10 mass-storage mode `0fca:8014`), `bb10mt` can reboot it into BootROM automatically without unplugging.
+- Otherwise, use the **listener-first** fallback: with `bb10mt` waiting, unplug the device, power it completely off, and plug it back in while it is off. It appears briefly as USB `0fca:0001` and `bb10mt` connects.
 
 Both PlayBook (`06001a06`) and Leap (`06002e0a`, merged in `bb10mt` commit `d45b66b`) are supported in upstream `bb10mt` (which also added OS-to-bootrom reboot in commit `6d130b9`). Older `v3root.zip` binaries only need `06002e0a=LDR_29` added to `bb10mt.ini`.

@@ -19,8 +19,19 @@ def main():
     pid, fd = pty.fork()
     if pid == 0:
         os.execvp(sys.argv[2], sys.argv[2:])
+
+    def _forward_signal(signum, _frame):
+        try:
+            os.kill(pid, signum)
+        except ProcessLookupError:
+            pass
+
+    signal.signal(signal.SIGINT, _forward_signal)
+    signal.signal(signal.SIGTERM, _forward_signal)
+
     buf = b""
     first = None
+    aborted = False
     while True:
         try:
             r, _, _ = select.select([fd], [], [], 1)
@@ -44,14 +55,26 @@ def main():
                     f"\n!!! attempts dropped {first}->{left}: wrong password, aborting\n".encode()
                 )
                 log.flush()
-                os.kill(pid, signal.SIGTERM)
+                aborted = True
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
                 break
             os.write(fd, pw)
             buf = buf[m.end() :]
+    try:
+        os.close(fd)
+    except OSError:
+        pass
     _, status = os.waitpid(pid, 0)
-    log.write(f"\nEXIT {status}\n".encode())
+    exit_code = os.waitstatus_to_exitcode(status)
+    if aborted and exit_code == 0:
+        exit_code = 1
+    log.write(f"\nEXIT {exit_code}\n".encode())
     log.flush()
     log.close()
+    sys.exit(exit_code if exit_code >= 0 else 128 + (-exit_code))
 
 
 if __name__ == "__main__":

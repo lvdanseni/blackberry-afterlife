@@ -28,7 +28,7 @@ Its biggest disappointment was software support. PlayBook shipped with an early 
 | --- | --- | --- |
 | **Android runtime** | Android 2.3.3 (API 10), pure-Java only | **Android 4.3 (API 18)** ported from BB10, with **ARMv7 native NDK** support |
 | **Android apps** | No VLC, no modern media/NDK apps | Runs compatible APKs including **VLC 3.7.1** (2026), **Chroma Doze 4.4** (2025), **KOReader v2026.07.1** (2026), and **Open Camera 1.53.1** |
-| **Web browsing & TLS** | 2012 Browser stuck on TLS 1.0 / expired CAs | **3 working browsers:** **AL / PB Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM), upgraded stock Browser (TLS 1.2 + 201 CAs), and Android 4.3 Browser (TLS 1.2 + ECDHE-GCM + 236 CAs) |
+| **Web browsing & TLS** | 2012 Browser stuck on TLS 1.0 / expired CAs | **3 working browsers:** **AL Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM), upgraded stock Browser (TLS 1.2 + 236 CAs), and Android 4.3 Browser (TLS 1.2 + ECDHE-GCM + 236 CAs) |
 | **Hardware video playback** | Stock player only | **5 hardware codecs** in VLC via OMAP4430 Ducati DSP (H.264, MPEG-4, H.263, MPEG-2, WMV3/VC-1 up to 720p/1080p) + 360p SW decode for VP8/VP9/HEVC/AV1 |
 | **Hardware in Android 4.3** | Limited | Physical touch, PlayBook virtual keyboard, 48 kHz audio + Sound Recorder, Wi-Fi, 5 MP front/rear Camera, GPS, Bluetooth 2.1+EDR |
 | **Dead BlackBerry bloat** | 20 broken cloud apps (App World, Bridge, Weather...) | Removed cleanly (keeping `sys.bbbridge` needed by the stock Browser) |
@@ -52,7 +52,7 @@ Ported from BlackBerry 10.3.3 using clean-room QNX compatibility shims, Android 
 You have three working ways to browse the modern HTTPS web on the PlayBook:
 
 1. **AL Browser / PB Browser (recommended):** Our standalone **WPE WebKit 2.36.8** port with ARMv7 JIT, **OpenSSL 3.5.0 (TLS 1.3 + post-quantum ML-KEM)**, HTTP/2, CSS Grid/Flexbox/SVG/WebP, 60 fps SGX 540 GPU compositing, momentum touch scrolling, and virtual keyboard input. The unified codebase in [../common/al-browser/](../common/al-browser/) adds a Mobile/Desktop toggle and instant page halt/cache cleanup for both PlayBook and BB10. Full engine build guide: [PB-BROWSER-BUILD-GUIDE.md](PB-BROWSER-BUILD-GUIDE.md).
-2. **Upgraded stock PlayBook Browser:** Drop-in **OpenSSL 1.0.2u** build unlocking TLS 1.2 plus **201 combined stock + Mozilla root CAs** persisted on `/var`, re-applied automatically on re-root.
+2. **Upgraded stock PlayBook Browser:** Drop-in **OpenSSL 1.0.2u** build unlocking TLS 1.2 plus **236 combined stock + Mozilla root CAs** persisted on `/var`, re-applied automatically on re-root.
 3. **Android 4.3 Browser:** Unlocked to **TLS 1.2 + ECDHE-GCM** with **236 2026 Mozilla root CAs** and a PowerVR SGX 540 WebView fence fix so pages render without stalling.
 
 ### 3. Hardware-accelerated video playback in VLC 3.7.1
@@ -133,13 +133,26 @@ playbook/scripts/restore-layout.sh playbook && playbook/scripts/check-health.sh 
 
 Full step-by-step flashing and initial rooting background is in [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md).
 
-### 2. Re-rooting after a reboot (tethered, ~15 seconds)
+### Approximate timing (measured on hardware)
+
+| Stage | Approx. Time | Notes |
+| --- | --- | --- |
+| Flash `ROOT V1.4` (`flash-playbook.sh`) | **~7 min** | Measured `7m 1s` hands-free over USB (`1.15 GB`) |
+| Boot to Home Screen + enable Dev Mode | **~1-2 min** | Manual step: toggle Dev Mode ON and set password |
+| Base restore (`setup-playbook.sh` only) | **~1.5-2 min** | Root, harden, 20 dead apps, OpenSSL 1.0.2u + 236 CAs, clock sync (add ~3-5 min first time if building OpenSSL from source) |
+| Optional: AL Browser (`--with-al-browser`) | **~1.5 min** | Streams ~85 MB runtime to `/var/albrowser` + installs `.bar` |
+| Optional: Android 4.3 + 4 APKs (`--with-android43`) | **~5 min** | Includes ~90 s first-boot `dalvik-cache` build + VLC/KOReader/Open Camera/Chroma Doze |
+| Optional: Home Screen layout + health check (`--apply-layout`) | **~20 s** | Restarts launcher cleanly and verifies 21 checks |
+| **Total: fresh flash -> full restore (all options + 4 APKs)** | **~16-18 min** | `~7 min` flash + `~1-2 min` Dev Mode + `~8.5 min` one-command `setup-playbook.sh` |
+| **Subsequent tethered re-root after reboot** | **~15-20 s** | Tap the **Dev Mode** Home Screen shortcut, then run `PlayBook-root-setup-V3.py` |
+
+### 2. Re-rooting after a reboot (tethered, ~15-20 seconds)
 Root on Tablet OS 2.1 is **tethered**: rebooting resets RAM overlays and turns Development Mode off. Stock `launcher-secure` verifies `sys.android`'s `MANIFEST.MF` on first launch after a cold boot and blocks all unsigned `.bar` apps, so neither a standalone "Root" app nor a persistent `start-android-core.sh` edit can run before tethered re-root. After a reboot:
 
-1. On the tablet, turn **Development Mode** back on (*Settings -> Security -> Development Mode*) and plug in USB.
+1. On the tablet, turn **Development Mode** back on (tap the **Dev Mode** shortcut or *Settings -> Security -> Development Mode*) and plug in USB.
 2. From Linux, run the root script once:
    ```sh
-   python3 third-party/psyden/PlayBook-root-setup-V3.py --ip 169.254.0.1 --password <device-password>
+   python3 playbook/third-party/psyden/PlayBook-root-setup-V3.py --ip 169.254.0.1 --password <device-password>
    ```
 
 With [root-kit-hardening.diff](root-kit-hardening.diff) applied, that single command restores key-only root SSH, applies the OpenSSL 1.0.2u TLS 1.2 upgrade for the stock Browser, reloads patched `launcher-secure`, stops unused PlayBook daemons (`ema`, `printd`, `ebm`, `pim`), and starts `android43_ctl` (with one-tap Android 4.3 launch, single-app RAM reclaim, and clean power-off handling).
@@ -173,13 +186,13 @@ Download these public prerequisites into the git-ignored paths below:
 
 | Prerequisite | Place in | Source | Verification |
 | --- | --- | --- | --- |
-| Official `PlayBook_2.1.0.1917_R1315.signed` | `firmware/official/` | [Internet Archive (`playbook-root-downgrade-1.0`)](https://archive.org/details/playbook-root-downgrade-1.0) | MD5 `794ec09697a45379711cd82e01682a0c` |
-| Root image `PlayBook_2.1.0.1917_ROOT_V1.4.EXE` | `firmware/` | [Psyden57](https://github.com/Psyden57) via [Internet Archive (`PlayBook-ROOT-patch`)](https://archive.org/details/PlayBook-ROOT-patch) | MD5 `1897c3fa211bcef627c5afe65b72303a` |
-| `PlayBook-root-setup-V3.py`, `BerryShell-V2.py`, `QCL.py` | `third-party/psyden/` | [Internet Archive (`PlayBook-ROOT-patch`)](https://archive.org/details/PlayBook-ROOT-patch) | Loaded by helper scripts |
-| [`bb10mt`](https://github.com/bb10root/bb10mt) + `loaders.dat` | `../leap/v3root/` | [`v3root.zip` from `bb10.root.sx`](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3) | PlayBook ID already mapped |
-| BlackBerry Native SDK 2.1.0 for Linux | `sdk/bbndk-2.1.0/` | [Internet Archive (`native-sdk-for-blackberry-tablet`)](https://archive.org/details/native-sdk-for-blackberry-tablet) | MD5 `933c13c934c6312a6ff45b09b790b870` |
-| [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain | `sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | Toolchain `fe7c6fc8...dfabf`, libs `8e6f5c9d...ecf0` |
-| BB10 10.3.3 `sys.android` package | `analysis/bb10rt/bb10-apps/` | Extracted from your own BB10 10.3.3 firmware (see [../leap/README.md](../leap/README.md)) | Required to deploy Android 4.3 |
+| Official `PlayBook_2.1.0.1917_R1315.signed` | `playbook/firmware/official/` | [Internet Archive (`playbook-root-downgrade-1.0`)](https://archive.org/details/playbook-root-downgrade-1.0) | MD5 `794ec09697a45379711cd82e01682a0c` |
+| Root image `PlayBook_2.1.0.1917_ROOT_V1.4.EXE` | `playbook/firmware/` | [Psyden57](https://github.com/Psyden57) via [Internet Archive (`PlayBook-ROOT-patch`)](https://archive.org/details/PlayBook-ROOT-patch) | MD5 `1897c3fa211bcef627c5afe65b72303a` |
+| `PlayBook-root-setup-V3.py`, `BerryShell-V2.py`, `QCL.py` | `playbook/third-party/psyden/` | [Internet Archive (`PlayBook-ROOT-patch`)](https://archive.org/details/PlayBook-ROOT-patch) | Loaded by helper scripts |
+| [`bb10mt`](https://github.com/bb10root/bb10mt) + `loaders.dat` | `leap/v3root/` | [`v3root.zip` from `bb10.root.sx`](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3) | PlayBook ID already mapped |
+| BlackBerry Native SDK 2.1.0 for Linux | `playbook/sdk/bbndk-2.1.0/` | [Internet Archive (`native-sdk-for-blackberry-tablet`)](https://archive.org/details/native-sdk-for-blackberry-tablet) | MD5 `933c13c934c6312a6ff45b09b790b870` |
+| [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | Toolchain `fe7c6fc8...dfabf`, libs `8e6f5c9d...ecf0` |
+| BB10 10.3.3 `sys.android` package | `playbook/analysis/bb10rt/bb10-apps/` | Extracted from your own BB10 10.3.3 firmware (see [../leap/README.md](../leap/README.md)) | Required to deploy Android 4.3 |
 
 Build guides for each component:
 

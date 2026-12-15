@@ -230,7 +230,7 @@ build_autoroot() {
         echo "Using existing AutoRoot image: $ROOTED_OS (pass --rebuild to regenerate)"
         return 0
     fi
-    echo "=== Building patched AutoRoot v3 image (takes ~2-4 minutes locally) ==="
+    echo "=== Building patched AutoRoot v3 image (takes ~30s-2 min locally) ==="
     local work_dir
     work_dir="$(mktemp -d "$V3ROOT/work-XXXXXX")"
     trap 'rm -rf "$work_dir"' RETURN
@@ -266,27 +266,31 @@ prompt_password() {
 flash_images() {
     local label="$1"
     local img_arg="$2"
-    local log
+    local eta="${3:-~3-5 minutes}"
+    local log wpid=""
     log="$(mktemp /tmp/bb10-flash-XXXXXX.log)"
-    trap 'rm -f "$log"' RETURN
+    trap '[ -n "${wpid:-}" ] && kill "$wpid" 2>/dev/null || true; rm -f "$log"' RETURN INT TERM
 
     echo ""
     echo "=== BB10 Flash Listener: $label ==="
     echo "Images: $img_arg"
     echo ""
+    echo "If the phone is already on and connected over USB (not in mass-storage mode),"
+    echo "bb10mt may reboot it into BootROM automatically. Otherwise:"
     echo "1. Unplug the USB cable from the BlackBerry 10 phone."
     echo "2. Power the phone completely off (hold Power 10-15s if needed)."
     echo "3. Plug the USB cable back in while the phone is off (tap Power if needed)."
     echo ""
-    echo "Waiting for BootROM (green LED when flashing starts, ~5 minutes)..."
+    echo "Waiting for BootROM (green LED when flashing starts, ${eta})..."
 
     cd "$V3ROOT"
     while true; do
         : > "$log"
         python3 "$PW_GUARD" "$log" ./bb10mt flash -i "$img_arg" &
-        local wpid=$!
+        wpid=$!
         tail -n +1 -f "$log" --pid="$wpid" 2>/dev/null || true
         wait "$wpid" || true
+        wpid=""
 
         if grep -q "Flash completed successfully" "$log"; then
             echo ""
@@ -333,26 +337,26 @@ case "$MODE" in
     stock)
         ensure_split
         prompt_password
-        flash_images "Stock OS + Radio" "${STOCK_OS},${STOCK_RADIO}"
+        flash_images "Stock OS + Radio" "${STOCK_OS},${STOCK_RADIO}" "~5 minutes"
         echo "Wait for the phone to boot once, then run: leap/scripts/flash-bb10.sh --root"
         ;;
     root)
         ensure_split
         build_autoroot
         prompt_password
-        flash_images "AutoRoot v3 + Stock Radio" "${ROOTED_OS},${STOCK_RADIO}"
-        echo "Wait for first boot (~4 min) until rooted SSH comes up on 169.254.0.1, then run:"
-        echo "  leap/scripts/setup-bb10.sh bb10"
+        flash_images "AutoRoot v3 + Stock Radio" "${ROOTED_OS},${STOCK_RADIO}" "~3 minutes"
+        echo "Wait for first boot (~3-4 min) until rooted SSH comes up on 169.254.0.1, then run:"
+        echo "  leap/scripts/setup-bb10.sh --wait bb10"
         ;;
     all)
         ensure_split
         build_autoroot
         prompt_password
-        flash_images "Step 1/2: Stock OS + Radio" "${STOCK_OS},${STOCK_RADIO}"
+        flash_images "Step 1/2: Stock OS + Radio" "${STOCK_OS},${STOCK_RADIO}" "~5 minutes"
         echo "Let the phone boot to the Welcome screen, then press Enter to start AutoRoot v3 flash..."
         read -r _
-        flash_images "Step 2/2: AutoRoot v3 + Stock Radio" "${ROOTED_OS},${STOCK_RADIO}"
-        echo "Wait for first boot (~4 min) until rooted SSH comes up on 169.254.0.1, then run:"
-        echo "  leap/scripts/setup-bb10.sh bb10"
+        flash_images "Step 2/2: AutoRoot v3 + Stock Radio" "${ROOTED_OS},${STOCK_RADIO}" "~3 minutes"
+        echo "Wait for first boot (~3-4 min) until rooted SSH comes up on 169.254.0.1, then run:"
+        echo "  leap/scripts/setup-bb10.sh --wait bb10"
         ;;
 esac

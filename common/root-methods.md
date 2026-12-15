@@ -55,7 +55,7 @@ On 2026-12-13, editing `start-android-core.sh` + adding `start-android-core.sh.o
 **Permanent rules for every future PlayBook session:**
 1. **Never** persistently edit `start-android-core.sh`, **never** create backup files inside `/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/`, and **never** change `start-android-core.sh` or `native/scripts/` away from mode `0777`.
 2. **Always** verify `ls -la /apps/sys.android.*/native/scripts/start-android-core.sh` is `-rwxrwxrwx`, `1016` bytes, and matches the stock file before any reboot.
-3. **Keep a `devuser` recovery door working:** after rooting a fresh `ROOT_V1.4` flash, check whether making `/accounts/devuser/.ssh` and `authorized_keys2` writable by `devuser` (while keeping `sshd_config` key-only) allows `BerryShell-V2.py` to open a `devuser` recovery shell before root without breaking root SSH.
+3. **Keep a `devuser` recovery door working without risking SSH lockout:** `playbook/scripts/setup-playbook.sh` sets `/accounts/devuser/.ssh` (`0700`) and `authorized_keys2` (`0600`) to `devuser:devuser` so `BerryShell-V2.py` can still open a `devuser` recovery shell on port 4455, and mirrors your public key into root-owned `0644` `/accounts/devuser/.ssh/authorized_keys` (which OpenSSH 5.2 reads alongside `authorized_keys2`) so a Dev Mode tool overwriting `authorized_keys2` never locks out root SSH.
 
 ### Can we build untethered root into `ROOT_V1.4`? (2026-12-13 read-only audit complete)
 

@@ -90,7 +90,14 @@ fi
 export PB_PASSWORD
 
 LOG="$(mktemp /tmp/pb-flash-XXXXXX.log)"
-trap 'rm -f "$LOG"' EXIT
+WPID=""
+cleanup() {
+    if [ -n "$WPID" ]; then
+        kill "$WPID" 2>/dev/null || true
+    fi
+    rm -f "$LOG"
+}
+trap cleanup EXIT INT TERM
 
 echo "=== PlayBook Flash Listener ==="
 echo "Image: $IMAGE"
@@ -106,17 +113,18 @@ echo "Note: 'Signature send error' at the end is harmless on PlayBook ROOT V1.4.
 cd "$V3ROOT"
 while true; do
     : > "$LOG"
-    python3 "$SCRIPT_DIR/pb_flash_pw.py" "$LOG" ./bb10mt flash -i "$IMAGE" &
+    python3 "$PW_GUARD" "$LOG" ./bb10mt flash -i "$IMAGE" &
     WPID=$!
-    # Tail progress cleanly while pb_flash_pw.py runs
+    # Tail progress cleanly while bb10mt_pw_guard.py runs
     tail -n +1 -f "$LOG" --pid="$WPID" 2>/dev/null || true
     wait "$WPID" || true
+    WPID=""
 
     if grep -q "Flash completed successfully" "$LOG"; then
         echo ""
-        echo "Flash succeeded. Wait for the PlayBook to boot to the Home Screen,"
+        echo "Flash succeeded. Wait for the PlayBook to boot to the Home Screen (~1 min),"
         echo "then enable Development Mode + USB 'Connect to Mac' and run:"
-        echo "  PB_PASSWORD=<pw> playbook/scripts/setup-playbook.sh"
+        echo "  PB_PASSWORD=<pw> playbook/scripts/setup-playbook.sh --wait --reset-known-host playbook"
         exit 0
     fi
     if grep -q "wrong password, aborting" "$LOG"; then

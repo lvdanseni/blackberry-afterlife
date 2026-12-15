@@ -19,7 +19,7 @@
 #   --with-android43    Also deploy Android 4.3 runtime + any trailing .apk arguments
 #   --clean-android43   Pass --clean to android-runtime/deploy.sh (implies --with-android43)
 #   --apply-layout      Apply Home Screen layout + bookmarks (playbook/scripts/restore-layout.sh)
-#   --skip-health       Skip final check-health.sh (only run automatically if optional steps selected)
+#   --skip-health       Skip final check-health.sh
 #   -h, --help          Show this help
 # Defaults: ssh-host=playbook, pubkey-path=~/.ssh/playbook.pub, PB_IP=169.254.0.1
 set -euo pipefail
@@ -320,9 +320,9 @@ for p in $(pidin arg | awk "/sshd-watchdog\.sh/ && !/awk/ {print \$1}"); do kill
 cd / && on -d /bin/sh /accounts/devuser/sshd-watchdog.sh </dev/null >/dev/null 2>&1
 '
 
-# Reload sshd cleanly so hardened sshd_config is active right away
-timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'slay -f sshd >/dev/null 2>&1 || true; cd / && on -d /usr/sbin/sshd -D </dev/null >/dev/null 2>&1' || true
-sleep 2
+# Reload sshd cleanly in the background so hardened sshd_config is active right away
+timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'cd / && on -d /bin/sh -c "sleep 1; slay -f sshd >/dev/null 2>&1 || true; /usr/sbin/sshd -D </dev/null >/dev/null 2>&1" </dev/null >/dev/null 2>&1' || true
+sleep 3
 
 echo "=== 4. Removing 20 dead BlackBerry cloud apps (keeping sys.bbbridge) ==="
 python3 - "$PB_ROOT/third-party/psyden/PlayBook-root-setup-V3.py" "$PB_IP" "$PB_PASSWORD" <<'PY'
@@ -388,14 +388,14 @@ else
     cp "$PB_ROOT/openssl/out/libssl.so.2" "$PB_ROOT/openssl/out/libcrypto.so.2" "$TMPZ/tls102/"
     cp "$PB_ROOT/android-runtime/out/cacerts/"*.0 "$TMPZ/tls102/certs/"
     (cd "$TMPZ" && zip -0 -q -r tls102.zip tls102)
-    timeout 30 scp -O "${SSH_OPTS[@]}" "$TMPZ/tls102.zip" "$HOST:/tmp/tls102.zip"
+    timeout 30 scp -O "${SSH_OPTS[@]}" "$TMPZ/tls102.zip" "$HOST:/var/tmp/tls102.zip"
     timeout 20 scp -O "${SSH_OPTS[@]}" "$SCRIPT_DIR/tls-switch.sh" "$HOST:/tmp/tls-switch.sh"
     timeout 40 ssh "${SSH_OPTS[@]}" "$HOST" '
 set -e
 mkdir -p /var /accounts/devuser/tls-new
 rm -rf /var/tls102
-unzip -oq /tmp/tls102.zip -d /var
-rm -f /tmp/tls102.zip
+unzip -oq /var/tmp/tls102.zip -d /var
+rm -f /var/tmp/tls102.zip
 chmod 755 /var/tls102 /var/tls102/certs /var/tls102/libssl.so.2 /var/tls102/libcrypto.so.2
 cp /var/certmgr/web/trusted/*.0 /var/tls102/certs/ 2>/dev/null || true
 chmod 644 /var/tls102/certs/*.0
@@ -433,7 +433,7 @@ if [ "$APPLY_LAYOUT" -eq 1 ]; then
     "$SCRIPT_DIR/restore-layout.sh" "$HOST"
 fi
 
-if [ "$SKIP_HEALTH" -eq 0 ] && { [ "$WITH_AL_BROWSER" -eq 1 ] || [ "$WITH_ANDROID43" -eq 1 ] || [ "$APPLY_LAYOUT" -eq 1 ]; }; then
+if [ "$SKIP_HEALTH" -eq 0 ]; then
     echo ""
     echo "=== 10. Running health check ==="
     "$SCRIPT_DIR/check-health.sh" "$HOST"

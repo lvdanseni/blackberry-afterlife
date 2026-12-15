@@ -1,6 +1,8 @@
-# PB Browser Build Guide (WPE WebKit 2.36.8 on BlackBerry PlayBook)
+# PB Browser / WPE WebKit 2.36.8 Engine Build Guide (BlackBerry PlayBook)
 
-PB Browser is a standalone modern web browser for the 2011 BlackBerry PlayBook (QNX 6.5, dual-core ARMv7 Cortex-A9 1 GHz, PowerVR SGX540 GPU, 1 GB RAM, 1024x600 screen). It runs WPE WebKit 2.36.8 with ARMv7 JIT enabled, OpenSSL 3.5.0 (TLS 1.3 + post-quantum ML-KEM), HTTP/2, and hardware-accelerated GLES 2.0 compositing directly into PlayBook's `libscreen` window system.
+> **Note:** The browser UI, launcher, and `.bar` packaging originally built here as "PB Browser" have been superseded by the unified **AL Browser** in [../common/al-browser/](../common/al-browser/) (shared by both PlayBook and BB10, with Mobile/Desktop toggle and instant page halt/cache clear). This guide remains the authoritative reference for cross-compiling the underlying **WPE WebKit 2.36.8 + OpenSSL 3.5.0** engine and QNX 6.5 patches.
+
+PB Browser was the original standalone modern web browser for the 2011 BlackBerry PlayBook (QNX 6.5, dual-core ARMv7 Cortex-A9 1 GHz, PowerVR SGX540 GPU, 1 GB RAM, 1024x600 screen). It runs WPE WebKit 2.36.8 with ARMv7 JIT enabled, OpenSSL 3.5.0 (TLS 1.3 + post-quantum ML-KEM), HTTP/2, and hardware-accelerated GLES 2.0 compositing directly into PlayBook's `libscreen` window system.
 
 This guide explains what PB Browser does, how to rebuild and deploy it from source on Linux, and every QNX 6.5 / PlayBook bug we hit along the way so nobody has to debug them twice.
 
@@ -82,7 +84,7 @@ This guide explains what PB Browser does, how to rebuild and deploy it from sour
 
 ### Host machine (Linux x86_64)
 - Standard build tools: `cmake`, `ninja`, `meson`, `python3`, `perl`, `ruby`, `bison`, `flex`, `gperf`, `pkg-config`, `zip`, `tar`, `patch`.
-- **Psyden GCC 9.3 QNX 6.5 ARMv7 cross-toolchain** unpacked into `playbook/sdk/psyden-gcc9/playbook-gcc9/` (see [README.md](README.md#reproduce-it) for download links and checksums).
+- **Psyden GCC 9.3 QNX 6.5 ARMv7 cross-toolchain** unpacked into `playbook/sdk/psyden-gcc9/playbook-gcc9/` (see [README.md](README.md#reproducing-from-scratch) for download links and checksums).
 - **Rooted PlayBook** reachable via `ssh playbook` (USB `169.254.0.1`) with the 201-cert CA bundle in `/var/tls102/certs/` (created by the repo's TLS setup).
 
 ### Generate the Meson cross file

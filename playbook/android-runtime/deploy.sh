@@ -140,8 +140,8 @@ cp "$STAGE/bb10rt/phase2/default.cfg" "$STAGE/bb10rt/native/default.cfg"
 
 (cd "$STAGE" && zip -0 -q -r -y bb10rt.zip bb10rt)
 
-echo "=== 3. Uploading /var/bb10rt to $HOST ==="
-timeout 150 scp -O "${SSH_OPTS[@]}" "$STAGE/bb10rt.zip" "$HOST:/tmp/bb10rt.zip"
+echo "=== 3. Uploading /var/bb10rt to $HOST (via flash-backed /var/tmp) ==="
+timeout 150 scp -O "${SSH_OPTS[@]}" "$STAGE/bb10rt.zip" "$HOST:/var/tmp/bb10rt.zip"
 
 timeout 100 ssh "${SSH_OPTS[@]}" "$HOST" "CLEAN=$CLEAN sh -s" <<'REMOTE'
 set -e
@@ -161,8 +161,8 @@ elif [ -d /var/bb10rt ]; then
           /var/bb10rt/a43 /var/bb10rt/start-android43.sh /var/bb10rt/stop-android43.sh \
           /var/bb10rt/PBLauncher.apk
 fi
-unzip -oq /tmp/bb10rt.zip -d /var
-rm -f /tmp/bb10rt.zip
+unzip -oq /var/tmp/bb10rt.zip -d /var
+rm -f /var/tmp/bb10rt.zip
 
 # Symlink phase2 assets (required for EditText cursor PNGs in images/bucket_8/)
 for sub in images system sbin scripts; do
@@ -213,8 +213,8 @@ for apk in "${EXTRA_APKS[@]}"; do
     fi
     base="$(basename "$apk")"
     echo "  Installing $base..."
-    timeout 60 scp -O "${SSH_OPTS[@]}" "$apk" "$HOST:/tmp/$base"
-    timeout 90 ssh "${SSH_OPTS[@]}" "$HOST" "/var/bb10rt/a43 pm install -r '/tmp/$base' && rm -f '/tmp/$base'"
+    timeout 60 scp -O "${SSH_OPTS[@]}" "$apk" "$HOST:/var/tmp/$base"
+    timeout 90 ssh "${SSH_OPTS[@]}" "$HOST" "/var/bb10rt/a43 pm install -r '/var/tmp/$base' && rm -f '/var/tmp/$base'"
 done
 
 echo "=== 7. Configuring hide_backbar=1 (qnx_settings.db), screen_off_timeout, and VLC prefs ==="

@@ -7,7 +7,7 @@ BlackBerry shut down its backend services on January 4, 2022, leaving stock devi
 | Device Family | OS | What Afterlife Gives You | Guide |
 | --- | --- | --- | --- |
 | **BlackBerry 10 Phones** *(tested on Leap STR100-2; scripts and AL Browser designed for Leap, Z30, Z10, Q10, Q5, Classic, Passport)* | BB10 `10.3.3.3216` (QNX 8.0) | Linux flashing, hardened persistent root (USB-only SSH, zero dead cloud daemons), 12 dead apps removed (Amazon reinstall permanently blocked), Android 4.3 upgraded to TLS 1.2 + ECDHE-GCM + 2026 Mozilla CAs, native **AL Browser** (TLS 1.3 + Mobile/Desktop toggle), headless APK installer, and verified modern apps (KOReader, VLC, Open Camera, Chroma Doze, Fennec) | [leap/README.md](leap/README.md) |
-| **BlackBerry PlayBook** *(2011 7" Wi-Fi tablet)* | Tablet OS `2.1.0.1917` (QNX 6.5) | Linux flashing + hardened tethered root, 20 dead apps removed, **BB10's Android 4.3 runtime ported to PlayBook** (replacing stock 2.3.3) with native ARMv7 NDK support + 5-codec Ducati hardware video decode, upgraded stock Browser (TLS 1.2 + 201 CAs), and native **AL / PB Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM) | [playbook/README.md](playbook/README.md) |
+| **BlackBerry PlayBook** *(2011 7" Wi-Fi tablet)* | Tablet OS `2.1.0.1917` (QNX 6.5) | Linux flashing + hardened tethered root, 20 dead apps removed, **BB10's Android 4.3 runtime ported to PlayBook** (replacing stock 2.3.3) with native ARMv7 NDK support + 5-codec Ducati hardware video decode, upgraded stock Browser (TLS 1.2 + 236 CAs), and native **AL Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM) | [playbook/README.md](playbook/README.md) |
 
 ---
 
@@ -15,7 +15,7 @@ BlackBerry shut down its backend services on January 4, 2022, leaving stock devi
 
 | Capability | BlackBerry 10 (Leap) | BlackBerry PlayBook |
 | --- | --- | --- |
-| **Flash & root from Linux (no Windows)** | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened persistent [AutoRoot v3](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3)) | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened tethered root by [Psyden57](https://github.com/Psyden57), ~15 s after reboot) |
+| **Flash & root from Linux (no Windows)** | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened persistent [AutoRoot v3](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3), **~10-12 min** full restore) | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened tethered root by [Psyden57](https://github.com/Psyden57), **~16-18 min** full restore; ~15-20 s after reboot) |
 | **Dead cloud bloat removed** | 12 dead apps removed + Amazon reinstall blocked | 20 dead apps removed |
 | **Modern HTTPS web browsing** | **AL Browser** (native QNX, WPE WebKit 2.36.8, TLS 1.3 + ML-KEM, Mobile/Desktop toggle) + Fennec 68.12 | **AL / PB Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM) + upgraded stock Browser (TLS 1.2) + Android 4.3 Browser (TLS 1.2) |
 | **Android compatibility layer** | Built-in **Android 4.3** (API 18), upgraded to TLS 1.2 + ECDHE-GCM + 236 Mozilla 2026 CAs | **Ported Android 4.3** (API 18) from BB10, with ARMv7 NDK support + TLS 1.2 + 236 CAs |
@@ -46,7 +46,7 @@ We do not host or link directly to third-party APK binaries. Every app below is 
 ```text
 common/      Shared across BB10 phones and PlayBook:
              - al-browser/    Shared AL Browser source, icon generator, build.sh & deploy.sh
-             - scripts/       Shared sync-time.sh and sync_cacerts.py
+             - scripts/       Shared bb10mt_pw_guard.py, sync-time.sh, and sync_cacerts.py
              - al_inspect.py, 51-blackberry.rules, root-methods.md
 
 leap/        BlackBerry 10 revival guide & scripts (tested on Leap STR100-2):

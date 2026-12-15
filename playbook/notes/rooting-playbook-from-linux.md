@@ -2,7 +2,7 @@
 
 Oct 2, 2026 · @Steve
 
-> **Partly out of date.** Since this was written, the Browser crash was traced to our own setup steps and fixed, and the OpenSSL upgrade and Android 4.3 port now work. See [../README.md](../README.md) and [engineering-notes.md](engineering-notes.md).
+> **Historical bring-up note (Oct 2026).** For the current automated one-command flash and restore scripts (`flash-playbook.sh`, `setup-playbook.sh`), AL Browser, OpenSSL 1.0.2u TLS 1.2 fix, and the ported BB10 Android 4.3 runtime, see [../README.md](../README.md) and [engineering-notes.md](engineering-notes.md).
 
 ## Summary
 
@@ -17,7 +17,7 @@ What is new here is mostly the detail Psyden's guide leaves out:
 - that dotted app IDs silently fail to uninstall;
 - how the home-screen layout is stored.
 
-**Still broken:** Browser, Clock, Setup and Android apps crash on launch inside WebKit. We have not found the cause yet (see [Open problems](#open-problems)).
+*(Note: the Browser/Clock/OpenSSL/Android issues originally encountered during this initial Oct 2 bring-up were all later solved; see [Resolution of initial bring-up issues](#resolution-of-initial-bring-up-issues) below.)*
 
 ## What you need
 
@@ -79,9 +79,9 @@ We removed App World, Music Store, PressReader, Weather, Print To Go, Accessorie
 
 To change them: `slay -9` the launcher (a normal stop saves its old layout over yours), write both files, delete `catstate` and `core.all` in `/accounts/1000/appdata/sys.navigator/data/`, then relaunch with `on -d launcher-secure -U 89:0 -m 970 -t 4 -p / -v -b sys.navigator`. Settings is the status-bar gear, not an app, so it cannot go in the dock.
 
-## Android apps
+## Android apps (stock 2.3.3 layer)
 
-The PlayBook runtime is Android 2.3.3 (API 10) and runs **Java code only**. Any APK with native libraries (`lib/*.so`) fails, which rules out Firefox, VLC and Opera Mini. Signal is impossible (it needs Android 6+). Of the apps we wanted, only Chroma Doze 3.7.1 (white noise, minSdk 8, [F-Droid archive](https://f-droid.org/archive/net.pmarks.chromadoze_25.apk)) qualifies.
+The stock PlayBook runtime is Android 2.3.3 (API 10) and runs **Java code only**. Any APK with native libraries (`lib/*.so`) fails under stock 2.3.3. *(Later solved: we ported BB10's full Android 4.3 runtime with ARMv7 native NDK support and Ducati hardware video decode to the PlayBook; see [../android-runtime/README.md](../android-runtime/README.md).)*
 
 **Converting on Linux** with BlackBerry's [Command Line Tools 1.6.1](https://archive.org/details/android-apps-for-blackberry-tablet) (`apk2bar`):
 
@@ -91,7 +91,7 @@ The PlayBook runtime is Android 2.3.3 (API 10) and runs **Java code only**. Any 
 
 **Installing** the unsigned `.bar` works through the same `appInstaller.cgi` with command `Install` and the file as a multipart upload. Psyden's patched installer accepts unsigned packages. BlackBerry's Java `blackberry-deploy` fails with "peer not authenticated" against the tablet's old TLS.
 
-**Runtime bug in the root image:** V1.4 sets every file in `sys.android*` to 777 (504 files, normally 640/555/750), so the Android runtime crashes in a loop. Restoring the official modes fixed it (zygote, servicemanager and mediaserver start), but keep `native/scripts/` and `start-android-core.sh` writable, because the root script overwrites that file. Chroma Doze still does not open; see Open problems.
+**Runtime bug in the root image:** V1.4 sets every file in `sys.android*` to 777 (504 files, normally 640/555/750), so the Android runtime crashes in a loop. Restoring the official modes (`playbook/scripts/android-perms-fix.sh`) fixes it while keeping `native/scripts/` and `start-android-core.sh` at `0777` so tethered re-root keeps working.
 
 ## What we learned
 
@@ -106,27 +106,19 @@ The PlayBook runtime is Android 2.3.3 (API 10) and runs **Java code only**. Any 
 | Uninstall IDs need `-` instead of `.` | Otherwise `result::success` can be a no-op |
 | Layout lives in `/var/etc/default_order` and `default_dock` | Editable, but only with the launcher hard-killed |
 | Root image makes the Android runtime 777 | Breaks Android; restore official modes |
-| System TLS is OpenSSL 1.0.0e (`libssl.so.2`/`libcrypto.so.2`), used by libcurl 7.21.3 and WebKit | No TLS 1.2 — the reason modern HTTPS fails |
+| System TLS is OpenSSL 1.0.0e (`libssl.so.2`/`libcrypto.so.2`), used by libcurl 7.21.3 and WebKit | No TLS 1.2 (reason modern HTTPS fails on stock Browser) |
 | The 2.1.0 Native SDK (gcc 4.4.2) runs on 64-bit Linux with lib32 libraries and patchelf `--no-sort` | Building for the PlayBook from Linux is possible |
-| QNX `ln -sP` links live in memory | Overlays vanish on reboot — a built-in undo |
+| QNX `ln -sP` links live in memory | Overlays vanish on reboot (built-in undo) |
 
-## Open problems
+## Resolution of initial bring-up issues
 
-**Browser, Clock, Setup and Chroma Doze do not run.** Calculator, File Manager, Pictures, Camera, Calendar, Messages and Adobe Reader work. What we know:
+Every blocker from the Oct 2 bring-up was subsequently resolved and automated in `playbook/scripts/setup-playbook.sh`:
 
-- The failing apps are AIR apps that use WebKit (plus the Android shell). The AIR process `adl` dies about 1.5 s after launch with signal 11, code 0, at `libwebkit.so.0` offset `0xb1af10` on WebKit thread 12, in clean-up code (`r4 = 0`, called from `free`). The core dump is at `/accounts/1000/appdata/sys.browser.*/logs/adl.core`.
-- It is not caused by the OpenSSL test: the crash continues with the stock libraries and after a reboot without root.
-- It is not the launcher's verification (it passes), missing PPS services (identical to official), the third-party URLs or bookmarks (both restored), or saved app data (none exists).
-- When we launched the browser by hand from a root shell, it crashed instead in `eglInitialize`. That may only be because the shell lacks screen permissions, but it points at the graphics stack, which all the failing apps use.
-- Not yet ruled out: the uninstalled apps (including the BlackBerry Bridge service), our launcher layout edits, or a bug in Psyden's image. We never opened the Browser on an unmodified root image, so we cannot tell which.
+- **Browser / Clock / Setup crashes:** Caused by removing `sys.bbbridge` (required by Browser), missing `umask 002` / `PPSDIR=/pps` in `restart-launcher.sh`, and `/dev/airfork` ownership (`chown 89:0`) after restarting AIR. All fixed in [../root-kit-hardening.diff](../root-kit-hardening.diff) and [../scripts/tls-switch.sh](../scripts/tls-switch.sh).
+- **Stock Browser OpenSSL 1.0.2u TLS 1.2 upgrade:** Works cleanly as a RAM-only `ln -sPf` overlay (`/var/tls102/`) applied before restarting `adl -airfork` (`playbook/openssl/build.sh` + `playbook/scripts/tls-switch.sh`), unlocking TLS 1.2 + 236 CAs.
+- **Modern web & native Android apps:** Solved via native **AL Browser** ([../../common/al-browser/](../../common/al-browser/), WPE WebKit 2.36.8 + OpenSSL 3.5.0 TLS 1.3) and our full **Android 4.3 runtime port** ([../android-runtime/](../android-runtime/README.md)) running VLC 3.7.1, KOReader v2026.07.1, Open Camera 1.53.1, and Chroma Doze 4.4.
 
-**The OpenSSL upgrade did not work as a drop-in.** OpenSSL 1.0.2u, cross-compiled with the Native SDK (`enable-ssl2 enable-ssl3 enable-md2 enable-rfc3779`, syslog header shim, SONAMEs patched to `.so.2`), worked through the system `libcurl`. It fixed TLS 1.2 (letsencrypt.org) and google.com certificate verification. But overlaying it system-wide made every AIR app crash, so we reverted it. Next idea: give only `libcurl` the new library under a different name, leaving AIR on 1.0.0e.
-
-**Next steps to try:**
-
-1. Restore the original layout files from the backup and test the Browser.
-2. Copy the uninstalled apps back from the official image.
-3. Capture a full-permission launch log of the Browser.
+Full root-cause details for every fix live in [engineering-notes.md](engineering-notes.md).
 
 ## References and credits
 
@@ -135,4 +127,4 @@ The PlayBook runtime is Android 2.3.3 (API 10) and runs **Java code only**. Any 
 - [BlackBerry Native SDK for Tablet OS](https://archive.org/details/native-sdk-for-blackberry-tablet) (2.1.0 Linux installer, MD5 `933c13c9…`) and [Psyden's GCC 9.3 PlayBook toolchain](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0).
 - [BlackBerry Android tools for the PlayBook](https://archive.org/details/android-apps-for-blackberry-tablet) (Command Line Tools 1.6.1).
 - [OpenSSL 1.0.2u](https://www.openssl.org/source/old/1.0.2/) (SHA-256 `ecd0c6ff…`).
-- Companion write-up for BB10 phones: [Flashing Stock BB10 Firmware from Linux](https://claude.ai/code/artifact/bc4357ac-feed-4169-8f6e-e7811c43af5e).
+- Companion write-up for BB10 phones: [Flashing Stock BB10 Firmware from Linux](../../leap/notes/flashing-bb10-from-linux.md).

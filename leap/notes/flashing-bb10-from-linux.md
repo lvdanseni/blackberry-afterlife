@@ -2,7 +2,7 @@
 
 Oct 2, 2026 · @Steve
 
-> Local copy of the Claude Doc https://claude.ai/code/artifact/bc4357ac-feed-4169-8f6e-e7811c43af5e
+> **Quick-start note:** The manual steps below are now automated by `leap/scripts/flash-bb10.sh` and `leap/scripts/setup-bb10.sh`. See [../README.md](../README.md) for the one-command workflow and current app list (including AL Browser and KOReader).
 
 ## Summary
 
@@ -61,8 +61,8 @@ The Linux path was blocked by a handful of small, mostly undocumented facts rath
 
 | Finding | Why it mattered | Previously known? |
 | --- | --- | --- |
-| **Genuine stock firmware flashes fine through bb10mt.** Both payloads end in a real 560-byte `QNXH-OS-1` signature seal; bb10mt strips it and sends it with the `F9 40` SIGNATURE\_TRAILER command, just as `cap.exe` does. | The public red-blink failures ([stanw47 research, finding 11–12](https://github.com/stanw47/Blackberry-Research)) used *pre-rooted* payloads whose tail was 560 zero bytes, so bb10mt sent a fake seal. Stock firmware never hits that case. | No — notes concluded "the Windows stub is indispensable" |
-| **The Leap STR100-2 is hardware ID `0x06002E0A` and uses RAM loader `LDR_29`.** | bb10mt's `bb10mt.ini` (upstream too) lists `07002e0a` but not `06002e0a`, so it stops with `No valid loader found`. `loaders.ini` (a probe log) already recorded `LDR_29` working on `06002E0A`. | Partly — in a probe log, never in the lookup table |
+| **Genuine stock firmware flashes fine through bb10mt.** Both payloads end in a real 560-byte `QNXH-OS-1` signature seal; bb10mt strips it and sends it with the `F9 40` SIGNATURE\_TRAILER command, just as `cap.exe` does. | The public red-blink failures ([stanw47 research, finding 11–12](https://github.com/stanw47/Blackberry-Research)) used *pre-rooted* payloads whose tail was 560 zero bytes, so bb10mt sent a fake seal. Stock firmware never hits that case. | No (notes concluded "the Windows stub is indispensable") |
+| **The Leap STR100-2 is hardware ID `0x06002E0A` and uses RAM loader `LDR_29`.** | bb10mt's `bb10mt.ini` (upstream too) lists `07002e0a` but not `06002e0a`, so it stops with `No valid loader found`. `loaders.ini` (a probe log) already recorded `LDR_29` working on `06002E0A`. | Partly (in a probe log, never in the lookup table) |
 | **Listener first.** The bootloader only exposes its flash interface (`0fca:0001`) for a moment at power-on, and only if a host is already polling. | Starting bb10mt after the phone boots does nothing. | Known to researchers, not in any how-to |
 | **A booted phone in USB mass-storage mode (`0fca:8014`) can't be rebooted into the bootloader.** It exposes only a SCSI storage interface, which Linux's `usb-storage` claims. | bb10mt waits forever on "Connecting to BootROM...". Fix: power the phone off and catch it on power-up. | No |
 | **An aborted bootloader session leaves the phone stuck at `0fca:0001`**; a fresh power cycle clears it. | A second run right after a failed one silently does nothing. | No |

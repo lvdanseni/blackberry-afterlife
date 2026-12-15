@@ -72,10 +72,24 @@ Once you have downloaded the prerequisites below into `leap/firmware/` and `leap
 leap/scripts/flash-bb10.sh --all --pubkey ~/.ssh/bb10_leap.pub
 
 # 2. One-command post-flash setup (--wait polls for USB SSH automatically after first boot;
+#    add --reset-known-host if you generated a fresh AutoRoot host key;
 #    runs hardening, Android + native 2026 CAs, TLS 1.2 shim, debloat 12 dead apps + Amazon block,
 #    clock/TZ sync, optional AL Browser / APKs / Home Screen layout + 1-tap Dev Mode shortcut)
 leap/scripts/setup-bb10.sh --wait --with-al-browser --apply-layout bb10 [vlc.apk koreader.apk opencamera.apk chromadoze.apk]
 ```
+
+### Approximate timing (measured on Leap STR100-2)
+
+| Stage | Approx. Time | Notes |
+| --- | --- | --- |
+| Split stock autoloader (`al_inspect.py`, first time only) | **~10-20 s** | Splits `3.07 GB` `.exe` into OS + radio `.signed` images |
+| Build hardened AutoRoot v3 `.0.unsigned` (first time only) | **~30 s - 2 min** | Measured `28 s` on NVMe SSD; cached in `leap/firmware/rooted-ssh/` |
+| Flash Stock OS + Radio (`flash-bb10.sh --stock`, if needed) | **~5 min** | Required once if phone is not already on `10.3.3.3216` (`3.01 GB` OS + `55 MB` radio) |
+| Flash AutoRoot v3 + Radio (`flash-bb10.sh --root`) | **~3 min** | Measured `3m 3s` over USB |
+| First boot after AutoRoot flash (root + USB SSH come up) | **~3-4 min** | `setup-bb10.sh --wait` polls automatically until SSH is ready |
+| One-command setup (`setup-bb10.sh --with-al-browser --apply-layout` + 4-5 APKs) | **~3-4 min** | Hardening, 428 Android + 330 native CAs, TLS 1.2, debloat, AL Browser, APKs, layout reboot |
+| **Total: AutoRoot flash -> full restore (already on 10.3.3.3216)** | **~10-12 min** | Add `~5 min` + one boot if flashing stock 10.3.3.3216 first (`--all`) |
+| **Normal cold reboot after setup (hands-free, persistent root)** | **~2-2.5 min** | Measured `137.6 s` (`-27.6 s` vs stock AutoRoot), no PC required |
 
 Or run the base setup and optional components step by step:
 

@@ -15,6 +15,7 @@
 #
 # Options:
 #   --wait [SECONDS]    Wait up to SECONDS (default 300) for SSH to come up after flash
+#   --reset-known-host  Clear stale post-flash host key entry before connecting over SSH
 #   --with-al-browser   Also build/deploy AL Browser (common/al-browser/deploy.sh)
 #   --reinstall-apks    Pass --reinstall to install-apk.sh when an APK is already installed
 #   --apply-layout      Apply leap/layout/core.personal at the end (triggers clean reboot)
@@ -31,6 +32,7 @@ REPO_ROOT="$(cd "$LEAP_ROOT/.." && pwd)"
 HOST="bb10"
 HOST_SET=0
 WAIT_SECS=0
+RESET_KNOWN_HOST=0
 WITH_AL_BROWSER=0
 REINSTALL_APKS=0
 APPLY_LAYOUT=0
@@ -40,7 +42,7 @@ SKIP_HEALTH=0
 APKS=()
 
 usage() {
-    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -53,6 +55,10 @@ while [ $# -gt 0 ]; do
                 WAIT_SECS=300
                 shift
             fi
+            ;;
+        --reset-known-host)
+            RESET_KNOWN_HOST=1
+            shift
             ;;
         --with-al-browser)
             WITH_AL_BROWSER=1
@@ -105,16 +111,31 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+
+if [ "$RESET_KNOWN_HOST" -eq 1 ]; then
+    KH=$(ssh -G "$HOST" 2>/dev/null | awk '$1 == "userknownhostsfile" {print $2; exit}')
+    KH="${KH/#\~/$HOME}"
+    HN=$(ssh -G "$HOST" 2>/dev/null | awk '$1 == "hostname" {print $2; exit}')
+    if [ -n "$KH" ] && [ -f "$KH" ]; then
+        echo "Clearing stale host key for $HOST${HN:+ / $HN} in $KH..."
+        ssh-keygen -R "$HOST" -f "$KH" >/dev/null 2>&1 || true
+        [ -n "$HN" ] && ssh-keygen -R "$HN" -f "$KH" >/dev/null 2>&1 || true
+    fi
+fi
 
 echo "=== 0. Verifying USB SSH connectivity to $HOST ==="
 if [ "$WAIT_SECS" -gt 0 ]; then
     echo "Waiting up to ${WAIT_SECS}s for USB root SSH on $HOST..."
     waited=0
     while [ "$waited" -lt "$WAIT_SECS" ]; do
-        if timeout 8 ssh "${SSH_OPTS[@]}" "$HOST" 'true' 2>/dev/null; then
-            echo "SSH ready after ${waited}s."
-            break
+        SSH_ERR=$(timeout 8 ssh "${SSH_OPTS[@]}" "$HOST" 'true' 2>&1) && { echo "SSH ready after ${waited}s."; break; } || true
+        if echo "$SSH_ERR" | grep -q "REMOTE HOST IDENTIFICATION HAS CHANGED"; then
+            KH=$(ssh -G "$HOST" 2>/dev/null | awk '$1 == "userknownhostsfile" {print $2; exit}')
+            echo "ERROR: BB10 SSH host key changed (normal after rebuilding AutoRoot with a new key)." >&2
+            echo "Re-run with --reset-known-host, or clear it manually:" >&2
+            echo "  ssh-keygen -R $HOST${KH:+ -f $KH}" >&2
+            exit 1
         fi
         sleep 5
         waited=$((waited + 5))
@@ -123,6 +144,16 @@ if [ "$WAIT_SECS" -gt 0 ]; then
         echo "ERROR: Timed out after ${WAIT_SECS}s waiting for SSH on $HOST." >&2
         exit 1
     fi
+else
+    SSH_ERR=$(timeout 10 ssh "${SSH_OPTS[@]}" "$HOST" 'true' 2>&1) || {
+        if echo "$SSH_ERR" | grep -q "REMOTE HOST IDENTIFICATION HAS CHANGED"; then
+            KH=$(ssh -G "$HOST" 2>/dev/null | awk '$1 == "userknownhostsfile" {print $2; exit}')
+            echo "ERROR: BB10 SSH host key changed (normal after rebuilding AutoRoot with a new key)." >&2
+            echo "Re-run with --reset-known-host, or clear it manually:" >&2
+            echo "  ssh-keygen -R $HOST${KH:+ -f $KH}" >&2
+            exit 1
+        fi
+    }
 fi
 timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'echo "Connected: $(pidin info | sed -n 2p)"'
 
