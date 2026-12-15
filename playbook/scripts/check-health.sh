@@ -5,7 +5,7 @@ set -euo pipefail
 
 HOST="${1:-playbook}"
 
-ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "$HOST" '
+timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "$HOST" '
 WARNS=0
 ok()   { echo "  [OK]   $1"; }
 skip() { echo "  [SKIP] $1"; }
@@ -13,7 +13,14 @@ warn() { echo "  [WARN] $1"; WARNS=$((WARNS + 1)); }
 
 echo "=== SYSTEM ==="
 pidin info | sed -n "1,4p"
-echo "Clock: $(date) | TZ: $(getconf TIMEZONE 2>/dev/null || echo unset) | Runlevel: $(cat /dev/shmem/runlevel 2>/dev/null || echo unknown)"
+TZ_NOW=$(getconf TIMEZONE 2>/dev/null || echo unset)
+YEAR_NOW=$(date +%Y 2>/dev/null || echo 0)
+echo "Clock: $(date) | TZ: $TZ_NOW | Runlevel: $(cat /dev/shmem/runlevel 2>/dev/null || echo unknown)"
+if [ "$YEAR_NOW" -ge 2025 ] 2>/dev/null && [ "$TZ_NOW" != "unset" ] && [ -n "$TZ_NOW" ]; then
+    ok "clock and timezone set ($TZ_NOW)"
+else
+    warn "clock or timezone looks unset (year=$YEAR_NOW, TZ=$TZ_NOW; run common/scripts/sync-time.sh)"
+fi
 
 echo "=== LOCKOUT SAFETY & RECOVERY DOOR ==="
 SAC=/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/scripts/start-android-core.sh
@@ -49,15 +56,20 @@ if grep -qi "waitberry" /pps/system/ota/serverurls /pps/services/bbads/configura
 else
     ok "zero waitberry URLs in PPS"
 fi
+if grep -q "^PasswordAuthentication no" /accounts/devuser/sshd_config 2>/dev/null && grep -q "^PermitEmptyPasswords no" /accounts/devuser/sshd_config 2>/dev/null; then
+    ok "sshd_config hardened (key-only, no empty passwords)"
+else
+    warn "sshd_config missing PasswordAuthentication no or PermitEmptyPasswords no"
+fi
+if pidin arg | grep -q "DenyUsers=root"; then
+    warn "sshd running with stock DenyUsers=root args"
+else
+    ok "sshd running in hardened root mode"
+fi
 if pidin arg | grep -q "[s]shd-watchdog.sh"; then
     ok "sshd-watchdog.sh running"
 else
     warn "sshd-watchdog.sh not running"
-fi
-if pidin arg | grep -q "[a]ndroid43_ctl"; then
-    ok "android43_ctl running"
-else
-    warn "android43_ctl not running"
 fi
 UNWANTED=$(pidin arg | grep -E "pimmain|ema\.pyc|EBMService|printd" | grep -v grep || true)
 if [ -n "$UNWANTED" ]; then
@@ -97,6 +109,11 @@ fi
 
 echo "=== ANDROID 4.3 RUNTIME ==="
 if [ -d /var/bb10rt ] || ls -d /apps/com.local.android43.* >/dev/null 2>&1; then
+    if pidin arg | grep -q "[a]ndroid43_ctl"; then
+        ok "android43_ctl running"
+    else
+        warn "android43_ctl not running"
+    fi
     HOST_BIN=$(ls -la /apps/com.local.android43.*/native/android43_host 2>/dev/null || true)
     case "$HOST_BIN" in
         -rwx*) ok "android43_host has +x" ;;

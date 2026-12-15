@@ -4,24 +4,73 @@
 # and automatically answers the bootrom password prompt if set).
 #
 # Usage:
-#   PB_PASSWORD=yourpw playbook/scripts/flash-playbook.sh [path/to/image.signed]
+#   PB_PASSWORD=yourpw playbook/scripts/flash-playbook.sh [--check] [path/to/image.signed]
+# Options:
+#   --check      Verify prerequisites (bb10mt, libfuse.so.2, pw guard, image) without flashing
+#   -h, --help   Show this help
 set -euo pipefail
+
+CHECK_ONLY=0
+IMG_ARG=""
+
+usage() {
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --check)
+            CHECK_ONLY=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        -*)
+            echo "ERROR: Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+        *)
+            IMG_ARG="$1"
+            shift
+            ;;
+    esac
+done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PB_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$PB_ROOT/.." && pwd)"
 V3ROOT="$REPO_ROOT/leap/v3root"
 BB10MT="$V3ROOT/bb10mt"
+PW_GUARD="$REPO_ROOT/common/scripts/bb10mt_pw_guard.py"
 
 if [ ! -x "$BB10MT" ]; then
     echo "ERROR: bb10mt not found at $BB10MT" >&2
     echo "Download v3root.zip from https://bb10.root.sx/blog/pre-rooted-autoloaders-v3 into leap/v3root/." >&2
     exit 1
 fi
+if ldd "$BB10MT" 2>&1 | grep -q "not found"; then
+    echo "ERROR: bb10mt has missing shared libraries (install fuse2 / libfuse2 and libusb):" >&2
+    ldd "$BB10MT" | grep "not found" >&2
+    exit 1
+fi
+if [ ! -f "$PW_GUARD" ]; then
+    echo "ERROR: password guard not found at $PW_GUARD" >&2
+    exit 1
+fi
 
-IMAGE="${1:-$PB_ROOT/firmware/split/PlayBook_2.1.0.1917_ROOT_V1.4.0.signed}"
-if [ ! -f "$IMAGE" ] && [ $# -eq 0 ]; then
-    EXE="$PB_ROOT/firmware/PlayBook_2.1.0.1917_ROOT_V1.4.EXE"
+IMAGE="${IMG_ARG:-$PB_ROOT/firmware/split/PlayBook_2.1.0.1917_ROOT_V1.4.0.signed}"
+EXE="$PB_ROOT/firmware/PlayBook_2.1.0.1917_ROOT_V1.4.EXE"
+if [ "$CHECK_ONLY" -eq 1 ]; then
+    echo "OK: bb10mt ($BB10MT) + libfuse.so.2 + pw guard verified"
+    [ -f "$EXE" ] && echo "ROOT EXE:   $EXE (ready)" || echo "ROOT EXE:   not found ($EXE)"
+    [ -f "$IMAGE" ] && echo "Signed img: $IMAGE (ready)" || echo "Signed img: not split yet ($IMAGE)"
+    exit 0
+fi
+
+if [ ! -f "$IMAGE" ] && [ -z "$IMG_ARG" ]; then
     if [ -f "$EXE" ]; then
         echo "Splitting $EXE into $PB_ROOT/firmware/split/..."
         mkdir -p "$PB_ROOT/firmware/split"

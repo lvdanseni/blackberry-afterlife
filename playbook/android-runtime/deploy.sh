@@ -7,13 +7,54 @@
 # screen_off_timeout, and VLC Ducati hardware decode prefs.
 #
 # Usage:
-#   PB_PASSWORD=yourpw playbook/android-runtime/deploy.sh [ssh-host] [extra.apk ...]
+#   PB_PASSWORD=yourpw playbook/android-runtime/deploy.sh [--clean] [ssh-host] [extra.apk ...]
+# Options:
+#   --clean      Wipe /var/bb10rt/data (installed Android APKs, app data, dalvik-cache) before deploy.
+#                Without --clean, existing /var/bb10rt/data is preserved while runtime/shims/BAR update.
+#   -h, --help   Show this help
 # Defaults: ssh-host=playbook, PB_IP=169.254.0.1
 set -euo pipefail
 
-HOST="${1:-playbook}"
-shift || true
-EXTRA_APKS=("$@")
+HOST="playbook"
+HOST_SET=0
+CLEAN=0
+EXTRA_APKS=()
+
+usage() {
+    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --clean)
+            CLEAN=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        -*)
+            echo "ERROR: Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+        *.apk)
+            EXTRA_APKS+=("$1")
+            shift
+            ;;
+        *)
+            if [ "$HOST_SET" -eq 0 ]; then
+                HOST="$1"
+                HOST_SET=1
+                shift
+            else
+                EXTRA_APKS+=("$1")
+                shift
+            fi
+            ;;
+    esac
+done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PB_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -102,7 +143,7 @@ cp "$STAGE/bb10rt/phase2/default.cfg" "$STAGE/bb10rt/native/default.cfg"
 echo "=== 3. Uploading /var/bb10rt to $HOST ==="
 timeout 150 scp -O "${SSH_OPTS[@]}" "$STAGE/bb10rt.zip" "$HOST:/tmp/bb10rt.zip"
 
-timeout 100 ssh "${SSH_OPTS[@]}" "$HOST" '
+timeout 100 ssh "${SSH_OPTS[@]}" "$HOST" "CLEAN=$CLEAN sh -s" <<'REMOTE'
 set -e
 if [ -x /var/bb10rt/stop-android43.sh ]; then
     /var/bb10rt/stop-android43.sh >/dev/null 2>&1 || true
@@ -110,7 +151,16 @@ fi
 for p in $(pidin arg | awk "/android43_ctl/ && !/awk/ {print \$1}"); do
     kill -9 "$p" 2>/dev/null || true
 done
-rm -rf /var/bb10rt
+if [ "$CLEAN" -eq 1 ]; then
+    echo "Clean deploy: wiping /var/bb10rt (including data)..."
+    rm -rf /var/bb10rt
+elif [ -d /var/bb10rt ]; then
+    echo "Preserving existing /var/bb10rt/data (pass --clean for a full reset)..."
+    rm -rf /var/bb10rt/native /var/bb10rt/phase2 /var/bb10rt/shims /var/bb10rt/logs
+    rm -f /var/bb10rt/bb10_exec /var/bb10rt/android43_ctl /var/bb10rt/pb_grab \
+          /var/bb10rt/a43 /var/bb10rt/start-android43.sh /var/bb10rt/stop-android43.sh \
+          /var/bb10rt/PBLauncher.apk
+fi
 unzip -oq /tmp/bb10rt.zip -d /var
 rm -f /tmp/bb10rt.zip
 
@@ -135,7 +185,7 @@ chmod 644 /var/bb10rt/data/misc/keychain/cacerts-added/*.0
 cd / && on -d /var/bb10rt/android43_ctl </dev/null >/dev/null 2>&1
 sleep 1
 pidin arg | grep "[a]ndroid43_ctl"
-'
+REMOTE
 
 echo "=== 4. Installing android43-host.bar ==="
 timeout 30 python3 "$PB_ROOT/scripts/pb_install.py" "$OUT/android43-host.bar"
@@ -215,13 +265,15 @@ PY
     timeout 15 scp -O "${SSH_OPTS[@]}" "$TMPS" "$HOST:/var/bb10rt/data/data/com.android.providers.settings/databases/settings.db"
 fi
 
-timeout 20 ssh "${SSH_OPTS[@]}" "$HOST" '
+timeout 20 ssh "${SSH_OPTS[@]}" "$HOST" "CLEAN=$CLEAN sh -s" <<'REMOTE'
 set -e
 chmod 666 /var/bb10rt/data/data/com.android.systemui/databases/qnx_settings.db 2>/dev/null || true
 chmod 666 /var/bb10rt/data/data/com.android.providers.settings/databases/settings.db 2>/dev/null || true
 if [ -d /var/bb10rt/data/data/org.videolan.vlc ]; then
-    mkdir -p /var/bb10rt/data/data/org.videolan.vlc/shared_prefs
-    cat <<EOF > /var/bb10rt/data/data/org.videolan.vlc/shared_prefs/org.videolan.vlc_preferences.xml
+    VLC_PREFS=/var/bb10rt/data/data/org.videolan.vlc/shared_prefs/org.videolan.vlc_preferences.xml
+    if [ "$CLEAN" -eq 1 ] || [ ! -f "$VLC_PREFS" ]; then
+        mkdir -p /var/bb10rt/data/data/org.videolan.vlc/shared_prefs
+        cat <<'EOF' > "$VLC_PREFS"
 <?xml version="1.0" encoding="utf-8" standalone="yes" ?>
 <map>
     <string name="opengl">0</string>
@@ -231,7 +283,8 @@ if [ -d /var/bb10rt/data/data/org.videolan.vlc ]; then
     <boolean name="onboarding_done" value="true" />
 </map>
 EOF
-    chmod -R 777 /var/bb10rt/data/data/org.videolan.vlc/shared_prefs
+        chmod -R 777 /var/bb10rt/data/data/org.videolan.vlc/shared_prefs
+    fi
 fi
 echo "OK: Android 4.3 deployed cleanly. Tap the Android 4.3 icon on your PlayBook Home Screen."
-'
+REMOTE

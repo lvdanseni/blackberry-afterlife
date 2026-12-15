@@ -100,30 +100,36 @@ It is still a 2011 tablet with 1 GB of RAM, so it will not replace a modern iPad
 
 ## Quick Start
 
-### 1. First-time flash, harden, and full restore (Linux only, 5 commands)
-Everything is built from public downloads (see [Reproducing from scratch](#reproducing-from-scratch) below). Once the prerequisites are in place, the whole revival is five commands:
+### 1. First-time flash, harden, and full restore (Linux only)
+Everything is built from public downloads (see [Reproducing from scratch](#reproducing-from-scratch) below). Once the prerequisites are in place (`playbook/scripts/flash-playbook.sh --check`):
 
 1. **Flash Psyden's `ROOT V1.4` image** (unplug, power completely off, plug back in when prompted; `"Signature send error"` is harmless on PlayBook):
    ```sh
    playbook/scripts/flash-playbook.sh
    ```
 2. **Enable Development Mode** on the tablet (*Settings -> Security -> Development Mode*, set a device password) and set *Settings -> Storage & Sharing -> USB Connections* to **Connect to Mac**.
-3. **Root, harden, debloat, and upgrade stock Browser TLS 1.2** (installs your SSH key, closes port 9090, removes `/q` mount, trims unused daemons, resets third-party URLs, fixes `sys.android` permissions while keeping `start-android-core.sh` `0777`, removes 20 dead cloud apps, stages OpenSSL 1.0.2u + 236 CAs, and syncs clock):
+3. **One-command full restore** (clears stale host key, roots, hardens, removes 20 dead cloud apps, auto-builds/stages OpenSSL 1.0.2u + 236 CAs, syncs clock, deploys AL Browser + Android 4.3 + APKs, applies Home Screen layout, and runs the health check):
    ```sh
-   PB_PASSWORD=<device-password> playbook/scripts/setup-playbook.sh playbook
+   PB_PASSWORD=<device-password> playbook/scripts/setup-playbook.sh \
+     --wait --reset-known-host --with-al-browser --with-android43 --apply-layout \
+     playbook [vlc.apk koreader.apk opencamera.apk chromadoze.apk]
    ```
-4. **Optional: deploy AL Browser and/or Android 4.3** (skip whichever you do not want; `restore-layout.sh` and `check-health.sh` adapt automatically, and you only pass the APKs you actually want to install):
-   ```sh
-   # Optional: modern TLS 1.3 AL Browser (requires WPE WebKit build)
-   common/al-browser/deploy.sh playbook
 
-   # Optional: Android 4.3 runtime + PBLauncher (pass zero or more APKs you downloaded)
-   PB_PASSWORD=<device-password> playbook/android-runtime/deploy.sh playbook [vlc.apk koreader.apk opencamera.apk chromadoze.apk]
-   ```
-5. **Apply Home Screen layout and verify everything** (puts AL Browser in dock slot #1, Android 4.3 in the dock, shortcuts in grid, and runs the 19-point read-only health check):
-   ```sh
-   playbook/scripts/restore-layout.sh && playbook/scripts/check-health.sh playbook
-   ```
+Or run the base setup and optional components step by step (`restore-layout.sh` and `check-health.sh` adapt automatically, and `android-runtime/deploy.sh` preserves existing `/var/bb10rt/data` unless `--clean` is passed):
+
+```sh
+# Base setup only (root, harden, debloat, OpenSSL 1.0.2u + CAs, clock sync)
+PB_PASSWORD=<device-password> playbook/scripts/setup-playbook.sh --reset-known-host playbook
+
+# Optional: modern TLS 1.3 AL Browser (requires WPE WebKit build)
+common/al-browser/deploy.sh playbook
+
+# Optional: Android 4.3 runtime + PBLauncher (pass zero or more APKs; preserves data unless --clean)
+PB_PASSWORD=<device-password> playbook/android-runtime/deploy.sh playbook [vlc.apk koreader.apk opencamera.apk chromadoze.apk]
+
+# Apply Home Screen layout and verify everything
+playbook/scripts/restore-layout.sh playbook && playbook/scripts/check-health.sh playbook
+```
 
 Full step-by-step flashing and initial rooting background is in [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md).
 

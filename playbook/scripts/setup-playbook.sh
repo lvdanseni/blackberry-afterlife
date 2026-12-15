@@ -9,13 +9,108 @@
 #   6. Installs OpenSSL 1.0.2u + Mozilla 2026 CAs for the stock Browser and syncs clock
 #
 # Usage:
-#   PB_PASSWORD=yourpw playbook/scripts/setup-playbook.sh [ssh-host] [pubkey-path]
+#   PB_PASSWORD=yourpw playbook/scripts/setup-playbook.sh [options] [ssh-host] [pubkey-path | extra.apk ...]
+#
+# Options:
+#   --wait [SECONDS]    Wait up to SECONDS (default 300) for Dev Mode HTTPS on PB_IP:443
+#   --pubkey PATH       SSH public key to install (default: ~/.ssh/playbook.pub)
+#   --reset-known-host  Clear stale post-flash host key entry before connecting over SSH
+#   --with-al-browser   Also deploy AL Browser (common/al-browser/deploy.sh)
+#   --with-android43    Also deploy Android 4.3 runtime + any trailing .apk arguments
+#   --clean-android43   Pass --clean to android-runtime/deploy.sh (implies --with-android43)
+#   --apply-layout      Apply Home Screen layout + bookmarks (playbook/scripts/restore-layout.sh)
+#   --skip-health       Skip final check-health.sh (only run automatically if optional steps selected)
+#   -h, --help          Show this help
 # Defaults: ssh-host=playbook, pubkey-path=~/.ssh/playbook.pub, PB_IP=169.254.0.1
 set -euo pipefail
 
-HOST="${1:-playbook}"
-PUBKEY="${2:-$HOME/.ssh/playbook.pub}"
+HOST="playbook"
+HOST_SET=0
+PUBKEY="$HOME/.ssh/playbook.pub"
 PB_IP="${PB_IP:-169.254.0.1}"
+WAIT_SECS=0
+RESET_KNOWN_HOST=0
+WITH_AL_BROWSER=0
+WITH_ANDROID43=0
+CLEAN_ANDROID43=0
+APPLY_LAYOUT=0
+SKIP_HEALTH=0
+EXTRA_APKS=()
+
+usage() {
+    sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --wait)
+            if [ $# -ge 2 ] && [[ "$2" =~ ^[0-9]+$ ]]; then
+                WAIT_SECS="$2"
+                shift 2
+            else
+                WAIT_SECS=300
+                shift
+            fi
+            ;;
+        --pubkey)
+            PUBKEY="$2"
+            shift 2
+            ;;
+        --reset-known-host)
+            RESET_KNOWN_HOST=1
+            shift
+            ;;
+        --with-al-browser)
+            WITH_AL_BROWSER=1
+            shift
+            ;;
+        --with-android43)
+            WITH_ANDROID43=1
+            shift
+            ;;
+        --clean-android43)
+            WITH_ANDROID43=1
+            CLEAN_ANDROID43=1
+            shift
+            ;;
+        --apply-layout)
+            APPLY_LAYOUT=1
+            shift
+            ;;
+        --skip-health)
+            SKIP_HEALTH=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        -*)
+            echo "ERROR: Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+        *.apk)
+            EXTRA_APKS+=("$1")
+            WITH_ANDROID43=1
+            shift
+            ;;
+        *.pub)
+            PUBKEY="$1"
+            shift
+            ;;
+        *)
+            if [ "$HOST_SET" -eq 0 ]; then
+                HOST="$1"
+                HOST_SET=1
+                shift
+            else
+                PUBKEY="$1"
+                shift
+            fi
+            ;;
+    esac
+done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PB_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
@@ -34,11 +129,46 @@ fi
 
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
 
+if [ "$WAIT_SECS" -gt 0 ]; then
+    echo "=== 0. Waiting up to ${WAIT_SECS}s for PlayBook Dev Mode on ${PB_IP}:443 ==="
+    waited=0
+    while [ "$waited" -lt "$WAIT_SECS" ]; do
+        if timeout 5 python3 -c "import socket,sys; s=socket.create_connection((sys.argv[1],443),3); s.close()" "$PB_IP" 2>/dev/null; then
+            echo "Dev Mode HTTPS ready after ${waited}s."
+            break
+        fi
+        sleep 5
+        waited=$((waited + 5))
+    done
+    if [ "$waited" -ge "$WAIT_SECS" ]; then
+        echo "ERROR: Timed out after ${WAIT_SECS}s waiting for ${PB_IP}:443." >&2
+        exit 1
+    fi
+fi
+
 echo "=== 1. Running initial tethered root ==="
 timeout 45 python3 "$PB_ROOT/third-party/psyden/PlayBook-root-setup-V3.py" --ip "$PB_IP" --password "$PB_PASSWORD"
 sleep 3
 
+if [ "$RESET_KNOWN_HOST" -eq 1 ]; then
+    KH=$(ssh -G "$HOST" 2>/dev/null | awk '$1 == "userknownhostsfile" {print $2; exit}')
+    KH="${KH/#\~/$HOME}"
+    if [ -n "$KH" ] && [ -f "$KH" ]; then
+        echo "Clearing stale host key for $HOST / $PB_IP in $KH..."
+        ssh-keygen -R "$HOST" -f "$KH" >/dev/null 2>&1 || true
+        ssh-keygen -R "$PB_IP" -f "$KH" >/dev/null 2>&1 || true
+    fi
+fi
+
 echo "=== 2. Installing your SSH key ($PUBKEY) ==="
+SSH_ERR=$(timeout 10 ssh "${SSH_OPTS[@]}" "$HOST" 'true' 2>&1) || true
+if echo "$SSH_ERR" | grep -q "REMOTE HOST IDENTIFICATION HAS CHANGED"; then
+    KH=$(ssh -G "$HOST" 2>/dev/null | awk '$1 == "userknownhostsfile" {print $2; exit}')
+    echo "ERROR: PlayBook SSH host key changed (normal after a fresh flash)." >&2
+    echo "Re-run with --reset-known-host, or clear it manually:" >&2
+    echo "  ssh-keygen -R $PB_IP${KH:+ -f $KH}" >&2
+    exit 1
+fi
 if ! timeout 10 ssh "${SSH_OPTS[@]}" "$HOST" 'true' 2>/dev/null; then
     timeout 20 python3 "$PB_ROOT/third-party/psyden/QCL.py" --host "$PB_IP" put "$PUBKEY" /accounts/devuser/.ssh/authorized_keys2 || true
     sleep 1
@@ -236,7 +366,13 @@ PY
 
 echo "=== 5. Staging OpenSSL 1.0.2u + Mozilla 2026 CAs for stock Browser ==="
 if [ ! -f "$PB_ROOT/openssl/out/libssl.so.2" ] || [ ! -f "$PB_ROOT/openssl/out/libcrypto.so.2" ]; then
-    echo "WARNING: playbook/openssl/out/lib{ssl,crypto}.so.2 not built yet; skipping /var/tls102 (run playbook/openssl/build.sh first)."
+    if [ -x "$PB_ROOT/openssl/build.sh" ]; then
+        echo "OpenSSL 1.0.2u libraries not built yet; running playbook/openssl/build.sh..."
+        "$PB_ROOT/openssl/build.sh"
+    fi
+fi
+if [ ! -f "$PB_ROOT/openssl/out/libssl.so.2" ] || [ ! -f "$PB_ROOT/openssl/out/libcrypto.so.2" ]; then
+    echo "WARNING: playbook/openssl/out/lib{ssl,crypto}.so.2 not available; skipping /var/tls102."
 else
     if [ ! -d "$PB_ROOT/android-runtime/out/cacerts" ]; then
         python3 "$PB_ROOT/android-runtime/sync_cacerts.py"
@@ -268,9 +404,41 @@ fi
 echo "=== 6. Syncing clock and timezone ==="
 "$REPO_ROOT/common/scripts/sync-time.sh" "$HOST"
 
+if [ "$WITH_AL_BROWSER" -eq 1 ]; then
+    echo ""
+    echo "=== 7. Deploying AL Browser ==="
+    "$REPO_ROOT/common/al-browser/deploy.sh" "$HOST"
+fi
+
+if [ "$WITH_ANDROID43" -eq 1 ]; then
+    echo ""
+    echo "=== 8. Deploying Android 4.3 runtime ==="
+    A43_ARGS=()
+    [ "$CLEAN_ANDROID43" -eq 1 ] && A43_ARGS+=(--clean)
+    A43_ARGS+=("$HOST")
+    if [ "${#EXTRA_APKS[@]}" -gt 0 ]; then
+        A43_ARGS+=("${EXTRA_APKS[@]}")
+    fi
+    "$PB_ROOT/android-runtime/deploy.sh" "${A43_ARGS[@]}"
+fi
+
+if [ "$APPLY_LAYOUT" -eq 1 ]; then
+    echo ""
+    echo "=== 9. Applying Home Screen layout & bookmarks ==="
+    "$SCRIPT_DIR/restore-layout.sh" "$HOST"
+fi
+
+if [ "$SKIP_HEALTH" -eq 0 ] && { [ "$WITH_AL_BROWSER" -eq 1 ] || [ "$WITH_ANDROID43" -eq 1 ] || [ "$APPLY_LAYOUT" -eq 1 ]; }; then
+    echo ""
+    echo "=== 10. Running health check ==="
+    "$SCRIPT_DIR/check-health.sh" "$HOST"
+fi
+
 echo ""
-echo "=== PlayBook base setup complete ==="
-echo "Next steps:"
-echo "  common/al-browser/deploy.sh $HOST"
-echo "  PB_PASSWORD=<pw> playbook/android-runtime/deploy.sh $HOST"
-echo "  playbook/scripts/restore-layout.sh && playbook/scripts/check-health.sh $HOST"
+echo "=== PlayBook setup complete ==="
+if [ "$WITH_AL_BROWSER" -eq 0 ] || [ "$WITH_ANDROID43" -eq 0 ] || [ "$APPLY_LAYOUT" -eq 0 ]; then
+    echo "Optional next steps:"
+    [ "$WITH_AL_BROWSER" -eq 0 ] && echo "  common/al-browser/deploy.sh $HOST"
+    [ "$WITH_ANDROID43" -eq 0 ] && echo "  PB_PASSWORD=<pw> playbook/android-runtime/deploy.sh $HOST [extra.apk ...]"
+    [ "$APPLY_LAYOUT" -eq 0 ] && echo "  playbook/scripts/restore-layout.sh $HOST && playbook/scripts/check-health.sh $HOST"
+fi

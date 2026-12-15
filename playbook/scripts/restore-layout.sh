@@ -3,16 +3,19 @@
 # update /var/etc/default_dock and /var/etc/default_order as persistent defaults,
 # install the Dev Mode and fast.com home-screen shortcuts (slots 12-13 on Page 1),
 # and replace the Browser's default bookmarks with clean HTTPS bookmarks.
-# Requires root SSH (`ssh playbook`) and `playbook/layout/`.
+# Usage: playbook/scripts/restore-layout.sh [ssh-host]   (default: playbook)
 set -euo pipefail
+
+HOST="${1:-playbook}"
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 LAYOUT_ROOT="$(cd "$SCRIPT_DIR/../layout" && pwd)"
 LAYOUT_DIR="$LAYOUT_ROOT/2026-10-03"
 
-scp -O "$LAYOUT_DIR/dock" "$LAYOUT_DIR/core.all" "$LAYOUT_DIR/catstate" "$LAYOUT_DIR/userapps" "$LAYOUT_ROOT/devmode-icon-86.png" "$LAYOUT_ROOT/fast-icon-86.png" playbook:/tmp/
+timeout 25 scp -O "${SSH_OPTS[@]}" "$LAYOUT_DIR/dock" "$LAYOUT_DIR/core.all" "$LAYOUT_DIR/catstate" "$LAYOUT_DIR/userapps" "$LAYOUT_ROOT/devmode-icon-86.png" "$LAYOUT_ROOT/fast-icon-86.png" "${HOST}:/tmp/"
 
-ssh -o BatchMode=yes playbook '
+timeout 60 ssh "${SSH_OPTS[@]}" "$HOST" '
 set -e
 # 1. Install offline Dev Mode redirect HTML + appworld:// -> sys.systemtray deep-link mapping
 mkdir -p /accounts/1000/shared/misc
@@ -101,8 +104,8 @@ pidin arg | grep -E "navigator|launcher-secure|SystemTray|adl -runtime"
 BROWSER_DATA="/accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0/data"
 TMPDB=$(mktemp /tmp/pb-browser-XXXXXX.db)
 rm -f "$TMPDB"
-if ssh -o BatchMode=yes playbook "test -f $BROWSER_DATA/browser-v1.0.db"; then
-    scp -O "playbook:$BROWSER_DATA/browser-v1.0.db" "$TMPDB"
+if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "test -f $BROWSER_DATA/browser-v1.0.db"; then
+    timeout 20 scp -O "${SSH_OPTS[@]}" "${HOST}:$BROWSER_DATA/browser-v1.0.db" "$TMPDB"
 fi
 python3 - "$TMPDB" <<'PY'
 import sqlite3, sys
@@ -149,10 +152,10 @@ for url, title in [
 con.commit()
 con.close()
 PY
-ssh -o BatchMode=yes playbook "mkdir -p $BROWSER_DATA"
-scp -O "$TMPDB" "playbook:$BROWSER_DATA/browser-v1.0.db"
+timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "mkdir -p $BROWSER_DATA"
+timeout 20 scp -O "${SSH_OPTS[@]}" "$TMPDB" "${HOST}:$BROWSER_DATA/browser-v1.0.db"
 rm -f "$TMPDB"
-ssh -o BatchMode=yes playbook "chown 100001000:10000 $BROWSER_DATA/browser-v1.0.db && chmod 644 $BROWSER_DATA/browser-v1.0.db"
+timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "chown 100001000:10000 $BROWSER_DATA/browser-v1.0.db && chmod 644 $BROWSER_DATA/browser-v1.0.db"
 
 # 8. Sync PlayBook clock and timezone to the host laptop.
-"$SCRIPT_DIR/sync-time.sh" playbook
+"$SCRIPT_DIR/sync-time.sh" "$HOST"
