@@ -41,7 +41,7 @@ case "$SSH_DIR" in
 esac
 
 echo "=== HARDENING, SHUTDOWN & DAEMON TRIM ==="
-if pidin arg | grep -q "[q]conn"; then
+if pidin arg | awk "/qconn/ && !/qconnDoor/ && !/awk/" | grep -q .; then
     warn "qconn is running (unauthenticated port 9090)"
 else
     ok "qconn not running"
@@ -61,7 +61,7 @@ if grep -q "^PasswordAuthentication no" /accounts/devuser/sshd_config 2>/dev/nul
 else
     warn "sshd_config missing PasswordAuthentication no or PermitEmptyPasswords no"
 fi
-if pidin arg | grep -q "DenyUsers=root"; then
+if pidin arg | awk "/\\/usr\\/sbin\\/sshd/ && /DenyUsers=root/" | grep -q .; then
     warn "sshd running with stock DenyUsers=root args"
 else
     ok "sshd running in hardened root mode"
@@ -79,10 +79,10 @@ else
 fi
 
 echo "=== SANDBOX /tmp, TLS 1.2 & AL BROWSER ==="
-TMP_LS=$(ls -ld /tmp 2>/dev/null || true)
+TMP_LS=$(ls -ld /tmp/ 2>/dev/null || true)
 case "$TMP_LS" in
-    drwxrwxrwt*) ok "/tmp is sticky world-writable (1777)" ;;
-    *) warn "/tmp is not 1777 (blocks android43_host at 92%): $TMP_LS" ;;
+    drwxrwxrwt*|drwxrwxrwx*) ok "/tmp/ is world-writable" ;;
+    *) warn "/tmp/ is not world-writable (blocks android43_host at 92%): $TMP_LS" ;;
 esac
 if ls -la /base/usr/lib/libssl.so.2 2>/dev/null | grep -q "/var/tls102/libssl.so.2"; then
     TLS_CERTS=$(ls /var/tls102/certs/*.0 2>/dev/null | awk "END{print NR+0}")
@@ -153,7 +153,11 @@ if [ -d /var/bb10rt ] || ls -d /apps/com.local.android43.* >/dev/null 2>&1; then
         warn "qnx_settings.db missing"
     fi
     echo "Running Android 4.3 processes:"
-    pidin -F "%a %A" | grep -E "zygote|system_server|systemapps|pblauncher" | grep -v grep || echo "  (idle / stopped)"
+    if [ -f /tmp/android43_ready ] || pidin arg | grep -q "[a]ndroid43_host"; then
+        pidin -F "%a %A" | grep -E "zygote|system_server|systemapps|pblauncher" | grep -v grep || echo "  (starting...)"
+    else
+        echo "  (idle / stopped)"
+    fi
 else
     skip "Android 4.3 runtime not installed (optional)"
 fi

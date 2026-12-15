@@ -103,7 +103,7 @@ It is still a 2011 tablet with 1 GB of RAM, so it will not replace a modern iPad
 ### 1. First-time flash, harden, and full restore (Linux only)
 Everything is built from public downloads (see [Reproducing from scratch](#reproducing-from-scratch) below). Once the prerequisites are in place (`playbook/scripts/flash-playbook.sh --check`):
 
-1. **Flash Psyden's `ROOT V1.4` image** (unplug, power completely off, plug back in when prompted; `"Signature send error"` is harmless on PlayBook):
+1. **Flash Psyden's `ROOT V1.4` image** (if the PlayBook is already powered on and connected over USB, `bb10mt` reboots it into BootROM automatically; only unplug, power off, and replug if it stays at `Connecting to BootROM...`; `"Signature send error"` is harmless on PlayBook):
    ```sh
    playbook/scripts/flash-playbook.sh
    ```

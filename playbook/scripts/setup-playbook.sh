@@ -127,7 +127,7 @@ if [ ! -f "$PUBKEY" ]; then
     exit 1
 fi
 
-SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
 
 if [ "$WAIT_SECS" -gt 0 ]; then
     echo "=== 0. Waiting up to ${WAIT_SECS}s for PlayBook Dev Mode on ${PB_IP}:443 ==="
@@ -181,7 +181,7 @@ timeout 20 scp -O "${SSH_OPTS[@]}" "$SCRIPT_DIR/android-perms-fix.sh" "$HOST:/tm
 timeout 60 ssh "${SSH_OPTS[@]}" "$HOST" '
 set -e
 # Close unauthenticated qconn and remove /q loopback mount
-for p in $(pidin arg | awk "/qconn/ && !/awk/ {print \$1}"); do kill -9 "$p" 2>/dev/null || true; done
+for p in $(pidin arg | awk "/qconn/ && !/qconnDoor/ && !/awk/ {print \$1}"); do kill -9 "$p" 2>/dev/null || true; done
 umount -f /q 2>/dev/null || true
 chmod 1777 /tmp 2>/dev/null || true
 
@@ -294,6 +294,11 @@ chmod -R go-w /accounts/devuser
 chown -R devuser:devuser /accounts/devuser/.ssh
 chmod 700 /accounts/devuser/.ssh
 chmod 600 /accounts/devuser/.ssh/authorized_keys2
+# Also mirror the key into root-owned authorized_keys so Dev Mode / BerryShell
+# overwriting authorized_keys2 on port 4455 never locks out your main SSH key.
+cp /accounts/devuser/.ssh/authorized_keys2 /accounts/devuser/.ssh/authorized_keys
+chown 0:0 /accounts/devuser/.ssh/authorized_keys
+chmod 644 /accounts/devuser/.ssh/authorized_keys
 
 # Fix stock sys.android permissions (keeps native/scripts/ and start-android-core.sh 0777!)
 /bin/sh /tmp/android-perms-fix.sh

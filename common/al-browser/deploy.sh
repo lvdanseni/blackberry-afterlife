@@ -128,10 +128,10 @@ print "action::install\npackage_location::/var/tmp/al-browser.bar\nextras::sourc
 EOF
     _w=0
     while [ "$_w" -lt 3 ]; do
-        pidin -F "%a %A" 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q . && break
+        pidin -F "%a %A" 2>/dev/null | awk "/\\/sud\\.py/ && !/awk/" | grep -q . && break
         sleep 1; _w=$((_w + 1))
     done
-    if ! pidin -F "%a %A" 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q .; then
+    if ! pidin -F "%a %A" 2>/dev/null | awk "/\\/sud\\.py/ && !/awk/" | grep -q .; then
         cd / && on -d /base/usr/sbin/sud.sh </dev/null >/dev/null 2>&1
     fi
     __upd << "EOF"
@@ -162,12 +162,18 @@ EOF
     rm -f "$P"
 fi
 rm -f /var/tmp/al-browser.bar
+FOUND=0
 for f in /apps/com.afterlife.browser.*/native/al-launcher; do
     if [ -f "$f" ]; then
         chmod 755 "$f"
         [ -x /proc/boot/pathtrust ] && /proc/boot/pathtrust !"$f" 2>/dev/null || true
+        FOUND=1
     fi
 done
+if [ "$FOUND" -ne 1 ]; then
+    echo "ERROR: AL Browser BAR did not install (/apps/com.afterlife.browser.*/native/al-launcher missing)" >&2
+    exit 1
+fi
 '
 
 echo "=== AL Browser deployed cleanly to $HOST ($PLATFORM) ==="
