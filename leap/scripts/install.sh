@@ -138,33 +138,35 @@ wait_android_start_and_link() {
     return 1
 }
 
-preinstall_pkg() {
-    app="$1".`date -t`
-    appx="$1"
-
-    export app
-    export UPD_DIR
-
-    log "Action: Pre-installing ${appx}"
+stage_next_boot_getroot() {
+    typeset getroot_dir="${UPD_DIR}getroot"
+    typeset next_job="getroot.$(date -t 2>/dev/null || date +%s)"
+    log "Staging next-boot getroot (${getroot_dir} -> ${next_job})..."
     run_as __upd "
-        mkdir -p \"${UPD_DIR}${app}\"
-        unzip -q -o -d \"${UPD_DIR}${app}\" \"${INST_BASE}${appx}.bar\"
+        if [ ! -f \"${getroot_dir}/META-INF/MANIFEST.MF\" ] && [ -f \"${INST_BASE}getroot.bar\" ]; then
+            mkdir -p \"${getroot_dir}\"
+            unzip -q -o -d \"${getroot_dir}\" \"${INST_BASE}getroot.bar\"
+        fi
     "
-
     __pps <<EOF >> "$LOG_FILE" 2>&1
         for p_path in /var/pps/system@*/installer@*/upd@*/current@*; do
             if [ -d "\$p_path" ]; then
-                print -r "@\$app
+                for oldf in "\$p_path"/getroot.*@88.88.777; do
+                    [ -f "\$oldf" ] || continue
+                    base="\${oldf##*/}"
+                    name="\${base%%@*}"
+                    [ -e "/pps/system/installer/upd/current/\${name}" ] || rm -f "\$oldf"
+                done
+                print -r "@${next_job}
 action::install_apk
-package_location::\${UPD_DIR}\$app
+package_location::${getroot_dir}
 extras::source::apk
-" > "\$p_path/\$app@88.88.777"
-                echo "Registered \$app in: \$p_path"
+" > "\$p_path/${next_job}@88.88.777"
+                echo "Staged ${next_job} in: \$p_path"
             fi
         done
         exit 0
 EOF
-    unset app
 }
 
 # --- Lock handling (with stale PID check) ---
@@ -180,11 +182,14 @@ fi
 print "$$" > "$LOCK_FILE"
 trap cleanup EXIT
 
-# --- Step 1: Ensure /var/android/getroot exists and preinstall only if getroot is not mounted ---
-if [ -d "/apps/sys.data.getroot.andrBgJqi6F824h1CwDnH9pryMe8" ] && [ -x "/base/bin/__apps" ] && [ -x "/base/bin/__android_root" ]; then
-    log "sys.data.getroot already mounted; next-boot job will be staged by btool."
+# --- Step 1: Immediately re-stage next-boot getroot (fixed dir = 0 disk growth) ---
+# Runlevel 0 sud_start deletes /var/android/getroot after mounting sys.data.getroot.
+# Re-staging immediately here (and re-verifying in btool after runlevel 'final') ensures
+# an interrupted boot cannot permanently drop AutoRoot.
+if [ -x "/base/bin/__upd" ] && [ -x "/base/bin/__pps" ]; then
+    stage_next_boot_getroot
 else
-    preinstall_pkg "getroot"
+    log "WARNING: __upd/__pps missing (sys.data.getroot not mounted at Runlevel 0)."
 fi
 
 # --- Step 2: Ensure clean backup of original start-android-core.sh ---

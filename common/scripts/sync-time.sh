@@ -40,7 +40,7 @@ EPOCH_NOW=$(date -u +%s)
 
 echo "Syncing $HOST to host time: $(date) (IANA=$IANA_TZ, POSIX=$POSIX_TZ)"
 
-ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" "
+timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "$HOST" "
 set -e
 date -u '$UTC_STAMP' >/dev/null
 if [ -d /base/usr/share/zoneinfo ]; then

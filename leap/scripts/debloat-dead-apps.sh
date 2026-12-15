@@ -12,8 +12,19 @@ if [ "${2:-}" = "--dry-run" ] || [ "${1:-}" = "--dry-run" ]; then
     [ "${1:-}" = "--dry-run" ] && HOST="bb10"
 fi
 
-ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" "DRY_RUN=$DRY_RUN sh -s" << 'REMOTE'
+SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
+
+timeout 240 ssh $SSH_OPTS "$HOST" "DRY_RUN=$DRY_RUN sh -s" << 'REMOTE'
 set -e
+
+ensure_sud() {
+    _w=0
+    while [ "$_w" -lt 3 ]; do
+        pidin -F "%a %A" 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q . && return 0
+        sleep 1; _w=$((_w + 1))
+    done
+    cd / && on -d /base/usr/sbin/sud.sh </dev/null >/dev/null 2>&1
+}
 
 DEAD_APPS="
 com.amazon.venezia
@@ -62,10 +73,14 @@ for pkg in $DEAD_APPS; do
     fi
 
     echo "Uninstalling $pkg ($pkg_id)..."
-    out=$(__upd << EOF
+    __upd << EOF
 JOB=/pps/system/installer/upd/current/job.${pkg_id}
 rm -f "\$JOB"
 print "action::update_app_metadata\npackage_id::${pkg_id}\nmetadata:json:{\"permanent\":\"\"}\n" > "\$JOB"
+EOF
+    ensure_sud
+    out=$(__upd << EOF
+JOB=/pps/system/installer/upd/current/job.${pkg_id}
 i=0
 while [ "\$i" -lt 20 ]; do
     grep -q "^result::" "\$JOB" 2>/dev/null && break

@@ -2,6 +2,8 @@
 
 If you have an old **BlackBerry 10 phone** sitting in a drawer, this guide turns it from abandoned hardware into a clean, fast, useful everyday tool again, using only Linux (no Windows at any step).
 
+![Debloated BlackBerry Leap Home Screen with AL Browser, Fennec F-Droid, VLC, ChromaDoze, Open Camera, KOReader, and Term49](images/home-screen.png)
+
 Everything here was built and cold-boot verified on a **BlackBerry Leap (STR100-2)** running BB10 `10.3.3.3216`, and the browser, scripts, and tooling are written to work across the **BlackBerry 10 family** (Leap, Z30, Z10, Q10, Q5, Classic, and Passport).
 
 ---
@@ -58,31 +60,35 @@ It is a 2015 phone with a dual-core 1.5 GHz Krait CPU, 2 GB RAM, and Android 4.3
 
 ---
 
-## Quick Start (already rooted on BB10 10.3.3)
+## Quick Start
 
-Once your BB10 phone is flashed with AutoRoot v3 and reachable over USB SSH (`ssh bb10`, `169.254.0.1`):
+### 1. First-time flash and full restore (Linux only)
+Once you have downloaded the prerequisites below into `leap/firmware/` and `leap/v3root/`:
 
 ```sh
-# 1. Harden AutoRoot v3 (self-detaching btool, USB-only SSH, dead-daemon & log-loop cleanup)
-#    Backs up originals to /var/rootdata/orig-backup/ first
-leap/scripts/deploy-hardening.sh bb10
+# 1. Flash stock OS + radio, then build and flash patched AutoRoot v3 (auto-retries BootROM,
+#    guards device password attempts, patches Android *.cfg perms, generates unique SSH host key)
+leap/scripts/flash-bb10.sh --all --pubkey ~/.ssh/bb10_leap.pub
 
-# 2. Upgrade Android 4.3 HTTPS (236 Mozilla 2026 CAs + TLS 1.2 / ECDHE-GCM shim)
-leap/scripts/sync-cacerts.sh bb10
-leap/scripts/deploy-tls12.sh bb10
+# 2. One-command post-flash setup (hardening, Android + native 2026 CAs, TLS 1.2 shim,
+#    debloat 12 dead apps + Amazon block, clock/TZ sync, optional AL Browser / APKs / layout)
+leap/scripts/setup-bb10.sh --with-al-browser --apply-layout bb10 [vlc.apk koreader.apk opencamera.apk chromadoze.apk]
+```
 
-# 3. Remove 12 officially dead cloud apps and permanently block Amazon reinstall
-leap/scripts/debloat-dead-apps.sh bb10
+Or run the base setup and optional components step by step:
 
-# 4. Build and deploy AL Browser (shared native WPE WebKit 2.36.8 + TLS 1.3 browser)
-common/al-browser/build.sh
+```sh
+# Base setup (hardening, 2026 CAs, TLS 1.2 shim, debloat, clock/TZ sync, health check)
+leap/scripts/setup-bb10.sh bb10
+
+# Optional: build & deploy AL Browser (shared native WPE WebKit 2.36.8 + TLS 1.3 browser)
 common/al-browser/deploy.sh bb10
 
-# 5. Install any compatible Android 4.3 APK headlessly over SSH
-leap/scripts/install-apk.sh /path/to/koreader.apk org.koreader.launcher org.koreader.launcher.MainActivity KOReader bb10
+# Optional: install any compatible Android 4.3 APKs headlessly over SSH
+# (auto-extracts package, launcher activity, display name, icons, and BB10 hardware permissions)
+leap/scripts/install-apk.sh --host bb10 /path/to/koreader.apk /path/to/vlc.apk /path/to/opencamera.apk
 
-# 6. Sync clock & timezone from Linux, apply clean Home Screen layout, and verify health
-common/scripts/sync-time.sh bb10
+# Optional: apply clean Home Screen layout (triggers clean reboot) and verify health
 leap/scripts/apply-layout.sh bb10
 leap/scripts/check-health.sh bb10
 ```
@@ -111,10 +117,9 @@ Download these public prerequisites into git-ignored folders:
 High-level Linux flash & root steps (full walkthrough in [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md)):
 
 1. **Host setup:** Install `fuse2` and `libusb`, and copy [../common/51-blackberry.rules](../common/51-blackberry.rules) to `/etc/udev/rules.d/`.
-2. **Leap ID check:** Upstream `bb10mt` (since commit `d45b66b`) already includes the Leap; older `v3root/bb10mt.ini` files need one line added: `06002e0a=LDR_29`.
-3. **Split & flash stock:** `python3 common/al_inspect.py leap/firmware/Z30_10.3.3.3216_STA100.exe leap/firmware/stock`, then flash OS + radio with `bb10mt flash` (start `bb10mt` first, then plug in the powered-off phone).
-4. **Build & flash AutoRoot v3:** Apply our Android-permission fix `patch patch.txt < ../autoroot-v3-patch.txt.diff` inside `leap/v3root/`, place your SSH public key in `patchdata/var/etc/ssh/`, run `./root_v3.sh`, and flash the resulting `.0.unsigned` OS image with the stock `.1.signed` radio.
-5. **Run Quick Start above.**
+2. **Preflight check:** Run `leap/scripts/flash-bb10.sh --check` (verifies `bb10mt`, `libfuse.so.2`, Leap ID `06002e0a=LDR_29` in `bb10mt.ini`, and `patch.txt`).
+3. **Flash stock + AutoRoot v3:** Run `leap/scripts/flash-bb10.sh --all --pubkey ~/.ssh/bb10_leap.pub` (or `--stock` and `--root` separately). It splits the autoloader, applies [autoroot-v3-patch.txt.diff](autoroot-v3-patch.txt.diff), generates a unique PEM RSA host key, builds the `.0.unsigned` AutoRoot image, and flashes with automatic BootROM retries and wrong-password abort protection.
+4. **Run Quick Start above (`leap/scripts/setup-bb10.sh`).**
 
 ---
 
@@ -125,9 +130,10 @@ High-level Linux flash & root steps (full walkthrough in [notes/flashing-bb10-fr
 | [notes/engineering-notes.md](notes/engineering-notes.md) | **For developers & AI agents:** consolidated BB10 pitfalls, dead ends, benchmarks, cold-boot architecture, AL Browser QNX 8.0 fixes, and headless APK mechanics |
 | [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md) | Step-by-step Linux flashing guide and troubleshooting |
 | [autoroot-v3-patch.txt.diff](autoroot-v3-patch.txt.diff) | Fixes AutoRoot v3's `chmod 777` bug that breaks Android apps |
+| [scripts/flash-bb10.sh](scripts/flash-bb10.sh), [scripts/setup-bb10.sh](scripts/setup-bb10.sh) | One-command Linux flasher/AutoRoot builder (with BootROM retry + password-attempt guard) and one-command post-flash setup orchestrator |
 | [scripts/deploy-hardening.sh](scripts/deploy-hardening.sh), [scripts/install.sh](scripts/install.sh), [scripts/btool](scripts/btool), [scripts/sshd-usb.sh](scripts/sshd-usb.sh) | Persistent hardened root, USB-only key-only `sshd` (`ifwatchd`), dead-daemon & migration-log cleanup, RAM-only overlays, and AL Browser `pathtrust` |
-| [scripts/sync-cacerts.sh](scripts/sync-cacerts.sh), [src/tls12_unlock.c](src/tls12_unlock.c), [scripts/deploy-tls12.sh](scripts/deploy-tls12.sh) | Android 4.3 Mozilla 2026 CA store + clean-room TLS 1.2 & ECDHE-GCM shim |
+| [scripts/sync-cacerts.sh](scripts/sync-cacerts.sh), [src/tls12_unlock.c](src/tls12_unlock.c), [scripts/deploy-tls12.sh](scripts/deploy-tls12.sh) | Android 4.3 + native BB10 OpenSSL Mozilla 2026 CA store + clean-room TLS 1.2 & ECDHE-GCM shim |
 | [scripts/debloat-dead-apps.sh](scripts/debloat-dead-apps.sh) | Uninstalls 12 dead cloud apps via `__upd` and blocks Amazon reinstall |
-| [scripts/install-apk.sh](scripts/install-apk.sh) | Headless CLI `.apk` installer via BB10 `upd` (`action::install_apk`) |
-| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the saved 20+8 Home Screen layout and reboots cleanly |
-| [scripts/check-health.sh](scripts/check-health.sh) | Read-only verification of mounts, `getroot` staging, USB SSH, dead daemons, CA count, and TLS 1.2 shim in `zygote` |
+| [scripts/install-apk.sh](scripts/install-apk.sh) | Headless CLI `.apk` installer via BB10 `upd` (`action::install_apk`) with automatic `AndroidManifest.xml` / `resources.arsc` parsing and BB10 hardware permission mapping |
+| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the saved 20+8 Home Screen layout (resolving `/apps/<pkg>.*` across install methods) and reboots cleanly |
+| [scripts/check-health.sh](scripts/check-health.sh) | Read-only pass/skip/warn verification (non-zero exit on warnings) of clock, `getroot`, USB SSH, hardening, dead daemons, Amazon block, Android + native CAs, TLS 1.2 shim, and optional AL Browser |

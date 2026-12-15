@@ -10,12 +10,13 @@ set -eu
 HOST="${1:-bb10}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT_SO="${HERE}/../out/libtls12_unlock.so"
+SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
 
 python3 "${HERE}/build-tls12.py"
 
-scp -O "$OUT_SO" "${HOST}:/var/rootdata/libtls12_unlock.so.new"
+timeout 20 scp -O $SSH_OPTS "$OUT_SO" "${HOST}:/var/rootdata/libtls12_unlock.so.new"
 
-ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" '
+timeout 90 ssh $SSH_OPTS "$HOST" '
 set -e
 APP=/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns
 RD=/var/rootdata
@@ -23,17 +24,23 @@ LIB="$RD/libtls12_unlock.so"
 STOCK_INIT="$APP/native/init.cfg"
 OVERLAY_INIT="$RD/init.cfg"
 
-if [ -f "$LIB" ]; then
-    cat "${LIB}.new" > "$LIB"
+CHANGED=0
+if [ -f "$LIB" ] && cmp -s "${LIB}.new" "$LIB" 2>/dev/null; then
     rm -f "${LIB}.new"
 else
-    mv "${LIB}.new" "$LIB"
+    mv -f "${LIB}.new" "$LIB"
+    CHANGED=1
 fi
 chown 0:0 "$LIB"
 chmod 755 "$LIB"
 "$APP/native/system/bin/r" >/dev/null 2>&1 || true
 /proc/boot/pathtrust !"$LIB"
 /proc/boot/pathtrust !"$APP/native/scripts/start-android-core.sh"
+
+for cf in "$APP/native/default.cfg" "$APP/native/autolaunch.cfg" "$APP/native/system/build.cfg"; do
+    [ -f "$cf" ] && chmod 644 "$cf"
+done
+[ -f "$STOCK_INIT" ] && [ ! -L "$STOCK_INIT" ] && chmod 644 "$STOCK_INIT"
 
 mkdir -p "$RD/orig-backup"
 if [ ! -L "$STOCK_INIT" ]; then
@@ -50,32 +57,40 @@ if [ ! -L "$STOCK_INIT" ]; then
     '\'' "$STOCK_INIT" > "${OVERLAY_INIT}.tmp" && mv "${OVERLAY_INIT}.tmp" "$OVERLAY_INIT"
     chown 89:10011 "$OVERLAY_INIT"
     chmod 644 "$OVERLAY_INIT"
+    CHANGED=1
 fi
 
 ln -sPf "$OVERLAY_INIT" "$STOCK_INIT"
 
-echo "Restarting Android runtime..."
-tries=0
-while [ "$tries" -lt 8 ] && [ "$(ls -ld /proc/[0-9]*/as 2>/dev/null | grep -c " android_")" -gt 0 ]; do
-    [ -e /dev/android/lowmemorykiller ] && echo shrink:-20 > /dev/android/lowmemorykiller || true
-    sleep 1
-    slay -f init 2>/dev/null || true
-    slay -f shrimp 2>/dev/null || true
-    sleep 2
-    tries=$((tries + 1))
-done
-print "msg::start\ndat::sys.android.gYABgKAOw1czN6neiAT72SGO.ns,ORIENTATION=0\nid::deploy_tls" > /pps/services/launcher/control
+zpid=$(pidin -F "%a %A" | awk "/zygote/ && !/awk/ {print \$1; exit}")
+if [ "$CHANGED" -eq 0 ] && [ -n "$zpid" ] && pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so"; then
+    echo "libtls12_unlock.so unchanged and already loaded in zygote ($zpid); skipping Android restart."
+else
+    echo "Restarting Android runtime..."
+    tries=0
+    while [ "$tries" -lt 8 ] && [ "$(ls -ld /proc/[0-9]*/as 2>/dev/null | grep -c " android_")" -gt 0 ]; do
+        [ -e /dev/android/lowmemorykiller ] && echo shrink:-20 > /dev/android/lowmemorykiller || true
+        sleep 1
+        slay -f init 2>/dev/null || true
+        slay -f shrimp 2>/dev/null || true
+        sleep 2
+        tries=$((tries + 1))
+    done
+    print "msg::start\ndat::sys.android.gYABgKAOw1czN6neiAT72SGO.ns,ORIENTATION=0\nid::deploy_tls" > /pps/services/launcher/control
 
-w=0
-while [ "$w" -lt 25 ]; do
-    if grep -q "state::running" /pps/services/android/status 2>/dev/null; then
-        break
-    fi
-    sleep 1
-    w=$((w + 1))
-done
-echo "Android runtime ready in ${w}s:"
-cat /pps/services/android/status | grep -E "state::|mode::"
+    w=0
+    while [ "$w" -lt 45 ]; do
+        zpid=$(pidin -F "%a %A" | awk "/zygote/ && !/awk/ {print \$1; exit}")
+        spid=$(pidin -F "%a %A" | awk "/system_server/ && !/awk/ {print \$1; exit}")
+        if [ -n "$zpid" ] && [ -n "$spid" ] && grep -q "state::running" /pps/services/android/status 2>/dev/null; then
+            break
+        fi
+        sleep 1
+        w=$((w + 1))
+    done
+    echo "Android runtime ready in ${w}s:"
+    cat /pps/services/android/status 2>/dev/null | grep -E "state::|mode::" || true
+fi
 
 zpid=$(pidin -F "%a %A" | awk "/zygote/ && !/awk/ {print \$1; exit}")
 spid=$(pidin -F "%a %A" | awk "/system_server/ && !/awk/ {print \$1; exit}")

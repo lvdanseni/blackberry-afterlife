@@ -19,8 +19,10 @@ if [ ! -f "$OUT/bin/al-browser" ] || [ ! -f "$OUT/al-browser-bb10.bar" ]; then
     "$SCRIPT_DIR/build.sh"
 fi
 
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+
 echo "=== Detecting target platform on $HOST ==="
-PLATFORM=$(ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" \
+PLATFORM=$(timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" \
     'if [ -d /base/usr/share/zoneinfo ]; then echo bb10; else echo playbook; fi')
 echo "Target platform: $PLATFORM"
 
@@ -78,7 +80,7 @@ fi
 
 echo "=== Streaming runtime to /var/albrowser on $HOST ==="
 if [ "$PLATFORM" = "bb10" ]; then
-    tar -C "$STAGE" -cf - bin lib | ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" '
+    tar -C "$STAGE" -cf - bin lib | timeout 120 ssh "${SSH_OPTS[@]}" "$HOST" '
 set -e
 mkdir -p /var/albrowser
 tar -xf - -C /var/albrowser
@@ -87,7 +89,7 @@ else
     # PlayBook Tablet OS 2.1 ships Info-ZIP unzip 6.00 (no tar/gzip/cpio).
     # Use store-only symlink-preserving zip so transfer + unpack stay fast.
     (cd "$STAGE" && zip -0 -q -r -y "$STAGE/albrowser.zip" bin lib)
-    cat "$STAGE/albrowser.zip" | ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" '
+    cat "$STAGE/albrowser.zip" | timeout 120 ssh "${SSH_OPTS[@]}" "$HOST" '
 set -e
 mkdir -p /var/albrowser
 cat > /var/tmp/albrowser.zip
@@ -96,7 +98,7 @@ rm -f /var/tmp/albrowser.zip
 '
 fi
 
-ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" '
+timeout 45 ssh "${SSH_OPTS[@]}" "$HOST" '
 set -e
 rm -f /var/albrowser/lib/libGLESv2.so.2
 chmod -R a+rX /var/albrowser
@@ -115,7 +117,7 @@ done
 '
 
 echo "=== Installing $(basename "$BAR_FILE") on $HOST ==="
-cat "$BAR_FILE" | ssh -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" '
+cat "$BAR_FILE" | timeout 60 ssh "${SSH_OPTS[@]}" "$HOST" '
 set -e
 cat > /var/tmp/al-browser.bar
 if [ -d /base/usr/share/zoneinfo ]; then
@@ -123,6 +125,17 @@ if [ -d /base/usr/share/zoneinfo ]; then
 JOB=/pps/system/installer/upd/current/job.albrowser
 rm -f "$JOB"
 print "action::install\npackage_location::/var/tmp/al-browser.bar\nextras::source::developer\n" > "$JOB"
+EOF
+    _w=0
+    while [ "$_w" -lt 3 ]; do
+        pidin -F "%a %A" 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q . && break
+        sleep 1; _w=$((_w + 1))
+    done
+    if ! pidin -F "%a %A" 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q .; then
+        cd / && on -d /base/usr/sbin/sud.sh </dev/null >/dev/null 2>&1
+    fi
+    __upd << "EOF"
+JOB=/pps/system/installer/upd/current/job.albrowser
 i=0
 while [ "$i" -lt 30 ]; do
     grep -q "^result::" "$JOB" 2>/dev/null && break

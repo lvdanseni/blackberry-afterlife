@@ -1,47 +1,202 @@
 #!/bin/sh
-# Read-only health check for a rooted BlackBerry Leap over USB SSH.
+# Read-only health check for a rooted BlackBerry 10 phone (Leap, Z30, Z10, Q10, Q5, Classic, Passport)
+# over USB SSH. Exits non-zero if any check reports a warning.
+# Usage: leap/scripts/check-health.sh [ssh-host]   (default: bb10)
 set -eu
 
 HOST="${1:-bb10}"
 
-ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 "$HOST" '
+timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "$HOST" '
+WARNS=0
+ok()   { echo "  [OK]   $1"; }
+skip() { echo "  [SKIP] $1"; }
+warn() { echo "  [WARN] $1"; WARNS=$((WARNS + 1)); }
+
 echo "=== SYSTEM ==="
 pidin info | sed -n "1,4p"
-echo "Runlevel: $(cat /dev/shmem/runlevel 2>/dev/null || echo unknown)"
-
-echo "=== BOOT REGION ==="
-/base/bin/boot_region -p | grep -E "requested_region|actual_region|boot_count"
-
-echo "=== GETROOT MOUNTS & NEXT-BOOT STAGING ==="
-mount | grep getroot || echo "WARNING: getroot NOT mounted"
-ls -d /var/android/getroot/META-INF/MANIFEST.MF 2>&1 || echo "WARNING: /var/android/getroot missing"
-ls -la /var/pps/system@*/installer@*/upd@*/current@*/getroot.*@88.88.777 2>&1 || echo "WARNING: next-boot getroot job not staged"
-
-echo "=== SSH LISTENERS & IFWATCHD ==="
-netstat -an | grep "\.22 " || echo "WARNING: port 22 not listening"
-pidin -F "%a %A" | grep -E "ifwatchd.*sshd-usb|/usr/sbin/sshd" | grep -v grep
-
-echo "=== DEAD DAEMONS & MIGRATION LOGGING (should be NONE) ==="
-pidin -F "%a %A" | grep -E "bbidd|racd|analyticd|bbauthengine|emalauncher|ebmservice|qct_mplogsvc|bbsanity|quip|devb-loopback|slog2info -w|sloginfo -w" | grep -v grep || echo "NONE"
-[ -f /var/migration_log.q6fs ] && echo "WARNING: /var/migration_log.q6fs exists" || echo "No migration_log.q6fs"
-
-echo "=== ANDROID RUNTIME, CA CERTS & TLS 1.2 SHIM ==="
-cat /pps/services/android/status 2>&1 | grep -E "state::|mode::" || true
-USER_CA=/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/misc/keychain/cacerts-added
-echo "cacerts-added: $(ls "$USER_CA" 2>/dev/null | wc -l) files"
-echo "system cacerts: $(ls /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/system/etc/security/cacerts 2>/dev/null | wc -l) files"
-[ -f "$USER_CA/4042bcee.0" ] && echo "ISRG Root X1 (4042bcee.0): PRESENT" || echo "ISRG Root X1: MISSING"
-[ -L /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/init.cfg ] && echo "init.cfg overlay: RAM symlink (on-disk stock)" || echo "init.cfg overlay: NOT active"
-zpid=$(pidin -F "%a %A" | awk "/zygote/ && !/awk/ {print \$1; exit}")
-if [ -n "$zpid" ] && pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so"; then
-    echo "TLS 1.2 shim (libtls12_unlock.so): LOADED in zygote ($zpid)"
+TZ_NOW=$(getconf TIMEZONE 2>/dev/null || echo unset)
+YEAR_NOW=$(date +%Y 2>/dev/null || echo 0)
+echo "Clock: $(date) | TZ: $TZ_NOW | Runlevel: $(cat /dev/shmem/runlevel 2>/dev/null || echo unknown)"
+if [ "$YEAR_NOW" -ge 2025 ] 2>/dev/null && [ "$TZ_NOW" != "unset" ] && [ -n "$TZ_NOW" ]; then
+    ok "clock and timezone set ($TZ_NOW)"
 else
-    echo "TLS 1.2 shim (libtls12_unlock.so): NOT loaded in zygote"
+    warn "clock or timezone looks unset (year=$YEAR_NOW, TZ=$TZ_NOW; run common/scripts/sync-time.sh)"
+fi
+/base/bin/boot_region -p 2>/dev/null | grep -E "requested_region|actual_region|boot_count" || true
+
+echo "=== ROOT PERSISTENCE & ANDROID MANIFEST SAFETY ==="
+if mount | grep -q "getroot"; then
+    ok "sys.data.getroot mounted"
+else
+    warn "getroot NOT mounted"
+fi
+if [ -f /var/android/getroot/META-INF/MANIFEST.MF ]; then
+    ok "/var/android/getroot staged"
+else
+    warn "/var/android/getroot/META-INF/MANIFEST.MF missing"
+fi
+if ls /var/pps/system@*/installer@*/upd@*/current@*/getroot.*@88.88.777 >/dev/null 2>&1; then
+    ok "next-boot getroot job staged"
+else
+    warn "next-boot getroot job NOT staged"
 fi
 
-echo "=== LAST LOGS ==="
-echo "-- /tmp/root_update.log (last 8 lines) --"
-tail -n 8 /tmp/root_update.log 2>&1 || true
-echo "-- /tmp/btool.log (last 12 lines) --"
-tail -n 12 /tmp/btool.log 2>&1 || true
+APP=/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns
+SAC="$APP/native/scripts/start-android-core.sh"
+if [ -f "$SAC" ] && ! grep -q "ota_info_pps.sh" "$SAC" 2>/dev/null; then
+    ok "start-android-core.sh clean (no leftover boot-hook injection)"
+else
+    warn "start-android-core.sh missing or still contains ota_info_pps.sh hook"
+fi
+
+BAD_CFG=""
+for cf in "$APP/native/default.cfg" "$APP/native/autolaunch.cfg" "$APP/native/system/build.cfg"; do
+    mode=$(ls -la "$cf" 2>/dev/null | awk "{print \$1}")
+    case "$mode" in
+        -rw-r--r--*) ;;
+        *) BAD_CFG="$BAD_CFG $(basename "$cf"):${mode:-missing}" ;;
+    esac
+done
+if [ -z "$BAD_CFG" ]; then
+    ok "Android *.cfg permissions are 0644 (not world-writable)"
+else
+    warn "Android *.cfg bad permissions:$BAD_CFG"
+fi
+
+echo "=== HARDENING, USB SSH & DEAD DAEMONS ==="
+LISTEN22=$(netstat -an 2>/dev/null | grep "\.22 " || true)
+if echo "$LISTEN22" | grep -q "169\.254\.0\.1\.22 "; then
+    if echo "$LISTEN22" | grep -qE "(\*|0\.0\.0\.0)\.22 "; then
+        warn "sshd also listening on wildcard *:22 (Wi-Fi exposed!)"
+    else
+        ok "sshd bound to USB-only 169.254.0.1:22"
+    fi
+else
+    warn "sshd NOT listening on 169.254.0.1:22"
+fi
+if pidin -F "%a %A" | grep -q "ifwatchd.*sshd-usb"; then
+    ok "ifwatchd watching USB sshd interfaces"
+else
+    warn "ifwatchd sshd-usb watcher not running"
+fi
+if grep -q "^ListenAddress 169\.254\.0\.1" /var/etc/ssh/sshd_config 2>/dev/null && grep -q "^PasswordAuthentication no" /var/etc/ssh/sshd_config 2>/dev/null; then
+    ok "sshd_config hardened (USB-only, key-only)"
+else
+    warn "sshd_config missing ListenAddress 169.254.0.1 or PasswordAuthentication no"
+fi
+RD_MODE=$(ls -ld /var/rootdata 2>/dev/null | awk "{print \$1}")
+case "$RD_MODE" in
+    drwxr-xr-x*) ok "/var/rootdata permissions tightened ($RD_MODE)" ;;
+    *) warn "/var/rootdata permissions unexpected: $RD_MODE" ;;
+esac
+
+DEAD=$(pidin -F "%a %A" | grep -E "bbidd|racd|analyticd|bbauthengine|emalauncher|ebmservice|qct_mplogsvc|bbsanity|quip|devb-loopback|slog2info -w|sloginfo -w" | grep -v grep || true)
+if [ -z "$DEAD" ]; then
+    ok "zero dead BlackBerry daemons or migration loggers running"
+else
+    warn "dead daemons / migration logging still running"
+fi
+if [ -f /var/migration_log.q6fs ]; then
+    warn "/var/migration_log.q6fs exists"
+else
+    ok "no /var/migration_log.q6fs"
+fi
+
+if [ -e /var/rootdata/block.amazon ]; then
+    AMZ_BAD=""
+    for amz in com.amazon.venezia com.amazon.mShop.android; do
+        p="/var/android/$amz"
+        amz_ls=$(ls -la "$p" 2>/dev/null || true)
+        case "$amz_ls" in
+            -r--r--r--*" 0 "*) ;;
+            *) AMZ_BAD="$AMZ_BAD $amz" ;;
+        esac
+    done
+    if [ -z "$AMZ_BAD" ]; then
+        ok "Amazon auto-reinstall blocker intact (0-byte 0444 guards)"
+    else
+        warn "Amazon blocker missing or altered:$AMZ_BAD"
+    fi
+else
+    skip "debloat Amazon blocker not configured (optional)"
+fi
+
+echo "=== ANDROID RUNTIME, TLS 1.2 & CA CERTS ==="
+if grep -q "state::running" /pps/services/android/status 2>/dev/null; then
+    ok "Android 4.3 runtime running"
+else
+    warn "Android 4.3 runtime not in state::running"
+fi
+
+USER_CA=/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/misc/keychain/cacerts-added
+USER_CA_CNT=$(ls "$USER_CA"/*.0 2>/dev/null | awk "END{print NR+0}")
+if [ "$USER_CA_CNT" -ge 100 ] && [ -f "$USER_CA/4042bcee.0" ]; then
+    ok "Android cacerts-added synced ($USER_CA_CNT files, ISRG Root X1 present)"
+else
+    warn "Android cacerts-added low or missing ISRG Root X1 ($USER_CA_CNT files)"
+fi
+if [ -L "$APP/native/system/etc/security/cacerts" ]; then
+    SYS_CA_CNT=$(ls "$APP/native/system/etc/security/cacerts"/*.0 2>/dev/null | awk "END{print NR+0}")
+    ok "Android system cacerts RAM overlay active ($SYS_CA_CNT files, on-disk stock)"
+else
+    warn "Android system cacerts RAM overlay NOT active"
+fi
+
+if [ -d /var/rootdata/native-cacerts ]; then
+    NAT_TGT=$(ls -ld /etc/openssl/certs 2>/dev/null | awk "{print \$NF}")
+    NAT_CNT=$(ls /etc/openssl/certs/*.0 2>/dev/null | awk "END{print NR+0}")
+    if [ "$NAT_TGT" = "/var/rootdata/native-cacerts" ] && [ "$NAT_CNT" -ge 100 ]; then
+        ok "native BB10 OpenSSL CA RAM overlay active ($NAT_CNT .0 certs)"
+    else
+        warn "native BB10 CA overlay staged but not active (target=$NAT_TGT, count=$NAT_CNT)"
+    fi
+else
+    skip "native BB10 OpenSSL CA overlay not staged (run leap/scripts/sync-cacerts.sh)"
+fi
+
+if [ -L "$APP/native/init.cfg" ]; then
+    ok "init.cfg RAM overlay active (on-disk stock preserved)"
+else
+    warn "init.cfg RAM overlay NOT active"
+fi
+zpid=$(pidin -F "%a %A" | awk "/zygote/ && !/awk/ {print \$1; exit}")
+if [ -n "$zpid" ] && pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so"; then
+    ok "TLS 1.2 shim (libtls12_unlock.so) loaded in zygote ($zpid)"
+else
+    warn "TLS 1.2 shim (libtls12_unlock.so) NOT loaded in zygote"
+fi
+
+echo "=== OPTIONAL: AL BROWSER ==="
+if [ -d /var/albrowser ] || ls -d /apps/com.afterlife.browser.* >/dev/null 2>&1; then
+    AL_BIN=$(ls -la /apps/com.afterlife.browser.*/native/al-launcher 2>/dev/null || true)
+    case "$AL_BIN" in
+        -rwx*)
+            if [ -x /var/albrowser/bin/al-browser ]; then
+                ok "AL Browser launcher (+x) and /var/albrowser runtime present"
+            else
+                warn "AL Browser BAR installed but /var/albrowser/bin/al-browser missing"
+            fi
+            ;;
+        "") warn "AL Browser /var/albrowser present but BAR not installed" ;;
+        *) warn "AL Browser launcher missing +x: $AL_BIN" ;;
+    esac
+else
+    skip "AL Browser not installed (optional)"
+fi
+
+if [ "$WARNS" -gt 0 ]; then
+    echo "=== RECENT LOGS (because warnings were found) ==="
+    echo "-- /tmp/root_update.log (last 8 lines) --"
+    tail -n 8 /tmp/root_update.log 2>&1 || true
+    echo "-- /tmp/btool.log (last 12 lines) --"
+    tail -n 12 /tmp/btool.log 2>&1 || true
+fi
+
+echo "=== SUMMARY ==="
+if [ "$WARNS" -eq 0 ]; then
+    echo "ALL CHECKS PASSED (0 warnings)"
+else
+    echo "FINISHED WITH $WARNS WARNING(S)"
+    exit 1
+fi
 '

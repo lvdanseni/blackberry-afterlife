@@ -143,7 +143,7 @@ Four problems turned up after the AutoRoot v3 flash; all are fixed on our phone 
 
 ## Apps that work
 
-The runtime is Android 4.3 (API 18, `armeabi-v7a`), confirmed from the phone's `build.prop`. APKs install by tapping them in File Manager; the phone converts them itself. Command-line installs through the installer queue are refused for plain APKs (error 532 from Downloads, `500 'Package-Id'` for an unpacked APK), so copy over SSH and tap. All four below installed and ran on 2 October 2026.
+The runtime is Android 4.3 (API 18, `armeabi-v7a`), confirmed from the phone's `build.prop`. Plain APKs can be installed by tapping them in File Manager (the phone converts them itself), or headlessly over SSH using [../scripts/install-apk.sh](../scripts/install-apk.sh) (which generates the `Embedded Apk2Bar` wrapper directory that BB10's `upd` `action::install_apk` expects). All four below installed and ran on 2 October 2026.
 
 | App | Version | Source |
 | --- | --- | --- |
