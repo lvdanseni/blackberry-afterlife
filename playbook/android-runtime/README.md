@@ -18,8 +18,8 @@ Everything runs out of `/var/bb10rt/` using `LD_LIBRARY_PATH`, `LD_PRELOAD`, and
 | **Launcher & Controls** | Working | One-tap launch from the PlayBook Home Screen (`android43-host.bar` + `android43_ctl`), animated boot progress screen, PlayBook-styled **PBLauncher** (Installed vs. Built-in Apps, live local clock, Downloads viewer), top-bezel swipe Quick Controls bar (`HOME`, `BACK`, `KEYBOARD`, `VOL -`, `VOL +`) |
 | **Touch & Keyboard** | Working | Live physical multitouch (`screen_notify()` ring-buffer bridge) and PlayBook's native virtual keyboard (full QNX-to-Android keymaps + background `ictrl` worker) |
 | **Native ARMv7 NDK Apps** | Working | Standard ARMv7 (`armeabi-v7a`) NDK `.so` libraries execute through BB10's userspace Bionic + `libchost.so` bridge (with `SOCK_CLOEXEC`/`MSG_FASTOPEN` GOT fixes). Verified with **VLC 3.7.1** (45 MB, 44.4 MB of native `.so`s, 373 plugins) and **Chroma Doze 4.4** |
-| **Hardware Video Decode** | Working | Clean-room `libstagefrighthw.so` exposing **5 Ducati IVA-HD codecs** (H.264, MPEG-4 ASP, H.263, MPEG-2, WMV3/VC-1) over `libdce.so.1` + 2D TILER + dual-core NEON (details below) |
-| **Audio & Sound Recorder** | Working | 48 kHz stereo speaker & headphone audio (`libaudio_manager.so.1` + `libasound`), hardware volume buttons, and Sound Recorder Record/Playback |
+| **Video & Audio OMX Codecs** | Working | Clean-room `libstagefrighthw.so` exposing **5 Ducati IVA-HD hardware codecs** (H.264, MPEG-4 ASP, H.263, MPEG-2, WMV3/VC-1) with both ByteBuffer/I420 and `ANativeWindow` Surface NEON BGRA output, plus **VP9** (NEON `libvpx`) and **Opus** (fixed-point `libopus`) software OMX decoders (details below) |
+| **Audio & Sound Recorder** | Working | 48 kHz stereo speaker & headphone audio (`libaudio_manager.so.1` + `libasound`) with automatic 44.1 kHz `snd_pcm_plugin_params()` resampling fallback, hardware volume buttons, and Sound Recorder Record/Playback |
 | **Wi-Fi, TLS 1.2, & 2026 CAs** | Working | Connected via PlayBook's `ti0` interface, TLS 1.2 unlocked in Android's OpenSSL 1.0.1e, and 236 Mozilla root CA files (`sync_cacerts.py`) for zero certificate warnings |
 | **Camera (Front + Rear)** | Working | Full-color live viewfinder preview (real-time NV12-to-BGRA8888 hook) and 5 MP JPEG capture via PlayBook's `libcamapi.so.1` + Ducati ISS |
 | **GPS / Location** | Working | Clean-room `liblocation_manager.so.1` waking PlayBook's TI WL128x GNSS receiver (needs clear sky view; BlackBerry's old Wi-Fi location servers are offline) |
@@ -29,11 +29,11 @@ Everything runs out of `/var/bb10rt/` using `LD_LIBRARY_PATH`, `LD_PRELOAD`, and
 
 ---
 
-## Hardware video playback benchmarks (VLC 3.7.1)
+## Video and audio OMX benchmarks (VLC & ExoPlayer/Surface)
 
-`src/playbook_omx_dce.c` (`libstagefrighthw.so`) exposes five OpenMAX IL 1.1.2 hardware decoders (`OMX.playbook.video.decoder.{avc,mpeg4,h263,mpeg2,vc1}`) directly backed by PlayBook's OMAP4430 IVA-HD Ducati DSP (`/usr/lib/libdce.so.1` + `/usr/lib/libmemmgr.so.1`). It includes header parsers for H.264 SPS, MPEG-4 VOL, MPEG-2 sequence headers, and VC-1/WMV3 (RCV v2 + Annex-E), pipelined decode/output threads, dual-core ARM NEON NV12-to-I420 conversion, and automatic 2x anti-aliased half-scaling (`1920x1080 -> 960x540`) for `>720p` streams on the 1024x600 display.
+`src/playbook_omx_dce.c` + `src/playbook_omx_sw.c` (`libstagefrighthw.so`, auto-linked with static ARMv7 NEON `libvpx` and fixed-point `libopus` by `build_sw_codecs.py`) expose seven OpenMAX IL 1.1.2 decoders: five hardware Ducati IVA-HD codecs (`OMX.playbook.video.decoder.{avc,mpeg4,h263,mpeg2,vc1}`) over `/usr/lib/libdce.so.1` + `/usr/lib/libmemmgr.so.1`, plus software `OMX.playbook.video.decoder.vp9` (`video/x-vnd.on2.vp9`) and `OMX.playbook.audio.decoder.opus` (`audio/opus`). All video decoders support both **ByteBuffer/I420** (VLC) and **`ANativeWindow` / `GraphicBuffer` Surface** output (ExoPlayer / YouTube / SkyTube via dual-core ARM NEON `vst4_u8` BGRA8888 and automatic 2x half-scaling `1920x1080 -> 960x540` for `>720p`).
 
-Measured live on PlayBook hardware in **VLC 3.7.1** (`hardware_acceleration="1"`, `opengl="0"`):
+Measured live on PlayBook hardware (`VLC 3.7.1` I420 and `MediaCodec` Surface):
 
 | Clip | CPU Software (`avcodec`) | Ducati IVA-HD + Dual-Core NEON | Notes |
 | --- | --- | --- | --- |
@@ -48,6 +48,9 @@ Measured live on PlayBook hardware in **VLC 3.7.1** (`hardware_acceleration="1"`
 | MPEG-2 1080p30 (`bf=2`, 150f) | 84 late, max `158 ms` | **28.9 fps** (`150/150`f, dec `20.2 ms`, NEON `17.1 ms`) | `ivahd_mpeg2vdec`, 2x NEON (`960x540`) |
 | WMV3 / VC-1 720p30 (all-I, 149f) | CPU `avcodec` | **26.6 fps** (`149/149`f, dec `16.7 ms`, NEON `15.9 ms`) | `ivahd_vc1vdec` + `ACodec` bridge |
 | WMV3 / VC-1 1080p30 (all-I, 149f) | CPU `avcodec` | **23.6 fps** (`149/149`f, dec `34.7 ms`, NEON `18.7 ms`) | `ivahd_vc1vdec`, 2x NEON (`960x540`) |
+| H.264 Surface 360p / 480p / 720p / 1080p | *(crashed without Surface)* | **118.8 / 62.3 / 38.5 / 29.3 fps** | `ANativeWindow` BGRA NEON (1080p -> 540p) |
+| VP9 360p / 480p / 720p / 1080p (Surface OMX) | *(not in Android 4.3)* | **94.0 / 51.6 / 25.2 / 15.4 fps** | Static NEON `libvpx` (`OMX.playbook.video.decoder.vp9`) |
+| Opus 48 kHz stereo (Audio OMX) | *(not in Android 4.3)* | **5.5x realtime** (`362 ms` for 2 s) | Static fixed-point `libopus` (`OMX.playbook.audio.decoder.opus`) |
 
 - **Software-decoded codecs (360p-480p in VLC 3.7.1):** H.264 360p/480p, VP8 360p30, VP9 360p30 (`0` dropped), HEVC/H.265 360p30 (`0-1` dropped), and AV1 360p30 via `dav1d 1.5.3` all play smoothly on CPU. HEVC, VP9, and AV1 cannot be hardware-accelerated on 2011 OMAP4430 IVA-HD silicon.
 
@@ -117,7 +120,9 @@ Running `playbook/android-runtime/deploy.sh` also runs steps 1-5 automatically i
 | --- | --- |
 | `deploy.sh` | One-command deployer: builds missing outputs, tunes `48m`/`64m` heaps, stages `/var/bb10rt/` + `phase2/images` + `0644` `.cfg` perms, installs `android43-host.bar` + `PBLauncher.apk` + extra APKs, and configures `qnx_settings.db`, `screen_off_timeout`, and VLC prefs |
 | `build_shims.py` | Cross-compiles all 19 shims/stubs (`libbb10_compat`, `libslog2`, `libaudio_manager`, `libstagefrighthw`, `liblocation_manager`, `libbtapi`, 13 stubs) + `bb10_exec`, `test_ndk`, `android43_ctl`, `android43_host`, and `pb_grab` into `out/` (git-ignored) |
-| `src/playbook_omx_dce.c` | Clean-room Android 4.3 `libstagefrighthw.so` (`OMX.playbook.video.decoder.{avc,mpeg4,h263,mpeg2,vc1}`) over PlayBook's OMAP4430 IVA-HD Ducati DSP (`libdce.so.1` + 2D TILER) with dual-core ARM NEON conversion |
+| `build_sw_codecs.py` | Auto-fetches and cross-compiles static ARMv7 NEON `libvpx.a` (`v1.13.1`, VP9 decoder only) and fixed-point `libopus.a` (`v1.5.2`) into `out/sw-codecs/` (git-ignored) |
+| `src/playbook_omx_dce.c` | Clean-room Android 4.3 `libstagefrighthw.so` Ducati IVA-HD plugin (`avc`, `mpeg4`, `h263`, `mpeg2`, `vc1`) with dual-core NEON I420 and `ANativeWindow` Surface BGRA output |
+| `src/playbook_omx_sw.c` | Clean-room Android 4.3 software OMX decoders (`OMX.playbook.video.decoder.vp9` via NEON `libvpx`, `OMX.playbook.audio.decoder.opus` via fixed-point `libopus`) |
 | `src/playbook_location.c` | Clean-room 29-symbol `liblocation_manager.so.1` GPS/Location shim over `/pps/services/geolocation/control` |
 | `src/playbook_bt.c` | Clean-room 99-symbol `libbtapi.so.1` Bluetooth 2.1+EDR shim over `/pps/services/bluetooth/` |
 | `patch_rel32.py` | Pre-resolves the 24 intra-DSO `R_ARM_REL32` text relocations in 6 BB10 `.so` files |
@@ -130,7 +135,7 @@ Running `playbook/android-runtime/deploy.sh` also runs steps 1-5 automatically i
 | `src/android43_ctl.c` | Lightweight 100 ms watcher that auto-starts `start-android43.sh` on icon tap and executes sanitized launcher/key requests |
 | `src/pb_grab.c` | Captures PlayBook's physical 1024x600 display to a 24-bit BMP via `screen_read_display()` |
 | `src/test_ndk.c` | Standalone ARMv7 Android NDK `.so` smoke test via `libsmartdl.so` |
-| `scripts/start-android43.sh` | Launches `android43_host`, wires audio/Wi-Fi/camera/GPS/BT PPS paths, registers Ducati codecs in `media_codecs.xml`, boots Android 4.3, syncs timezone, and opens PBLauncher |
+| `scripts/start-android43.sh` | Launches `android43_host`, wires audio/Wi-Fi/camera/GPS/BT PPS paths, strips dead `qcom`/`TI.DUCATI1` entries and registers all 7 `OMX.playbook.*` decoders in `media_codecs.xml`, boots Android 4.3, syncs timezone, and opens PBLauncher |
 | `scripts/stop-android43.sh` | Cleanly stops Android 4.3 and restores stock Tablet OS 2.1 `/system` and `/data` RAM symlinks |
 | `scripts/a43` | Wrapper to run Android 4.3 CLI tools (`am`, `pm`, `input`, `dumpsys`) as `800:10044` |
 

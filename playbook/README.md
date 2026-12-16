@@ -55,21 +55,22 @@ You have three working ways to browse the modern HTTPS web on the PlayBook:
 2. **Upgraded stock PlayBook Browser:** Drop-in **OpenSSL 1.0.2u** build unlocking TLS 1.2 plus **236 combined stock + Mozilla root CAs** persisted on `/var`, re-applied automatically on re-root.
 3. **Android 4.3 Browser:** Unlocked to **TLS 1.2 + ECDHE-GCM** with **236 2026 Mozilla root CAs** and a PowerVR SGX 540 WebView fence fix so pages render without stalling.
 
-### 3. Hardware-accelerated video playback in VLC 3.7.1
-Our clean-room OpenMAX hardware decoder plugin (`libstagefrighthw.so`) wires Android 4.3 directly to the PlayBook's OMAP4430 IVA-HD Ducati video DSP with dual-core ARM NEON conversion and automatic 2x anti-aliased downscaling (`1920x1080 -> 960x540`) for PlayBook's 1024x600 screen.
+### 3. Hardware and software video/audio playback (VLC, SkyTube, ExoPlayer)
+Our clean-room OpenMAX decoder plugin (`libstagefrighthw.so`) exposes **5 Ducati IVA-HD hardware video decoders** (H.264, MPEG-4 ASP, H.263, MPEG-2, WMV3/VC-1) supporting both **ByteBuffer/I420** (VLC) and **`ANativeWindow` / `GraphicBuffer` Surface** output (ExoPlayer / YouTube / SkyTube via dual-core ARM NEON NV12-to-BGRA8888), plus **2 modern software OMX decoders** (**VP9** via NEON `libvpx` and **Opus** via fixed-point `libopus`, auto-built by `build_sw_codecs.py`). A `snd_pcm_plugin_params()` audio fallback also enables 44.1 kHz playback on PlayBook's 48 kHz-only `omap4abe-wm8994` DAC.
 
-Measured live on PlayBook hardware in **VLC 3.7.1** (HTTP/HTTPS streaming and local playback):
+Measured live on PlayBook hardware:
 
-| Codec & Resolution | CPU Software Decode | Ducati Hardware Decode | Notes |
+| Codec & Resolution | CPU Software Decode | PlayBook `libstagefrighthw.so` | Notes |
 | --- | --- | --- | --- |
-| **H.264** 720p30 High L4.1 | Stalled (`<2 fps`) | **27.8 fps** (`300/300` frames) | Full 1280x720 output |
-| **H.264** 1080p30 High L4.1 | Stalled / OOM (`<1 fps`) | **23.9 fps** (`302/302` frames) | 2x NEON half-scale (`960x540`) |
-| **H.264** 1080p60 High L4.2 | 5s+ lag flush | **30.3 fps** (`600/600` frames) | Sustained pipeline ceiling |
-| **MPEG-4 ASP** 720p30 / 1080p30 | Dropped frames (`177-266 ms` late) | **26.9 fps** / **28.6 fps** | `150/150` frames |
-| **H.263** 4CIF (704x576 30fps) | Dropped frames (`56 ms` late) | **29.6 fps** | `150/150` frames |
-| **MPEG-2** 720p30 / 1080p30 | Dropped frames (`57-158 ms` late) | **26.8 fps** / **28.9 fps** | `150/150` frames |
-| **WMV3 / VC-1** 720p30 / 1080p30 | CPU `avcodec` | **26.6 fps** / **23.6 fps** | All-I test clips (`149/149` frames) |
-| **VP8 / VP9 / HEVC / AV1** 360p30 | **Smooth software decode** | *(not in 2011 silicon)* | Playable via CPU (`dav1d` for AV1) |
+| **H.264** 720p30 High L4.1 (VLC / Surface) | Stalled (`<2 fps`) | **27.8 fps** (VLC) / **38.5 fps** (Surface) | Full 1280x720 Ducati IVA-HD + NEON |
+| **H.264** 1080p30 High L4.1 (VLC / Surface) | Stalled / OOM (`<1 fps`) | **23.9 fps** (VLC) / **29.3 fps** (Surface) | 2x NEON half-scale (`960x540`) |
+| **H.264** 1080p60 High L4.2 (VLC) | 5s+ lag flush | **30.3 fps** (`600/600` frames) | Sustained pipeline ceiling |
+| **MPEG-4 ASP** 720p30 / 1080p30 (VLC) | Dropped frames (`177-266 ms` late) | **26.9 fps** / **28.6 fps** | Ducati IVA-HD (`150/150` frames) |
+| **H.263** 4CIF (704x576 30fps, VLC) | Dropped frames (`56 ms` late) | **29.6 fps** | Ducati IVA-HD (`150/150` frames) |
+| **MPEG-2** 720p30 / 1080p30 (VLC) | Dropped frames (`57-158 ms` late) | **26.8 fps** / **28.9 fps** | Ducati IVA-HD (`150/150` frames) |
+| **WMV3 / VC-1** 720p30 / 1080p30 (VLC) | CPU `avcodec` | **26.6 fps** / **23.6 fps** | Ducati IVA-HD (`149/149` frames) |
+| **VP9** 360p / 480p / 720p (Surface OMX) | *(not in Android 4.3)* | **94.0 fps** / **51.6 fps** / **25.2 fps** | Static NEON `libvpx` (`OMX.playbook.video.decoder.vp9`) |
+| **Opus** 48 kHz stereo (Audio OMX) | *(not in Android 4.3)* | **5.5x realtime** (`362 ms` for 2 s) | Static fixed-point `libopus` (`OMX.playbook.audio.decoder.opus`) |
 
 ---
 

@@ -1648,7 +1648,9 @@ static void *out_worker_main(void *arg) {
                 copy_tiler_nv12_to_bgra_parallel(d, srcY, srcUV, rf.ox, rf.oy, copy_w, copy_h,
                                                  rf.half_scale, (uint8_t *)vaddr, dst_px_stride);
                 pb_gb_unlock(nb->handle);
-                out->nFilledLen = (OMX_U32)(dst_px_stride * nb->height * 4);
+                OMX_U32 flen = (OMX_U32)(copy_w * copy_h * 4);
+                if (flen > out->nAllocLen) flen = out->nAllocLen;
+                out->nFilledLen = flen;
             } else {
                 if (d->err_log_cnt < 5) {
                     d->err_log_cnt++;
@@ -2341,7 +2343,8 @@ static OMX_ERRORTYPE pb_set_parameter(OMX_HANDLETYPE h, OMX_U32 index, OMX_PTR p
         if (nb->magic != 0x5f626672 && ((const PB_ANativeWindowBuffer *)p->nativeBuffer)->magic == 0x5f626672) {
             nb = (const PB_ANativeWindowBuffer *)p->nativeBuffer;
         }
-        OMX_U32 alloc_len = (OMX_U32)((nb->stride > 0 ? nb->stride : nb->width) * nb->height * 4);
+        OMX_U32 alloc_len = d->port[1].nBufferSize;
+        if (alloc_len == 0) alloc_len = (OMX_U32)(nb->width * nb->height * 4);
         err = pb_alloc_or_use_buf_locked(d, p->bufferHeader, 1, p->pAppPrivate, alloc_len,
                                          (OMX_U8 *)(uintptr_t)nb->handle, (OMX_PTR)nb);
         if (err == OMX_ErrorNone && d->port_buf_count[1] == 1) {
@@ -2652,6 +2655,9 @@ typedef struct {
     void **vptr;
 } PbOMXPlugin;
 
+extern OMX_ERRORTYPE pb_sw_vp9_create(OMX_COMPONENTTYPE **out_comp, OMX_PTR appData, OMX_CALLBACKTYPE *cbs);
+extern OMX_ERRORTYPE pb_sw_opus_create(OMX_COMPONENTTYPE **out_comp, OMX_PTR appData, OMX_CALLBACKTYPE *cbs);
+
 static void pb_plugin_d1(void *self) { (void)self; }
 static void pb_plugin_d0(void *self) { free(self); }
 
@@ -2661,6 +2667,12 @@ static OMX_ERRORTYPE pb_make_component(
 {
     (void)self;
     if (!name || !callbacks || !component) return OMX_ErrorBadParameter;
+    if (strcmp(name, "OMX.playbook.video.decoder.vp9") == 0) {
+        return pb_sw_vp9_create(component, appData, (OMX_CALLBACKTYPE *)callbacks);
+    }
+    if (strcmp(name, "OMX.playbook.audio.decoder.opus") == 0) {
+        return pb_sw_opus_create(component, appData, (OMX_CALLBACKTYPE *)callbacks);
+    }
     const PbCodecInfo *ci = find_codec_by_name(name);
     if (!ci)
         return OMX_ErrorComponentNotFound;
@@ -2765,25 +2777,34 @@ static OMX_ERRORTYPE pb_make_component(
 static OMX_ERRORTYPE pb_destroy_component(void *self, OMX_COMPONENTTYPE *component) {
     (void)self;
     if (!component) return OMX_ErrorBadParameter;
-    pb_component_deinit(component);
+    if (component->ComponentDeInit) {
+        component->ComponentDeInit(component);
+    }
     free(component);
     return OMX_ErrorNone;
 }
 
 static OMX_ERRORTYPE pb_enumerate_components(void *self, OMX_STRING name, size_t size, OMX_U32 index) {
     (void)self;
-    if (index >= PB_CODEC_COUNT) return OMX_ErrorNoMore;
+    const char *cname = NULL;
+    if (index < PB_CODEC_COUNT) cname = g_codecs[index].omx_name;
+    else if (index == PB_CODEC_COUNT) cname = "OMX.playbook.video.decoder.vp9";
+    else if (index == PB_CODEC_COUNT + 1) cname = "OMX.playbook.audio.decoder.opus";
+    else return OMX_ErrorNoMore;
     if (name && size > 0) {
-        snprintf(name, size, "%s", g_codecs[index].omx_name);
+        snprintf(name, size, "%s", cname);
     }
     return OMX_ErrorNone;
 }
 
 static OMX_ERRORTYPE pb_get_roles(void *self, const char *name, void *roles_vec) {
     (void)self;
+    const char *role = NULL;
     const PbCodecInfo *ci = find_codec_by_name(name);
-    if (!ci)
-        return OMX_ErrorComponentNotFound;
+    if (ci) role = ci->omx_role;
+    else if (name && strcmp(name, "OMX.playbook.video.decoder.vp9") == 0) role = "video_decoder.vp9";
+    else if (name && strcmp(name, "OMX.playbook.audio.decoder.opus") == 0) role = "audio_decoder.opus";
+    else return OMX_ErrorComponentNotFound;
     if (roles_vec) {
         typedef void (*fn_s8_ctor)(void *, const char *);
         typedef void (*fn_s8_dtor)(void *);
@@ -2805,7 +2826,7 @@ static OMX_ERRORTYPE pb_get_roles(void *self, const char *name, void *roles_vec)
         if (s8_ctor && s8_dtor && vec_clear && vec_add) {
             void *s8_obj[2] = {0, 0}; /* android::String8 is 1 pointer (4 bytes) */
             vec_clear(roles_vec);
-            s8_ctor(s8_obj, ci->omx_role);
+            s8_ctor(s8_obj, role);
             vec_add(roles_vec, s8_obj);
             s8_dtor(s8_obj);
         }

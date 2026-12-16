@@ -86,15 +86,31 @@ fi
 /bin/ln -sPf /var/bb10rt/data /data
 
 # 3b. Register PlayBook OMAP4430 IVA-HD Ducati hardware decoders in media_codecs.xml (idempotent)
+#     and strip dead BB10 Qualcomm / broken TI Ducati entries so MediaCodecList does not probe them.
 MC_XML=/var/bb10rt/native/system/etc/media_codecs.xml
 if [ -f "$MC_XML" ] && [ -f /var/bb10rt/shims/libstagefrighthw.so ]; then
     [ -f "${MC_XML}.orig" ] || cp "$MC_XML" "${MC_XML}.orig"
+    if grep -qE 'OMX\.qcom\.|OMX\.TI\.DUCATI1\.' "$MC_XML"; then
+        awk '
+            /<MediaCodec[[:space:]]+name="OMX\.(qcom|TI\.DUCATI1)\./ {
+                if ($0 !~ /\/>/) skip = 1
+                next
+            }
+            skip {
+                if ($0 ~ /<\/MediaCodec>/) skip = 0
+                next
+            }
+            { print }
+        ' "$MC_XML" > "${MC_XML}.tmp" && mv "${MC_XML}.tmp" "$MC_XML"
+    fi
     for entry in \
         "OMX.playbook.video.decoder.avc|video/avc" \
         "OMX.playbook.video.decoder.mpeg4|video/mp4v-es" \
         "OMX.playbook.video.decoder.h263|video/3gpp" \
         "OMX.playbook.video.decoder.mpeg2|video/mpeg2" \
-        "OMX.playbook.video.decoder.vc1|video/wvc1,video/x-ms-wmv"
+        "OMX.playbook.video.decoder.vc1|video/wvc1,video/x-ms-wmv" \
+        "OMX.playbook.video.decoder.vp9|video/x-vnd.on2.vp9" \
+        "OMX.playbook.audio.decoder.opus|audio/opus"
     do
         cname=$(echo "$entry" | cut -d'|' -f1)
         cmimes=$(echo "$entry" | cut -d'|' -f2)
@@ -107,8 +123,10 @@ if [ -f "$MC_XML" ] && [ -f /var/bb10rt/shims/libstagefrighthw.so ]; then
                     for (i = 1; i <= n; i++) {
                         print "            <Type name=\"" arr[i] "\" />"
                     }
-                    print "            <Quirk name=\"requires-allocate-on-input-ports\" />"
-                    print "            <Quirk name=\"requires-allocate-on-output-ports\" />"
+                    if (cn !~ /\.audio\./) {
+                        print "            <Quirk name=\"requires-allocate-on-input-ports\" />"
+                        print "            <Quirk name=\"requires-allocate-on-output-ports\" />"
+                    }
                     print "        </MediaCodec>"
                     done = 1
                 }

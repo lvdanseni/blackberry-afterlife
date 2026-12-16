@@ -1109,12 +1109,11 @@ void *eglGetProcAddress(const char *procname) {
 }
 
 /*
- * Android 4.3 ACodec::setComponentRole() and ACodec::setupVideoDecoder() omit
- * "video/mpeg2", "video/wvc1", and "video/x-ms-wmv" from kMimeToRole /
- * GetVideoCodingTypeFromMime, returning ERROR_UNSUPPORTED (-1010) even when
- * our Ducati OMX decoders are registered in media_codecs.xml. Accept those
- * MIME types and delegate port setup through "video/mp4v-es" (which our
- * mpeg2 and vc1 OMX components accept alongside their native coding formats).
+ * Android 4.3 ACodec::setComponentRole(), setupVideoDecoder(), and configureCodec()
+ * omit "video/mpeg2", "video/wvc1", "video/x-ms-wmv", "video/x-vnd.on2.vp9", and
+ * "audio/opus", returning ERROR_UNSUPPORTED (-1010) even when our PlayBook OMX
+ * decoders are registered in media_codecs.xml. Bridge those MIME types to
+ * Android 4.3's matching port-setup paths (mp4v-es / vp8 / vorbis).
  */
 static int is_playbook_bridged_video_mime(const char *mime) {
     if (!mime) return 0;
@@ -1123,10 +1122,20 @@ static int is_playbook_bridged_video_mime(const char *mime) {
            strcasecmp(mime, "video/x-ms-wmv") == 0;
 }
 
+static int is_playbook_vp9_mime(const char *mime) {
+    return mime && strcasecmp(mime, "video/x-vnd.on2.vp9") == 0;
+}
+
+static int is_playbook_opus_mime(const char *mime) {
+    return mime && strcasecmp(mime, "audio/opus") == 0;
+}
+
 int _ZN7android6ACodec16setComponentRoleEbPKc(void *self, int isEncoder, const char *mime) {
     typedef int (*fn_t)(void *, int, const char *);
     static fn_t real_fn = NULL;
-    if (!isEncoder && is_playbook_bridged_video_mime(mime)) {
+    if (!isEncoder && (is_playbook_bridged_video_mime(mime) ||
+                       is_playbook_vp9_mime(mime) ||
+                       is_playbook_opus_mime(mime))) {
         return 0;
     }
     if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "_ZN7android6ACodec16setComponentRoleEbPKc");
@@ -1151,7 +1160,26 @@ int _ZN7android6ACodec17setupVideoDecoderEPKcii(void *self, const char *mime, in
     if (is_playbook_bridged_video_mime(mime)) {
         return real_fn(self, "video/mp4v-es", width, height);
     }
+    if (is_playbook_vp9_mime(mime)) {
+        return real_fn(self, "video/x-vnd.on2.vp8", width, height);
+    }
     return real_fn(self, mime, width, height);
+}
+
+int _ZN7android6ACodec14configureCodecEPKcRKNS_2spINS_8AMessageEEE(void *self, const char *mime, void *msg) {
+    typedef int (*fn_t)(void *, const char *, void *);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "_ZN7android6ACodec14configureCodecEPKcRKNS_2spINS_8AMessageEEE");
+    if (!real_fn) {
+        void *h = dlopen("/var/bb10rt/native/system/lib/libstagefright.so", RTLD_LAZY | RTLD_LOCAL);
+        if (!h) h = dlopen("libstagefright.so", RTLD_LAZY | RTLD_LOCAL);
+        if (h) real_fn = (fn_t)dlsym(h, "_ZN7android6ACodec14configureCodecEPKcRKNS_2spINS_8AMessageEEE");
+    }
+    if (!real_fn) return -38;
+    if (is_playbook_opus_mime(mime)) {
+        return real_fn(self, "audio/vorbis", msg);
+    }
+    return real_fn(self, mime, msg);
 }
 
 /*
@@ -2498,13 +2526,21 @@ def main():
         am_src, "-o", am_so,
     ], env)
 
-    # 2c. Build clean-room PlayBook OMAP4430 IVA-HD Ducati OMX plugin (libstagefrighthw.so)
+    # 2c. Build clean-room PlayBook OMAP4430 IVA-HD Ducati + SW VP9/Opus OMX plugin (libstagefrighthw.so)
+    sw_inc = os.path.join(HERE, "out", "sw-codecs", "install", "include")
+    sw_lib = os.path.join(HERE, "out", "sw-codecs", "install", "lib")
+    vpx_a = os.path.join(sw_lib, "libvpx.a")
+    opus_a = os.path.join(sw_lib, "libopus.a")
+    if not (os.path.isfile(vpx_a) and os.path.isfile(opus_a)):
+        run([sys.executable, os.path.join(HERE, "build_sw_codecs.py")], env)
     omx_src = os.path.join(HERE, "src", "playbook_omx_dce.c")
+    omx_sw_src = os.path.join(HERE, "src", "playbook_omx_sw.c")
     omx_so = os.path.join(OUT_LIB, "libstagefrighthw.so")
     run([
         CC, *CFLAGS, *LDFLAGS,
+        f"-I{sw_inc}",
         "-Wl,-soname,libstagefrighthw.so",
-        omx_src, "-o", omx_so,
+        omx_src, omx_sw_src, vpx_a, opus_a, "-lm", "-o", omx_so,
     ], env)
 
     # 2d. Build clean-room PlayBook geolocation shim (liblocation_manager.so.1)
