@@ -241,11 +241,16 @@ static void render_host_frame(screen_context_t ctx, screen_window_t win,
         fill_rect(ptr, stride, 856, 14, 140, 46, 0xF0, 0x8A, 0x24);
         draw_text_centered(ptr, stride, 856, 14, 140, 46, 2, "CLOSE", 0x0E, 0x16, 0x24);
 
-        /* Primary large button: open dynamic Android 4.3 Home Launcher */
-        fill_rect(ptr, stride, 162, 140, 700, 140, 0x1B, 0x4F, 0x8A);
-        draw_border(ptr, stride, 162, 140, 700, 140, 3, 0x5B, 0x9B, 0xD5);
-        draw_text_centered(ptr, stride, 162, 168, 700, 44, 3, "ALL APPS / HOME", 0xFF, 0xFF, 0xFF);
-        draw_text_centered(ptr, stride, 162, 224, 700, 30, 2, "DYNAMIC LAUNCHER WITH INSTALLED APPS", 0xA8, 0xD0, 0xF5);
+        /* Primary top row: ALL APPS / HOME (left, blue) + FORCE CLOSE (right, orange) */
+        fill_rect(ptr, stride, 62, 140, 520, 140, 0x1B, 0x4F, 0x8A);
+        draw_border(ptr, stride, 62, 140, 520, 140, 3, 0x5B, 0x9B, 0xD5);
+        draw_text_centered(ptr, stride, 62, 168, 520, 44, 3, "ALL APPS / HOME", 0xFF, 0xFF, 0xFF);
+        draw_text_centered(ptr, stride, 62, 224, 520, 30, 2, "DYNAMIC LAUNCHER", 0xA8, 0xD0, 0xF5);
+
+        fill_rect(ptr, stride, 610, 140, 352, 140, 0xB8, 0x5A, 0x14);
+        draw_border(ptr, stride, 610, 140, 352, 140, 3, 0xF5, 0xA6, 0x42);
+        draw_text_centered(ptr, stride, 610, 168, 352, 44, 3, "FORCE CLOSE", 0xFF, 0xFF, 0xFF);
+        draw_text_centered(ptr, stride, 610, 224, 352, 30, 2, "KILL APP + HOME", 0xFF, 0xDF, 0xB8);
 
         /* Quick navigation & audio control strip: y = 340..448, 4 buttons */
         const char *ctl_labels[4] = {"BACK", "KEYBOARD", "VOL -", "VOL +"};
@@ -418,11 +423,20 @@ int main(void) {
                     continue;
                 }
 
-                /* Primary ALL APPS / HOME button (x=162..862, y=140..280) */
-                if (x >= 162 && x <= 862 && y >= 140 && y <= 280) {
+                /* Primary ALL APPS / HOME button (x=62..582, y=140..280) */
+                if (x >= 62 && x <= 582 && y >= 140 && y <= 280) {
                     char cmd[128];
                     snprintf(cmd, sizeof(cmd), "launch %s", LAUNCHER_COMPONENT);
                     send_cmd(cmd);
+                    menu_open = 0;
+                    set_child_visible(ctx, child_win, 1);
+                    render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
+                    continue;
+                }
+
+                /* FORCE CLOSE button (x=610..962, y=140..280): kill current foreground app + go Home */
+                if (x >= 610 && x <= 962 && y >= 140 && y <= 280) {
+                    send_cmd("kill_fg");
                     menu_open = 0;
                     set_child_visible(ctx, child_win, 1);
                     render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);

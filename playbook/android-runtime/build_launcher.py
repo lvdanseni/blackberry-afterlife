@@ -77,6 +77,8 @@ import java.io.File;
 public abstract class Uri {
     public static Uri parse(String uriString) { return null; }
     public static Uri fromFile(File file) { return null; }
+    public String getPath() { return null; }
+    public String getSchemeSpecificPart() { return null; }
 }
 """,
     "android/util/DisplayMetrics.java": """
@@ -124,6 +126,8 @@ public class Intent {
     public Intent setData(Uri data) { return this; }
     public Intent setDataAndType(Uri data, String type) { return this; }
     public Intent setFlags(int flags) { return this; }
+    public String getAction() { return null; }
+    public Uri getData() { return null; }
 }
 """,
     "android/content/IntentFilter.java": """
@@ -240,6 +244,8 @@ package android.view;
 import android.content.Context;
 import android.graphics.drawable.Drawable;
 public class View {
+    public static final int VISIBLE = 0;
+    public static final int GONE = 8;
     public interface OnClickListener {
         void onClick(View v);
     }
@@ -256,6 +262,7 @@ public class View {
     public void setOnClickListener(OnClickListener l) {}
     public void setOnLongClickListener(OnLongClickListener l) {}
     public void setVerticalScrollBarEnabled(boolean enabled) {}
+    public void setVisibility(int visibility) {}
 }
 """,
     "android/view/ViewGroup.java": """
@@ -350,14 +357,19 @@ public class Toast {
     "android/app/Activity.java": """
 package android.app;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Bundle;
 import android.view.View;
 public class Activity extends Context {
+    public static final int RESULT_CANCELED = 0;
+    public static final int RESULT_OK = -1;
     protected void onCreate(Bundle savedInstanceState) {}
     protected void onResume() {}
     protected void onPause() {}
     protected void onDestroy() {}
     public void onBackPressed() {}
+    public Intent getIntent() { return null; }
+    public void setResult(int resultCode) {}
     public void setContentView(View view) {}
     public void finish() {}
 }
@@ -546,10 +558,11 @@ def main():
 
     run(java_prefix + ["javac", "--release", "8", "-Xlint:-options", "-d", STUB_CLS] + stub_files)
 
-    # 2. Compile LauncherActivity.java and DownloadsActivity.java against stubs
+    # 2. Compile LauncherActivity.java, DownloadsActivity.java, and InstallActivity.java against stubs
     app_javas = [
         os.path.join(LAUNCHER_DIR, "src/com/local/pblauncher/LauncherActivity.java"),
         os.path.join(LAUNCHER_DIR, "src/com/local/pblauncher/DownloadsActivity.java"),
+        os.path.join(LAUNCHER_DIR, "src/com/local/pblauncher/InstallActivity.java"),
     ]
     run(java_prefix + [
         "javac", "--release", "8", "-Xlint:-options",

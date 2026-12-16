@@ -256,8 +256,9 @@ chmod 666 /tmp/android43_stage /tmp/android43_ready
     fi
     # Leave BB10 background daemon mode so PPSBatteryStateMonitor flushes sticky ACTION_BATTERY_CHANGED
     run_capped /var/bb10rt/a43 am broadcast -a com.qnx.android.intent.action.AP_MODE --ez daemon false
-    # Route ACTION_VIEW_DOWNLOADS to clean-room PBLauncher DownloadsActivity instead of crashing DownloadProviderUi
+    # Route ACTION_VIEW_DOWNLOADS and ACTION_INSTALL_PACKAGE/UNINSTALL_PACKAGE to clean-room PBLauncher activities
     run_capped /var/bb10rt/a43 pm disable com.android.providers.downloads.ui
+    run_capped /var/bb10rt/a43 pm disable com.android.packageinstaller
     # Trim boot-cached background Android apps to keep 1 GB PlayBook RAM free for the active app
     for bgpkg in com.android.gallery3d com.android.musicfx com.android.defcontainer com.android.keychain com.android.contacts com.android.providers.contacts com.android.providers.calendar com.android.deskclock com.svox.pico; do
         run_capped /var/bb10rt/a43 am force-stop "$bgpkg"

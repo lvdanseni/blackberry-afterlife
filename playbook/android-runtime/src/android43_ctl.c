@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,10 +27,15 @@
  *    SIGTERM) and stops Android 4.3, stops sshd-watchdog.sh, and unmounts /q
  *    before QNX shutdown -b runs so PlayBook powers off cleanly without hanging.
  */
-static const char *GROUP_FILE    = "/tmp/android43_group";
-static const char *CMD_FILE      = "/tmp/android43_cmd";
-static const char *STOP_FILE     = "/tmp/android43_stop";
-static const char *RUNLEVEL_FILE = "/dev/shmem/runlevel";
+static const char *GROUP_FILE        = "/tmp/android43_group";
+static const char *CMD_FILE          = "/tmp/android43_cmd";
+static const char *STOP_FILE         = "/tmp/android43_stop";
+static const char *INSTALL_REQ_FILE  = "/tmp/android43_install_req";
+static const char *INSTALL_RES_FILE  = "/tmp/android43_install_res";
+static const char *INSTALL_RES_TMP   = "/tmp/android43_install_res.tmp";
+static const char *STAGED_APK_HOST   = "/var/bb10rt/data/local/tmp/pb_install.apk";
+static const char *STAGED_APK_ANDR   = "/data/local/tmp/pb_install.apk";
+static const char *RUNLEVEL_FILE     = "/dev/shmem/runlevel";
 
 static volatile sig_atomic_t g_shutdown_req = 0;
 
@@ -61,6 +67,7 @@ static int is_safe_pkg(const char *s) {
     }
     if (!has_dot) return 0;
     if (strcmp(s, "com.local.pblauncher") == 0) return 0;
+    if (strcmp(s, "com.qnx.android.app.launcher") == 0) return 0;
     if (strcmp(s, "com.android.systemui") == 0) return 0;
     if (strcmp(s, "com.android.systemapps") == 0) return 0;
     return 1;
@@ -81,6 +88,195 @@ static int is_safe_text(const char *s) {
         if (c < 0x21 || c > 0x7e) return 0;
     }
     return 1;
+}
+
+static int is_safe_apk_path(const char *s) {
+    if (!s || strlen(s) < 10 || strlen(s) > 400) return 0;
+    if (strncmp(s, "/data/", 6) != 0 &&
+        strncmp(s, "/sdcard/", 8) != 0 &&
+        strncmp(s, "/mnt/sdcard/", 12) != 0 &&
+        strncmp(s, "/storage/", 9) != 0) return 0;
+    if (strstr(s, "..") != NULL) return 0;
+    size_t n = strlen(s);
+    if (n < 4 || strcasecmp(s + n - 4, ".apk") != 0) return 0;
+    for (const char *p = s; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (c < 0x20 || c > 0x7e) return 0;
+    }
+    return 1;
+}
+
+static int copy_file_0644(const char *src, const char *dst) {
+    FILE *in = fopen(src, "rb");
+    if (!in) return -1;
+    FILE *out = fopen(dst, "wb");
+    if (!out) { fclose(in); return -1; }
+    char buf[16384];
+    size_t n;
+    int ok = 1;
+    while ((n = fread(buf, 1, sizeof(buf), in)) > 0) {
+        if (fwrite(buf, 1, n, out) != n) { ok = 0; break; }
+    }
+    if (ferror(in)) ok = 0;
+    fclose(in);
+    if (fclose(out) != 0) ok = 0;
+    if (!ok) { unlink(dst); return -1; }
+    chmod(dst, 0644);
+    return 0;
+}
+
+static int run_cmd_capture(const char *prog, char *const argv[], char *out, size_t out_sz) {
+    out[0] = '\0';
+    int pfd[2];
+    if (pipe(pfd) != 0) return -1;
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(pfd[0]);
+        dup2(pfd[1], STDOUT_FILENO);
+        dup2(pfd[1], STDERR_FILENO);
+        close(pfd[1]);
+        execv(prog, argv);
+        _exit(127);
+    }
+    close(pfd[1]);
+    if (pid < 0) {
+        close(pfd[0]);
+        return -1;
+    }
+    size_t total = 0;
+    ssize_t n;
+    while (total + 1 < out_sz && (n = read(pfd[0], out + total, out_sz - 1 - total)) > 0) {
+        total += (size_t)n;
+    }
+    out[total] = '\0';
+    close(pfd[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    return WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+}
+
+static void write_install_res(const char *msg) {
+    FILE *f = fopen(INSTALL_RES_TMP, "w");
+    if (!f) return;
+    fputs(msg, f);
+    fputc('\n', f);
+    fclose(f);
+    chmod(INSTALL_RES_TMP, 0666);
+    rename(INSTALL_RES_TMP, INSTALL_RES_FILE);
+}
+
+static void handle_install_request(const char *req) {
+    char out[1024];
+    if (strncmp(req, "install ", 8) == 0) {
+        const char *apk = req + 8;
+        if (!is_safe_apk_path(apk)) {
+            write_install_res("ERR: Invalid APK path");
+            return;
+        }
+        if (copy_file_0644(apk, STAGED_APK_HOST) != 0) {
+            write_install_res("ERR: Could not read APK file");
+            return;
+        }
+        char *argv[] = {"/var/bb10rt/a43", "pm", "install", "-r", (char *)STAGED_APK_ANDR, NULL};
+        run_cmd_capture("/var/bb10rt/a43", argv, out, sizeof(out));
+        unlink(STAGED_APK_HOST);
+        if (strstr(out, "Success") != NULL) {
+            write_install_res("OK");
+        } else {
+            char err[256];
+            char *fail = strstr(out, "Failure");
+            snprintf(err, sizeof(err), "ERR: %.220s", fail ? fail : (out[0] ? out : "pm install failed"));
+            for (char *p = err; *p; p++) if (*p == '\n' || *p == '\r') *p = ' ';
+            write_install_res(err);
+        }
+    } else if (strncmp(req, "uninstall ", 10) == 0) {
+        const char *pkg = req + 10;
+        if (!is_safe_pkg(pkg)) {
+            write_install_res("ERR: Invalid package name");
+            return;
+        }
+        char *argv[] = {"/var/bb10rt/a43", "pm", "uninstall", (char *)pkg, NULL};
+        run_cmd_capture("/var/bb10rt/a43", argv, out, sizeof(out));
+        if (strstr(out, "Success") != NULL) {
+            write_install_res("OK");
+        } else {
+            char err[256];
+            snprintf(err, sizeof(err), "ERR: %.220s", out[0] ? out : "pm uninstall failed");
+            for (char *p = err; *p; p++) if (*p == '\n' || *p == '\r') *p = ' ';
+            write_install_res(err);
+        }
+    } else {
+        write_install_res("ERR: Unknown request");
+    }
+}
+
+static void run_cmd_wait(const char *prog, char *const argv[]);
+
+static void extract_pkg_from_focus_line(const char *line, char *pkg, size_t pkg_sz) {
+    const char *slash = strchr(line, '/');
+    if (!slash) return;
+    const char *start = slash;
+    while (start > line && start[-1] != ' ' && start[-1] != '{') start--;
+    size_t len = (size_t)(slash - start);
+    if (len >= 3 && len < pkg_sz) {
+        memcpy(pkg, start, len);
+        pkg[len] = '\0';
+    }
+}
+
+static void handle_kill_foreground(void) {
+    char pkg[128] = {0};
+    char focus_app[128] = {0};
+    int pfd[2];
+    if (pipe(pfd) == 0) {
+        pid_t pid = fork();
+        if (pid == 0) {
+            close(pfd[0]);
+            dup2(pfd[1], STDOUT_FILENO);
+            close(pfd[1]);
+            char *dump_argv[] = {"/var/bb10rt/a43", "/system/bin/dumpsys", "window", NULL};
+            execv("/var/bb10rt/a43", dump_argv);
+            _exit(127);
+        }
+        close(pfd[1]);
+        if (pid > 0) {
+            FILE *fp = fdopen(pfd[0], "r");
+            if (fp) {
+                char line[512];
+                while (fgets(line, sizeof(line), fp)) {
+                    if (strstr(line, "mCurrentFocus=")) {
+                        extract_pkg_from_focus_line(line, pkg, sizeof(pkg));
+                    } else if (strstr(line, "mFocusedApp=")) {
+                        extract_pkg_from_focus_line(line, focus_app, sizeof(focus_app));
+                    }
+                }
+                fclose(fp);
+            } else {
+                close(pfd[0]);
+            }
+            int st = 0;
+            waitpid(pid, &st, 0);
+        } else {
+            close(pfd[0]);
+        }
+    }
+
+    const char *target = (pkg[0] && is_safe_pkg(pkg)) ? pkg :
+                         (focus_app[0] && is_safe_pkg(focus_app)) ? focus_app : NULL;
+    if (target) {
+        char *stop_argv[] = {"/var/bb10rt/a43", "am", "force-stop", (char *)target, NULL};
+        run_cmd_wait("/var/bb10rt/a43", stop_argv);
+    }
+
+    char *wake_argv[] = {
+        "/bin/sh", "-c",
+        "if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q 'mScreenOn=false'; then "
+        "/var/bb10rt/a43 input keyevent 26 >/dev/null 2>&1; fi",
+        NULL
+    };
+    run_cmd_wait("/bin/sh", wake_argv);
+    char *home_argv[] = {"/var/bb10rt/a43", "am", "start", "-n", "com.local.pblauncher/.LauncherActivity", NULL};
+    run_cmd_wait("/var/bb10rt/a43", home_argv);
 }
 
 static void run_cmd_wait(const char *prog, char *const argv[]) {
@@ -153,6 +349,8 @@ int main(void) {
 
     unlink(CMD_FILE);
     unlink(STOP_FILE);
+    unlink(INSTALL_REQ_FILE);
+    unlink(INSTALL_RES_FILE);
     time_t last_boot_attempt = 0;
     int saw_active_runlevel = (read_runlevel() >= 2);
     unsigned int tick = 0;
@@ -212,6 +410,8 @@ int main(void) {
             } else if (strncmp(line, "stop ", 5) == 0 && is_safe_pkg(line + 5)) {
                 char *argv[] = {"/var/bb10rt/a43", "am", "force-stop", line + 5, NULL};
                 run_cmd_wait("/var/bb10rt/a43", argv);
+            } else if (strcmp(line, "kill_fg") == 0) {
+                handle_kill_foreground();
             }
         }
 
@@ -228,6 +428,21 @@ int main(void) {
             if (is_safe_pkg(pkg)) {
                 char *argv[] = {"/var/bb10rt/a43", "am", "force-stop", pkg, NULL};
                 run_cmd_wait("/var/bb10rt/a43", argv);
+            }
+        }
+
+        /* 4. APK install/uninstall requests from PBLauncher InstallActivity */
+        FILE *irf = fopen(INSTALL_REQ_FILE, "r");
+        if (irf) {
+            char req[512] = {0};
+            if (fgets(req, sizeof(req), irf)) {
+                size_t len = strlen(req);
+                while (len > 0 && (req[len - 1] == '\n' || req[len - 1] == '\r')) req[--len] = '\0';
+            }
+            fclose(irf);
+            unlink(INSTALL_REQ_FILE);
+            if (req[0]) {
+                handle_install_request(req);
             }
         }
 

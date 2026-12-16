@@ -392,29 +392,24 @@ elif [ -f '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' ]; then
 fi
 "
 
-    # Seed F-Droid defaults (Dark mode, API <= 18 compatible-only, F-Droid Archive only)
+    # Build and deploy static Android 4.3 F-Droid DB (Dark mode, API <= 18 only, auto-updates disabled)
     FD_DIR="/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/data/org.fdroid.fdroid"
     if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "ls -d /apps/org.fdroid.fdroid.* >/dev/null 2>&1"; then
-        timeout 40 ssh "${SSH_OPTS[@]}" "$HOST" "
+        timeout 35 ssh "${SSH_OPTS[@]}" "$HOST" "
 w=0
 while [ \$w -lt 20 ] && [ ! -d '$FD_DIR' ]; do
     sleep 1
     w=\$((w + 1))
 done
-if [ -d '$FD_DIR' ] && [ ! -f '$FD_DIR/databases/fdroid' ]; then
-    on -u 810:10011 /bin/sh -c '
-        export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
-        export ANDROID_ROOT=/system ANDROID_DATA=/data CLASSPATH=/system/framework/am.jar
-        export BOOTCLASSPATH=/system/framework/core.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/services.jar:/system/framework/apache-xml.jar
-        /system/bin/app_process /system/bin com.android.commands.am.Am start --user 0 -n org.fdroid.fdroid/.views.main.MainActivity >/dev/null 2>&1 || true
-    '
-    w=0
-    while [ \$w -lt 15 ] && [ ! -f '$FD_DIR/databases/fdroid' ]; do
-        sleep 1
-        w=\$((w + 1))
-    done
-    sleep 2
-fi
+# Permanently disable F-Droid repo refresh services so pull-to-refresh and background
+# alarms never re-download indexes over our static Android 4.3 catalog.
+on -u 810:10011 /bin/sh -c '
+    export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+    export ANDROID_ROOT=/system ANDROID_DATA=/data CLASSPATH=/system/framework/pm.jar
+    export BOOTCLASSPATH=/system/framework/core.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/services.jar:/system/framework/apache-xml.jar
+    /system/bin/app_process /system/bin com.android.commands.pm.Pm disable org.fdroid.fdroid/.UpdateService >/dev/null 2>&1 || true
+    /system/bin/app_process /system/bin com.android.commands.pm.Pm disable org.fdroid.fdroid/androidx.work.impl.background.systemalarm.SystemAlarmService >/dev/null 2>&1 || true
+'
 for p in \$(pidin -F '%a %A' | awk '/org\.fdroid\.fdroid/ && !/awk/ {print \$1}'); do kill -9 \"\$p\" 2>/dev/null || true; done
 "
         if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "test -d '$FD_DIR'"; then
@@ -422,22 +417,25 @@ for p in \$(pidin -F '%a %A' | awk '/org\.fdroid\.fdroid/ && !/awk/ {print \$1}'
             FD_DB_LOCAL="$STAGE/fdroid.db"
             timeout 15 scp -O "${SSH_OPTS[@]}" "${HOST}:${FD_DIR}/shared_prefs/org.fdroid.fdroid_preferences.xml" "$FD_PREFS_LOCAL" 2>/dev/null || true
             FD_ARGS=(--prefs "$FD_PREFS_LOCAL")
-            if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "test -f '$FD_DIR/databases/fdroid'"; then
-                timeout 15 scp -O "${SSH_OPTS[@]}" "${HOST}:${FD_DIR}/databases/fdroid" "$FD_DB_LOCAL"
+            if python3 "$REPO_ROOT/common/scripts/build_fdroid_static_db.py" --out "$FD_DB_LOCAL" --max-apks 2 --cache-dir "${TMPDIR:-/tmp}/fdroid-index-cache"; then
                 FD_ARGS+=(--db "$FD_DB_LOCAL")
+            else
+                echo "  [WARN] Could not build static F-Droid DB (offline?); applying F-Droid prefs only." >&2
+                rm -f "$FD_DB_LOCAL"
             fi
             python3 "$REPO_ROOT/common/scripts/seed_fdroid_defaults.py" "${FD_ARGS[@]}"
-            timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "mkdir -p '$FD_DIR/shared_prefs'"
+            timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "mkdir -p '$FD_DIR/shared_prefs' '$FD_DIR/databases'"
             timeout 15 scp -O "${SSH_OPTS[@]}" "$FD_PREFS_LOCAL" "${HOST}:${FD_DIR}/shared_prefs/org.fdroid.fdroid_preferences.xml"
             if [ -f "$FD_DB_LOCAL" ]; then
-                timeout 15 scp -O "${SSH_OPTS[@]}" "$FD_DB_LOCAL" "${HOST}:${FD_DIR}/databases/fdroid.new"
+                timeout 45 scp -O "${SSH_OPTS[@]}" "$FD_DB_LOCAL" "${HOST}:${FD_DIR}/databases/fdroid.new"
             fi
             timeout 20 ssh "${SSH_OPTS[@]}" "$HOST" "
 FD_OWN=\$(ls -ldn '$FD_DIR' | awk '{print \$3 \":\" \$4}')
 if [ -f '$FD_DIR/databases/fdroid.new' ]; then
-    rm -f '$FD_DIR/databases/fdroid-journal'
+    rm -f '$FD_DIR/databases/fdroid-journal' '$FD_DIR/databases/androidx.work.workdb'*
     mv -f '$FD_DIR/databases/fdroid.new' '$FD_DIR/databases/fdroid'
-    chown \"\$FD_OWN\" '$FD_DIR/databases/fdroid' 2>/dev/null || true
+    chown -R \"\$FD_OWN\" '$FD_DIR/databases' 2>/dev/null || true
+    chmod 771 '$FD_DIR/databases' 2>/dev/null || true
     chmod 660 '$FD_DIR/databases/fdroid' 2>/dev/null || true
 fi
 chown -R \"\$FD_OWN\" '$FD_DIR/shared_prefs' 2>/dev/null || true

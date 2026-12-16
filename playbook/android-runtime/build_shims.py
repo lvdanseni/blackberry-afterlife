@@ -175,6 +175,7 @@ COMPAT_C = r"""
 #include <sys/mman.h>
 #include <sys/neutrino.h>
 #include <sys/siginfo.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -350,6 +351,202 @@ int fchmod(int fd, mode_t mode) {
     int r = real_fn ? real_fn(fd, mode) : -1;
     if (r != 0 && errno == EPERM && (geteuid() == 0 || geteuid() == 800)) { errno = 0; return 0; }
     return r;
+}
+
+/*
+ * BB10's PPSInvokeUserDefaults (/pps/system/navigator/control) and
+ * QNXInvokeMenuService (/pps/services/menu/control) send synchronous PPS
+ * queries on every PackageManager resolveActivity() / queryIntentActivities()
+ * call. PlayBook's 2012 sys.navigator does not implement BB10's invoke PPS
+ * protocol (and /pps/services/menu/control does not exist), yet PPSSyncSubscriber
+ * still sleeps 5.0 s per call waiting for a reply (stalling F-Droid
+ * AppDetailsActivity for 40+ seconds -> ANR).
+ *
+ * Provide an instant in-process socketpair PPS responder for these two
+ * BB10-only control objects so every request gets an immediate matching
+ * "@control\nres::<msg>\nid::<id>\nerr::not_supported\n" reply in <1 ms.
+ */
+#define MAX_SYNTH_PPS 8
+static pthread_mutex_t g_spps_lock = PTHREAD_MUTEX_INITIALIZER;
+static volatile int g_spps_active = 0;
+static struct {
+    int client_fd;
+    int peer_fd;
+    int is_wait;
+} g_spps[MAX_SYNTH_PPS] = {
+    {-1,-1,0},{-1,-1,0},{-1,-1,0},{-1,-1,0},
+    {-1,-1,0},{-1,-1,0},{-1,-1,0},{-1,-1,0}
+};
+
+static int match_synth_pps(const char *path, int *is_wait_out) {
+    if (!path) return 0;
+    if (strcmp(path, "/pps/system/navigator/control") == 0 ||
+        strcmp(path, "/pps/services/menu/control") == 0) {
+        if (is_wait_out) *is_wait_out = 0;
+        return 1;
+    }
+    if (strncmp(path, "/pps/system/navigator/control?", 30) == 0 ||
+        strncmp(path, "/pps/services/menu/control?", 27) == 0) {
+        if (is_wait_out) *is_wait_out = 1;
+        return 1;
+    }
+    return 0;
+}
+
+static int open_synth_pps(const char *path) {
+    int is_wait = 0;
+    if (!match_synth_pps(path, &is_wait)) return -2;
+    int sv[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return -1;
+    pthread_mutex_lock(&g_spps_lock);
+    int slot = -1;
+    for (int i = 0; i < MAX_SYNTH_PPS; i++) {
+        if (g_spps[i].client_fd < 0) { slot = i; break; }
+    }
+    if (slot < 0) {
+        pthread_mutex_unlock(&g_spps_lock);
+        typedef int (*close_fn_t)(int);
+        static close_fn_t real_close = NULL;
+        if (!real_close) real_close = (close_fn_t)dlsym(RTLD_NEXT, "close");
+        if (real_close) { real_close(sv[0]); real_close(sv[1]); }
+        errno = EMFILE;
+        return -1;
+    }
+    g_spps[slot].client_fd = sv[0];
+    g_spps[slot].peer_fd = sv[1];
+    g_spps[slot].is_wait = is_wait;
+    g_spps_active++;
+    pthread_mutex_unlock(&g_spps_lock);
+    return sv[0];
+}
+
+static int find_synth_pps_slot(int fd) {
+    for (int i = 0; i < MAX_SYNTH_PPS; i++) {
+        if (g_spps[i].client_fd == fd) return i;
+    }
+    return -1;
+}
+
+static void extract_pps_field(const char *buf, size_t len, const char *key,
+                              char *out, size_t out_sz) {
+    out[0] = '\0';
+    size_t klen = strlen(key);
+    size_t i = 0;
+    while (i < len) {
+        size_t line_start = i;
+        while (i < len && buf[i] != '\n') i++;
+        size_t line_len = i - line_start;
+        if (i < len && buf[i] == '\n') i++;
+        if (line_len > klen && strncmp(buf + line_start, key, klen) == 0) {
+            const char *val = buf + line_start + klen;
+            size_t vlen = line_len - klen;
+            while (vlen > 0 && (val[vlen - 1] == '\r' || val[vlen - 1] == ' ')) vlen--;
+            if (vlen >= out_sz) vlen = out_sz - 1;
+            memcpy(out, val, vlen);
+            out[vlen] = '\0';
+            return;
+        }
+    }
+}
+
+int open(const char *path, int oflag, ...) {
+    int sfd = open_synth_pps(path);
+    if (sfd != -2) return sfd;
+    typedef int (*fn_t)(const char *, int, ...);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "open");
+    if (!real_fn) { errno = ENOSYS; return -1; }
+    if (oflag & O_CREAT) {
+        va_list ap;
+        va_start(ap, oflag);
+        mode_t mode = (mode_t)va_arg(ap, int);
+        va_end(ap);
+        return real_fn(path, oflag, mode);
+    }
+    return real_fn(path, oflag);
+}
+
+int open64(const char *path, int oflag, ...) {
+    int sfd = open_synth_pps(path);
+    if (sfd != -2) return sfd;
+    typedef int (*fn_t)(const char *, int, ...);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "open64");
+    if (!real_fn) { errno = ENOSYS; return -1; }
+    if (oflag & O_CREAT) {
+        va_list ap;
+        va_start(ap, oflag);
+        mode_t mode = (mode_t)va_arg(ap, int);
+        va_end(ap);
+        return real_fn(path, oflag, mode);
+    }
+    return real_fn(path, oflag);
+}
+
+ssize_t write(int fd, const void *buf, size_t count) {
+    typedef ssize_t (*fn_t)(int, const void *, size_t);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "write");
+    if (!real_fn) { errno = ENOSYS; return -1; }
+
+    if (!g_spps_active) return real_fn(fd, buf, count);
+
+    int matched = 0;
+    int peers[MAX_SYNTH_PPS];
+    int npeers = 0;
+    pthread_mutex_lock(&g_spps_lock);
+    int slot = find_synth_pps_slot(fd);
+    if (slot >= 0) {
+        matched = 1;
+        for (int i = 0; i < MAX_SYNTH_PPS; i++) {
+            if (g_spps[i].peer_fd >= 0 && (g_spps[i].is_wait || i == slot)) {
+                peers[npeers++] = g_spps[i].peer_fd;
+            }
+        }
+    }
+    pthread_mutex_unlock(&g_spps_lock);
+
+    if (matched && buf && count > 0) {
+        char msg[64], id[64];
+        extract_pps_field((const char *)buf, count, "msg::", msg, sizeof(msg));
+        extract_pps_field((const char *)buf, count, "id::", id, sizeof(id));
+        if (msg[0] && id[0]) {
+            char reply[256];
+            int rlen = snprintf(reply, sizeof(reply),
+                                "@control\nres::%s\nid::%s\nerr::not_supported\n",
+                                msg, id);
+            if (rlen > 0) {
+                for (int i = 0; i < npeers; i++) {
+                    (void)real_fn(peers[i], reply, (size_t)rlen);
+                }
+            }
+        }
+        return (ssize_t)count;
+    }
+    return real_fn(fd, buf, count);
+}
+
+int close(int fd) {
+    typedef int (*fn_t)(int);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "close");
+    if (!real_fn) { errno = ENOSYS; return -1; }
+
+    if (!g_spps_active) return real_fn(fd);
+
+    int peer_to_close = -1;
+    pthread_mutex_lock(&g_spps_lock);
+    int slot = find_synth_pps_slot(fd);
+    if (slot >= 0) {
+        peer_to_close = g_spps[slot].peer_fd;
+        g_spps[slot].client_fd = -1;
+        g_spps[slot].peer_fd = -1;
+        g_spps[slot].is_wait = 0;
+        if (g_spps_active > 0) g_spps_active--;
+    }
+    pthread_mutex_unlock(&g_spps_lock);
+    if (peer_to_close >= 0) real_fn(peer_to_close);
+    return real_fn(fd);
 }
 
 /*

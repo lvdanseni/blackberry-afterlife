@@ -228,39 +228,33 @@ for apk in "${EXTRA_APKS[@]}"; do
     fi
 done
 
-echo "=== 7. Configuring hide_backbar=1 (qnx_settings.db), screen_off_timeout, VLC, and F-Droid defaults ==="
-# Initialize F-Droid DB once while Android is still running so we can enable F-Droid Archive only
-if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'test -d /var/bb10rt/data/data/org.fdroid.fdroid && test ! -f /var/bb10rt/data/data/org.fdroid.fdroid/databases/fdroid'; then
-    timeout 35 ssh "${SSH_OPTS[@]}" "$HOST" '
-/var/bb10rt/a43 am start -n org.fdroid.fdroid/.views.main.MainActivity >/dev/null 2>&1 || true
-w=0
-while [ $w -lt 15 ] && [ ! -f /var/bb10rt/data/data/org.fdroid.fdroid/databases/fdroid ]; do
-    sleep 1
-    w=$((w + 1))
-done
-sleep 2
-/var/bb10rt/a43 am force-stop org.fdroid.fdroid >/dev/null 2>&1 || true
-'
+echo "=== 7. Configuring hide_backbar=1 (qnx_settings.db), screen_off_timeout, VLC, and F-Droid static DB ==="
+# Permanently disable F-Droid repo refresh services so pull-to-refresh and background
+# alarms never download 100 MB indexes or OOM over our static Android 4.3 catalog.
+if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'test -d /var/bb10rt/data/data/org.fdroid.fdroid'; then
+    timeout 25 ssh "${SSH_OPTS[@]}" "$HOST" '/var/bb10rt/a43 pm disable org.fdroid.fdroid/.UpdateService >/dev/null 2>&1 || true; /var/bb10rt/a43 pm disable org.fdroid.fdroid/androidx.work.impl.background.systemalarm.SystemAlarmService >/dev/null 2>&1 || true'
 fi
 timeout 30 ssh "${SSH_OPTS[@]}" "$HOST" '/var/bb10rt/stop-android43.sh --keep-ctl'
 
-# Seed F-Droid defaults (Dark mode, API <= 18 compatible-only, F-Droid Archive only)
+# Build and deploy static Android 4.3 F-Droid DB (Dark mode, API <= 18 only, auto-updates disabled)
 if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'test -d /var/bb10rt/data/data/org.fdroid.fdroid'; then
     FD_PREFS_LOCAL="$STAGE/org.fdroid.fdroid_preferences.xml"
     FD_DB_LOCAL="$STAGE/fdroid.db"
     timeout 15 scp -O "${SSH_OPTS[@]}" "$HOST:/var/bb10rt/data/data/org.fdroid.fdroid/shared_prefs/org.fdroid.fdroid_preferences.xml" "$FD_PREFS_LOCAL" 2>/dev/null || true
     FD_ARGS=(--prefs "$FD_PREFS_LOCAL")
-    if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'test -f /var/bb10rt/data/data/org.fdroid.fdroid/databases/fdroid'; then
-        timeout 15 scp -O "${SSH_OPTS[@]}" "$HOST:/var/bb10rt/data/data/org.fdroid.fdroid/databases/fdroid" "$FD_DB_LOCAL"
+    if python3 "$PB_ROOT/../common/scripts/build_fdroid_static_db.py" --out "$FD_DB_LOCAL" --max-apks 2 --cache-dir "${TMPDIR:-/tmp}/fdroid-index-cache"; then
         FD_ARGS+=(--db "$FD_DB_LOCAL")
+    else
+        echo "  [WARN] Could not build static F-Droid DB (offline?); applying F-Droid prefs only." >&2
+        rm -f "$FD_DB_LOCAL"
     fi
     python3 "$PB_ROOT/../common/scripts/seed_fdroid_defaults.py" "${FD_ARGS[@]}"
-    timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'mkdir -p /var/bb10rt/data/data/org.fdroid.fdroid/shared_prefs && rm -f /var/bb10rt/data/data/org.fdroid.fdroid/databases/fdroid-journal'
+    timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'mkdir -p /var/bb10rt/data/data/org.fdroid.fdroid/shared_prefs /var/bb10rt/data/data/org.fdroid.fdroid/databases && rm -f /var/bb10rt/data/data/org.fdroid.fdroid/databases/fdroid-journal /var/bb10rt/data/data/org.fdroid.fdroid/databases/androidx.work.workdb*'
     timeout 15 scp -O "${SSH_OPTS[@]}" "$FD_PREFS_LOCAL" "$HOST:/var/bb10rt/data/data/org.fdroid.fdroid/shared_prefs/org.fdroid.fdroid_preferences.xml"
     if [ -f "$FD_DB_LOCAL" ]; then
-        timeout 15 scp -O "${SSH_OPTS[@]}" "$FD_DB_LOCAL" "$HOST:/var/bb10rt/data/data/org.fdroid.fdroid/databases/fdroid"
+        timeout 45 scp -O "${SSH_OPTS[@]}" "$FD_DB_LOCAL" "$HOST:/var/bb10rt/data/data/org.fdroid.fdroid/databases/fdroid"
     fi
-    timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'chmod -R 777 /var/bb10rt/data/data/org.fdroid.fdroid/shared_prefs 2>/dev/null || true; chmod 666 /var/bb10rt/data/data/org.fdroid.fdroid/databases/fdroid 2>/dev/null || true'
+    timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'chmod -R 777 /var/bb10rt/data/data/org.fdroid.fdroid/shared_prefs /var/bb10rt/data/data/org.fdroid.fdroid/databases 2>/dev/null || true; chmod 666 /var/bb10rt/data/data/org.fdroid.fdroid/databases/fdroid /var/bb10rt/data/data/org.fdroid.fdroid/shared_prefs/org.fdroid.fdroid_preferences.xml 2>/dev/null || true'
 fi
 
 TMPQ="$STAGE/qnx_settings.db"

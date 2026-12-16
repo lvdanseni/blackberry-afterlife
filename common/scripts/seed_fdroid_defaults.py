@@ -2,8 +2,7 @@
 """Configure F-Droid 1.12.1 defaults for Android 4.3 (BlackBerry Leap & PlayBook):
   - Dark mode enabled by default (<string name="theme">dark</string>)
   - Android 4.3 / API <= 18 compatible apps only (<boolean name="incompatibleVersions" value="false" />)
-  - Streaming XML index (<boolean name="forceOldIndex" value="true" />) so Archive sync fits in 48 MB Dalvik heap
-  - Only "F-Droid Archive" repository enabled (inuse=1); all other repos disabled (inuse=0)
+  - All automatic background repository/app updates disabled (manual on-demand installs & icons only)
 
 Usage:
   seed_fdroid_defaults.py --prefs <org.fdroid.fdroid_preferences.xml> [--db <fdroid.sqlite>]
@@ -12,6 +11,7 @@ import argparse
 import os
 import sqlite3
 import sys
+import time
 import xml.etree.ElementTree as ET
 
 
@@ -39,14 +39,35 @@ def update_prefs(prefs_path: str) -> None:
                 return
         ET.SubElement(root, "boolean", {"name": name, "value": sval})
 
+    def set_int(name: str, val: int) -> None:
+        sval = str(val)
+        for el in root.findall("int"):
+            if el.get("name") == name:
+                el.set("value", sval)
+                return
+        ET.SubElement(root, "int", {"name": name, "value": sval})
+
+    def set_long(name: str, val: int) -> None:
+        sval = str(val)
+        for el in root.findall("long"):
+            if el.get("name") == name:
+                el.set("value", sval)
+                return
+        ET.SubElement(root, "long", {"name": name, "value": sval})
+
     set_str("theme", "dark")
     set_bool("incompatibleVersions", False)
-    # Streaming XML index (index.jar) uses ~8 MB Dalvik heap instead of buffering
-    # 92k+ archive APK JSON objects (>100 MB) into RAM in IndexV1Updater.parsePackages().
-    set_bool("forceOldIndex", True)
+    # Disable all automatic repo/app updates (UpdateService is also disabled via pm disable).
+    # Keep overWifi=2 so app icons and screenshots load over Wi-Fi; overData=1 avoids cellular prefetch.
+    set_int("updateIntervalSeekBarPosition", 0)
+    set_int("overWifi", 2)
+    set_int("overData", 1)
+    set_bool("updateAutoDownload", False)
+    set_bool("updateNotify", False)
+    set_bool("forceOldIndex", False)
+    set_long("lastUpdateCheck", int(time.time() * 1000))
 
     os.makedirs(os.path.dirname(os.path.abspath(prefs_path)), exist_ok=True)
-    # Pretty-print matching Android SharedPreferences XML format
     lines = ["<?xml version='1.0' encoding='utf-8' standalone='yes' ?>", "<map>"]
     for child in root:
         lines.append("    " + ET.tostring(child, encoding="unicode"))
@@ -62,14 +83,8 @@ def update_db(db_path: str) -> tuple[int, int]:
     if "fdroid_repo" not in tables:
         con.close()
         return 0, 0
-    cur.execute(
-        "UPDATE fdroid_repo SET inuse = CASE "
-        "WHEN name = 'F-Droid Archive' OR address LIKE '%f-droid.org/archive%' THEN 1 "
-        "ELSE 0 END"
-    )
     enabled = cur.execute("SELECT count(*) FROM fdroid_repo WHERE inuse = 1").fetchone()[0]
     disabled = cur.execute("SELECT count(*) FROM fdroid_repo WHERE inuse = 0").fetchone()[0]
-    con.commit()
     con.close()
     return enabled, disabled
 
@@ -81,10 +96,13 @@ def main() -> int:
     args = ap.parse_args()
 
     update_prefs(args.prefs)
-    msg = f"Updated F-Droid prefs ({args.prefs}): theme=dark, incompatibleVersions=false, forceOldIndex=true"
+    msg = (
+        f"Updated F-Droid prefs ({args.prefs}): "
+        "theme=dark, incompatibleVersions=false, auto-updates=off (on-demand only)"
+    )
     if args.db and os.path.isfile(args.db):
         en, dis = update_db(args.db)
-        msg += f"; repos enabled={en} (F-Droid Archive only), disabled={dis}"
+        msg += f"; repos enabled={en}, disabled={dis}"
     print(msg)
     return 0
 
