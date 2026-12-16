@@ -180,6 +180,24 @@ if timeout 15 ssh "${SSH_OPTS[@]}" -fNM -S "$CTRL_SOCK" "$HOST" 2>/dev/null; the
     echo "SSH ControlMaster active (reusing single USB connection across steps)."
 fi
 
+# If AutoRoot v4.5's first-boot afterlife addon is still running in the background,
+# wait for it to finish so it cannot restart sys.android mid-setup.
+timeout 75 ssh "${SSH_OPTS[@]}" "$HOST" '
+if [ -x /var/addons/afterlife/init/start.sh ] && [ ! -f /tmp/afterlife-init.done ]; then
+    echo "Waiting for first-boot afterlife-v4-init to finish..."
+    w=0
+    while [ "$w" -lt 60 ] && [ ! -f /tmp/afterlife-init.done ]; do
+        sleep 2
+        w=$((w + 2))
+    done
+    if [ -f /tmp/afterlife-init.done ]; then
+        echo "afterlife-v4-init finished after ${w}s."
+    else
+        echo "WARNING: /tmp/afterlife-init.done not seen after 60s; continuing."
+    fi
+fi
+'
+
 echo ""
 echo "=== 1. Hardening AutoRoot (USB-only sshd, boot addon) ==="
 "$SCRIPT_DIR/deploy-hardening.sh" "$HOST" --skip-health --no-restart

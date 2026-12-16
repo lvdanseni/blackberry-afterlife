@@ -703,6 +703,7 @@ int screen_get_display_property_iv(void *disp, int pname, int *param) {
  */
 static void *g_fb_win = NULL;
 static void *g_fb_ctx = NULL;
+static char g_fb_grp_token[160] = {0};
 static time_t g_fb_grp_mtime = 0;
 static ino_t g_fb_grp_ino = 0;
 static int g_fb_watcher_started = 0;
@@ -721,26 +722,48 @@ static void try_join_host_group(int leave_first) {
 
     struct stat st;
     if (stat("/tmp/android43_group", &st) != 0) return;
-    if (st.st_mtime == g_fb_grp_mtime && st.st_ino == g_fb_grp_ino) return;
 
-    FILE *f = fopen("/tmp/android43_group", "r");
-    if (!f) return;
-    char grp[128] = {0};
-    if (fgets(grp, sizeof(grp), f)) {
-        size_t len = strlen(grp);
-        while (len > 0 && (grp[len - 1] == '\n' || grp[len - 1] == '\r')) grp[--len] = '\0';
-        if (len > 0) {
-            if (leave_first && real_leave) real_leave(g_fb_win);
-            int jr = real_join(g_fb_win, grp);
-            if (g_fb_ctx && real_flush) real_flush(g_fb_ctx, 0);
-            compat_log("bb10_compat: screen_join_window_group(%s, rejoin=%d) -> %d", grp, leave_first, jr);
-            if (jr == 0) {
-                g_fb_grp_mtime = st.st_mtime;
-                g_fb_grp_ino = st.st_ino;
-            }
+    char raw[160] = {0};
+    for (int attempt = 0; attempt < 2; attempt++) {
+        FILE *f = fopen("/tmp/android43_group", "r");
+        if (!f) return;
+        char *got = fgets(raw, sizeof(raw), f);
+        fclose(f);
+        if (got) {
+            size_t rlen = strlen(raw);
+            if (rlen > 0 && (raw[rlen - 1] == '\n' || rlen + 1 >= sizeof(raw))) break;
         }
+        if (attempt == 0) usleep(20000);
     }
-    fclose(f);
+
+    size_t len = strlen(raw);
+    while (len > 0 && (raw[len - 1] == '\n' || raw[len - 1] == '\r')) raw[--len] = '\0';
+    if (len == 0) return;
+
+    char grp[128] = {0};
+    char pid_tok[32] = {0};
+    int ntok = sscanf(raw, "%127s %31s", grp, pid_tok);
+    if (ntok < 1 || !grp[0]) return;
+
+    if (ntok >= 2) {
+        /* Track exact "<group> <pid>" token so same-second host restarts still trigger re-join */
+        if (strcmp(raw, g_fb_grp_token) == 0) return;
+    } else {
+        if (st.st_mtime == g_fb_grp_mtime && st.st_ino == g_fb_grp_ino &&
+            strcmp(raw, g_fb_grp_token) == 0) return;
+    }
+
+    if (leave_first && real_leave) real_leave(g_fb_win);
+    int jr = real_join(g_fb_win, grp);
+    if (g_fb_ctx && real_flush) real_flush(g_fb_ctx, 0);
+    compat_log("bb10_compat: screen_join_window_group(%s, token=%s, rejoin=%d) -> %d",
+               grp, raw, leave_first, jr);
+    if (jr == 0) {
+        strncpy(g_fb_grp_token, raw, sizeof(g_fb_grp_token) - 1);
+        g_fb_grp_token[sizeof(g_fb_grp_token) - 1] = '\0';
+        g_fb_grp_mtime = st.st_mtime;
+        g_fb_grp_ino = st.st_ino;
+    }
 }
 
 static void *fb_group_watcher(void *arg) {

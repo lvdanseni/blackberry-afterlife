@@ -44,7 +44,7 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/opt/www/cgi/RLoggi
 diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/restart-launcher.sh devuser-hardened/restart-launcher.sh
 --- devuser-orig/restart-launcher.sh	2026-12-11 12:17:55.382900241 -0500
 +++ devuser-hardened/restart-launcher.sh	2026-12-12 20:56:00.000000000 -0500
-@@ -1,28 +1,30 @@
+@@ -1,28 +1,35 @@
  #!/bin/sh
 +umask 002
  
@@ -71,6 +71,11 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/restart-launcher.s
      done
  }
  
++# Close android43_host before restarting sys.navigator so it cannot orphan above Home
++for p in $(pidin -F "%a %n" | awk "/android43_host/ && !/awk/ {print \$1}"); do
++    [ -n "$p" ] && kill -9 "$p" 2>/dev/null
++done
++rm -f /tmp/android43_group
  kill_by_arg "sys.navigator"
  kill_by_arg "launcher-secure"
  kill_by_arg "SystemTray-app.xml"

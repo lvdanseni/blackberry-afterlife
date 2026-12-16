@@ -4,6 +4,7 @@
 #include <bps/virtualkeyboard.h>
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <screen/screen.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -151,17 +152,99 @@ static void set_speaker_volume(double vol) {
     fclose(f);
 }
 
+static void fill_circle(uint8_t *ptr, int stride, int cx, int cy, int r,
+                        int half_top_only, uint8_t cr, uint8_t cg, uint8_t cb) {
+    int y0 = cy - r;
+    int y1 = half_top_only ? cy : (cy + r);
+    for (int y = y0; y <= y1; y++) {
+        if (y < 0 || y >= WIN_H) continue;
+        int dy = y - cy;
+        for (int x = cx - r; x <= cx + r; x++) {
+            if (x < 0 || x >= WIN_W) continue;
+            int dx = x - cx;
+            if (dx * dx + dy * dy <= r * r) {
+                uint8_t *p = ptr + y * stride + x * 4;
+                p[0] = cb;
+                p[1] = cg;
+                p[2] = cr;
+                p[3] = 0xff;
+            }
+        }
+    }
+}
+
+static void draw_capsule(uint8_t *ptr, int stride, int x0, int y0, int w, int h,
+                         uint8_t cr, uint8_t cg, uint8_t cb) {
+    int r = w / 2;
+    if (h < w) {
+        fill_rect(ptr, stride, x0, y0, w, h, cr, cg, cb);
+        return;
+    }
+    fill_circle(ptr, stride, x0 + r, y0 + r, r, 0, cr, cg, cb);
+    fill_circle(ptr, stride, x0 + r, y0 + h - r, r, 0, cr, cg, cb);
+    fill_rect(ptr, stride, x0, y0 + r, w, h - 2 * r, cr, cg, cb);
+}
+
+static void draw_thick_line(uint8_t *ptr, int stride, int x0, int y0, int x1, int y1,
+                            int r, uint8_t cr, uint8_t cg, uint8_t cb) {
+    int dx = x1 - x0;
+    int dy = y1 - y0;
+    int steps = (abs(dx) > abs(dy)) ? abs(dx) : abs(dy);
+    if (steps < 1) steps = 1;
+    for (int i = 0; i <= steps; i++) {
+        int x = x0 + (dx * i) / steps;
+        int y = y0 + (dy * i) / steps;
+        fill_circle(ptr, stride, x, y, r, 0, cr, cg, cb);
+    }
+}
+
+static void draw_android_logo(uint8_t *ptr, int stride, int cx, int dome_y) {
+    const uint8_t gr = 0x3D, gg = 0xDC, gb = 0x84;
+    const uint8_t bg_r = 0x0E, bg_g = 0x16, bg_b = 0x24;
+
+    /* Antennae */
+    draw_thick_line(ptr, stride, cx - 14, dome_y - 23, cx - 22, dome_y - 37, 2, gr, gg, gb);
+    draw_thick_line(ptr, stride, cx + 14, dome_y - 23, cx + 22, dome_y - 37, 2, gr, gg, gb);
+
+    /* Dome head + eyes */
+    fill_circle(ptr, stride, cx, dome_y, 28, 1, gr, gg, gb);
+    fill_circle(ptr, stride, cx - 12, dome_y - 12, 3, 0, bg_r, bg_g, bg_b);
+    fill_circle(ptr, stride, cx + 12, dome_y - 12, 3, 0, bg_r, bg_g, bg_b);
+
+    /* Torso (rounded bottom corners) */
+    int body_y = dome_y + 4;
+    fill_rect(ptr, stride, cx - 28, body_y, 56, 34, gr, gg, gb);
+    fill_rect(ptr, stride, cx - 22, body_y + 34, 44, 6, gr, gg, gb);
+    fill_circle(ptr, stride, cx - 22, body_y + 34, 6, 0, gr, gg, gb);
+    fill_circle(ptr, stride, cx + 22, body_y + 34, 6, 0, gr, gg, gb);
+
+    /* Arms */
+    draw_capsule(ptr, stride, cx - 44, body_y, 12, 34, gr, gg, gb);
+    draw_capsule(ptr, stride, cx + 32, body_y, 12, 34, gr, gg, gb);
+
+    /* Legs */
+    draw_capsule(ptr, stride, cx - 19, body_y + 36, 12, 22, gr, gg, gb);
+    draw_capsule(ptr, stride, cx + 7,  body_y + 36, 12, 22, gr, gg, gb);
+}
+
+static void write_file_atomic_single(const char *path, const char *text) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) return;
+    (void)write(fd, text, strlen(text));
+    close(fd);
+    chmod(path, 0666);
+}
+
 static void send_cmd(const char *cmd) {
-    FILE *f = fopen(CMD_FILE, "w");
-    if (!f) return;
-    fprintf(f, "%s\n", cmd);
-    fclose(f);
-    chmod(CMD_FILE, 0666);
+    char buf[160];
+    int n = snprintf(buf, sizeof(buf), "%s\n", cmd);
+    if (n <= 0) return;
+    write_file_atomic_single(CMD_FILE, buf);
 }
 
 static void read_boot_stage(int *out_pct, char *out_msg, size_t msg_sz) {
     *out_pct = 10;
-    snprintf(out_msg, msg_sz, "STARTING ANDROID 4.3...");
+    snprintf(out_msg, msg_sz, "STARTING...");
     FILE *f = fopen(STAGE_FILE, "r");
     if (!f) return;
     char line[128] = {0};
@@ -197,13 +280,14 @@ static void render_host_frame(screen_context_t ctx, screen_window_t win,
     fill_rect(ptr, stride, 0, 0, WIN_W, WIN_H, 0x0E, 0x16, 0x24);
 
     if (!menu_open) {
-        draw_text_centered(ptr, stride, 0, 196, WIN_W, 40, 3, "ANDROID 4.3", 0xE6, 0xEE, 0xF8);
+        draw_android_logo(ptr, stride, WIN_W / 2, 196);
+        draw_text_centered(ptr, stride, 0, 272, WIN_W, 40, 3, "ANDROID 4.3", 0xE6, 0xEE, 0xF8);
         if (booting) {
-            const char *msg = (stage_msg && *stage_msg) ? stage_msg : "STARTING ANDROID 4.3...";
-            draw_text_centered(ptr, stride, 0, 254, WIN_W, 30, 2, msg, 0xF0, 0x8A, 0x24);
+            const char *msg = (stage_msg && *stage_msg) ? stage_msg : "STARTING...";
+            draw_text_centered(ptr, stride, 0, 326, WIN_W, 30, 2, msg, 0xF0, 0x8A, 0x24);
 
-            /* Progress bar track: x=212..812 (w=600), y=306..334 (h=28) */
-            int bx = 212, by = 306, bw = 600, bh = 28;
+            /* Progress bar track: x=212..812 (w=600), y=372..400 (h=28) */
+            int bx = 212, by = 372, bw = 600, bh = 28;
             fill_rect(ptr, stride, bx, by, bw, bh, 0x16, 0x26, 0x3E);
             draw_border(ptr, stride, bx, by, bw, bh, 2, 0x5B, 0x9B, 0xD5);
 
@@ -222,10 +306,10 @@ static void render_host_frame(screen_context_t ctx, screen_window_t win,
 
             char pbuf[16];
             snprintf(pbuf, sizeof(pbuf), "%d%%", pct);
-            draw_text_centered(ptr, stride, 0, 348, WIN_W, 24, 2, pbuf, 0x8A, 0xA4, 0xC4);
+            draw_text_centered(ptr, stride, 0, 414, WIN_W, 24, 2, pbuf, 0x8A, 0xA4, 0xC4);
         } else {
-            draw_text_centered(ptr, stride, 0, 258, WIN_W, 30, 2, "LOADING APPS...", 0xF0, 0x8A, 0x24);
-            draw_text_centered(ptr, stride, 0, 304, WIN_W, 30, 2, "SWIPE DOWN FROM TOP BEZEL FOR CONTROLS", 0x8A, 0xA4, 0xC4);
+            draw_text_centered(ptr, stride, 0, 328, WIN_W, 30, 2, "LOADING APPS...", 0xF0, 0x8A, 0x24);
+            draw_text_centered(ptr, stride, 0, 374, WIN_W, 30, 2, "SWIPE DOWN FROM TOP BEZEL FOR CONTROLS", 0x8A, 0xA4, 0xC4);
         }
     } else {
         /* Top header bar */
@@ -323,13 +407,10 @@ int main(void) {
         fprintf(stderr, "android43_host: screen_create_window_group failed: %s\n", strerror(errno));
     }
 
-    /* Publish group name directly (QNX app sandbox blocks rename() inside /tmp) */
-    FILE *f = fopen(GROUP_FILE, "w");
-    if (f) {
-        fprintf(f, "%s\n", GROUP_NAME);
-        fclose(f);
-        chmod(GROUP_FILE, 0666);
-    }
+    /* Publish group name + host PID directly in a single write() syscall */
+    char grp_buf[96];
+    snprintf(grp_buf, sizeof(grp_buf), "%s %d\n", GROUP_NAME, (int)getpid());
+    write_file_atomic_single(GROUP_FILE, grp_buf);
 
     screen_create_window_buffers(win, 1);
     int booting = (access("/dev/binder", F_OK) != 0);
@@ -338,7 +419,7 @@ int main(void) {
     int anim_tick = 0;
     int disp_pct = 8;
     int target_pct = 10;
-    char stage_msg[96] = "STARTING ANDROID 4.3...";
+    char stage_msg[96] = "STARTING...";
     screen_window_t child_win = NULL;
     if (booting) read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg));
     render_host_frame(ctx, win, menu_open, booting, disp_pct, anim_tick, stage_msg);

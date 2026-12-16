@@ -49,20 +49,21 @@ public class InstallActivity extends Activity {
         public void run() {
             if (finished) return;
             File res = new File(RES_FILE);
-            if (res.exists()) {
+            if (res.exists() && res.length() > 0) {
                 String line = readFirstLine(res);
-                try { res.delete(); } catch (Throwable ignored) {}
-                if ("OK".equals(line)) {
-                    finished = true;
-                    String msg = isUninstall ? ("Uninstalled " + displayName) : ("Installed " + displayName);
-                    Toast.makeText(InstallActivity.this, msg, Toast.LENGTH_SHORT).show();
-                    setResult(RESULT_OK);
-                    finish();
-                    return;
-                } else {
-                    String err = (line != null && line.length() > 0) ? line : "Operation failed";
-                    showFailure(err);
-                    return;
+                if (line.length() > 0) {
+                    try { res.delete(); } catch (Throwable ignored) {}
+                    if ("OK".equals(line)) {
+                        finished = true;
+                        String msg = isUninstall ? ("Uninstalled " + displayName) : ("Installed " + displayName);
+                        Toast.makeText(InstallActivity.this, msg, Toast.LENGTH_SHORT).show();
+                        setResult(RESULT_OK);
+                        finish();
+                        return;
+                    } else {
+                        showFailure(line);
+                        return;
+                    }
                 }
             }
             polls++;

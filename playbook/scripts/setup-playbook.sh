@@ -235,6 +235,11 @@ kill_by_arg() {
         [ -n "$p" ] && kill -9 "$p" 2>/dev/null
     done
 }
+# Close android43_host before restarting sys.navigator so it cannot orphan above Home
+for p in $(pidin -F "%a %n" | awk "/android43_host/ && !/awk/ {print \$1}"); do
+    [ -n "$p" ] && kill -9 "$p" 2>/dev/null
+done
+rm -f /tmp/android43_group
 kill_by_arg "sys.navigator"
 kill_by_arg "launcher-secure"
 kill_by_arg "SystemTray-app.xml"

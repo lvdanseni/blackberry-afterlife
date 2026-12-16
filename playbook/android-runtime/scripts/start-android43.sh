@@ -156,7 +156,7 @@ chmod 666 /tmp/android43_stage
 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/binder </dev/null >/dev/null 2>&1 &
 sleep 2
 
-echo "35|BOOTING ANDROID 4.3 FRAMEWORK..." > /tmp/android43_stage
+echo "35|BOOTING FRAMEWORK..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage
 
 # 5. Start logcat, host command dispatcher (if not already running), and Android 4.3 init
@@ -226,7 +226,7 @@ fi
 if [ -n "$AND_TZ" ]; then
     /var/bb10rt/a43 /system/bin/setprop persist.sys.timezone "$AND_TZ" >/dev/null 2>&1 || true
 fi
-echo "95|OPENING ANDROID 4.3 HOME..." > /tmp/android43_stage
+echo "95|OPENING HOME..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage
 /var/bb10rt/a43 am start -n com.local.pblauncher/.LauncherActivity >/dev/null 2>&1 || true
 sleep 2
