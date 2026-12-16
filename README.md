@@ -26,11 +26,12 @@ On actively supported devices, rooting is usually a security trade-off. On aband
 
 | Capability | BlackBerry 10 (Leap) | BlackBerry PlayBook |
 | --- | --- | --- |
-| **Flash & root from Linux (no Windows)** | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened persistent [AutoRoot v4.5](https://bb10.root.sx/blog/autoroot-back-to-the-roots), **~12-15 min** restore / **~20-25 min** full stock+root wipe) | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened tethered root by [Psyden57](https://github.com/Psyden57), **~18-20 min** full flash+restore with 8 APKs; ~15-20 s after reboot) |
+| **Flash & root from Linux (no Windows)** | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened persistent [AutoRoot v4.5](https://bb10.root.sx/blog/autoroot-back-to-the-roots), **~15-16 min** restore / **~22-25 min** full stock+root wipe) | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened tethered root by [Psyden57](https://github.com/Psyden57), **~18-20 min** full flash+restore; ~15-20 s after reboot) |
 | **Dead cloud bloat removed** | 16 dead apps removed + Amazon reinstall blocked | 20 dead apps removed |
-| **Modern HTTPS web browsing** | **AL Browser** (native QNX, WPE WebKit 2.36.8, TLS 1.3 + ML-KEM, Mobile/Desktop toggle) + Fennec 68.12 | **AL / PB Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM) + upgraded stock Browser (TLS 1.2) + Android 4.3 Browser (TLS 1.2) |
+| **Modern HTTPS web browsing** | **AL Browser** (native QNX, WPE WebKit 2.36.8, TLS 1.3 + ML-KEM, Mobile/Desktop toggle) + Fennec 68.12 | **AL Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM) + upgraded stock Browser (TLS 1.2) + Android 4.3 Browser (TLS 1.2) |
 | **Android compatibility layer** | Built-in **Android 4.3** (API 18), upgraded to TLS 1.2 + ECDHE-GCM + 236 Mozilla 2026 CAs | **Ported Android 4.3** (API 18) from BB10, with ARMv7 NDK support + TLS 1.2 + 236 CAs |
-| **Hardware video decoding (VLC 3.7.1)** | Stock Qualcomm MSM8960 HW decode (H.264 720p/1080p, MPEG-4, H.263, VC-1/WMV) | Custom 5-codec OMAP4430 Ducati DSP plugin (H.264, MPEG-4, H.263, MPEG-2, WMV3/VC-1 up to 1080p) |
+| **Video & audio decoding** | Stock Qualcomm MSM8960 HW decode (H.264 720p/1080p, MPEG-4, H.263, VC-1/WMV) | Custom 5-codec OMAP4430 Ducati HW plugin + SW VP9 (`libvpx`) & Opus (`libopus`) OMX + `ANativeWindow` Surface RGBA + 44.1 kHz audio fallback |
+| **On-device open-source app store** | **F-Droid 1.12.1** pre-seeded with our ~6.7 MB static Android 4.3-only catalog (`3,087` compatible apps, dark mode, auto-updates off) | **F-Droid 1.12.1** with the same ~6.7 MB static Android 4.3-only catalog + clean-room `PBLauncher` APK installer |
 | **Realistic daily roles** | E-book/PDF reader (KOReader), offline media player (VLC), distraction-free web & email (AL Browser + Hub), bedside white-noise machine, travel camera | Dedicated media player (VLC + stereo speakers + micro-HDMI), bedside white-noise machine, light web lookup & PDF reader |
 
 ---
@@ -49,7 +50,7 @@ We do not host or link directly to third-party APK binaries. Every app below is 
 | **Fennec F-Droid** | [Mozilla / F-Droid](https://f-droid.org/packages/org.mozilla.fennec_fdroid/) (MPL-2.0) | `68.12.0` / `689400` (`2020-08-28`) | Last Firefox-based browser compiled for Android 4.3; bundles its own NSS TLS 1.3 stack as a backup browser on BB10 | `22ae009aedbe64c528ceb16021a9c23c4f7c68269849cd5a8c7a2f20136217e4` |
 | **F-Droid** | [F-Droid](https://f-droid.org/en/docs/Running_on_old_Android_versions/) (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid app store supporting Android 4.0-5.0 (API 14-21); works on both BB10 and PlayBook with our TLS 1.2 + 2026 CAs | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
 
-*(Optional native BB10 terminal: **[term51](https://github.com/bb10root/term51)** `v0.0.2` replaces Term49 with a local QNX shell, `busybox`, and `dropbear`. PlayBook also has verified offline drawing/coloring apps in [playbook/README.md](playbook/README.md).)*
+*(Optional native BB10 terminal: **[term51](https://github.com/bb10root/term51)** `v0.0.2` adds a local QNX shell, `busybox`, and `dropbear` when placed in `leap/apks/`. **Zero forced apps:** drop any Android 4.3 `.apk` files you want on both devices into git-ignored `common/apks/`, and device-only apps into `leap/apks/` or `playbook/apks/`; both setup scripts install whatever is present and skip gracefully if empty.)*
 
 ---
 
@@ -70,7 +71,7 @@ leap/        BlackBerry 10 revival guide & scripts (tested on Leap STR100-2):
 playbook/    BlackBerry PlayBook revival guide & ports:
              - README.md      Consumer revival guide & Quick Start
              - android-runtime/  Full BB10 Android 4.3 port + 5-codec Ducati HW decoder + PBLauncher
-             - webkit/        WPE WebKit 2.36.8 / GLib / libsoup QNX patches (see PB-BROWSER-BUILD-GUIDE.md)
+             - webkit/        WPE WebKit 2.36.8 / GLib / libsoup QNX patches (see WPE-WEBKIT-BUILD-GUIDE.md)
              - openssl/       OpenSSL 1.0.2u TLS 1.2 build for the stock PlayBook Browser
              - notes/         engineering-notes.md (pitfalls & fixes) + rooting-playbook-from-linux.md
 ```
@@ -79,7 +80,7 @@ playbook/    BlackBerry PlayBook revival guide & ports:
 To avoid repeating solved debugging work or known dead ends, read the consolidated technical notes before modifying code or scripts:
 - **BlackBerry 10 (QNX 8.0 / AutoRoot / AL Browser / headless APK install):** [leap/notes/engineering-notes.md](leap/notes/engineering-notes.md)
 - **PlayBook (QNX 6.5 / Android 4.3 port / Ducati OMX / HAL shims):** [playbook/notes/engineering-notes.md](playbook/notes/engineering-notes.md)
-- **WPE WebKit 2.36.8 cross-compilation from source:** [playbook/PB-BROWSER-BUILD-GUIDE.md](playbook/PB-BROWSER-BUILD-GUIDE.md) and [common/al-browser/README.md](common/al-browser/README.md)
+- **WPE WebKit 2.36.8 cross-compilation from source:** [playbook/WPE-WEBKIT-BUILD-GUIDE.md](playbook/WPE-WEBKIT-BUILD-GUIDE.md) and [common/al-browser/README.md](common/al-browser/README.md)
 - **Root persistence comparison (BB10 vs PlayBook):** [common/root-methods.md](common/root-methods.md)
 
 ---

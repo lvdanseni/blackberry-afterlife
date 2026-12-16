@@ -1,29 +1,27 @@
-# PB Browser / WPE WebKit 2.36.8 Engine Build Guide (BlackBerry PlayBook)
+# WPE WebKit 2.36.8 Engine Build Guide (QNX 6.5 / 8.0 for AL Browser)
 
-> **Note:** The browser UI, launcher, and `.bar` packaging originally built here as "PB Browser" have been superseded by the unified **AL Browser** in [../common/al-browser/](../common/al-browser/) (shared by both PlayBook and BB10, with Mobile/Desktop toggle and instant page halt/cache clear). This guide remains the authoritative reference for cross-compiling the underlying **WPE WebKit 2.36.8 + OpenSSL 3.5.0** engine and QNX 6.5 patches.
+This guide documents how to cross-compile the **WPE WebKit 2.36.8 + OpenSSL 3.5.0** browser engine from upstream source tarballs on Linux for **BlackBerry PlayBook (QNX 6.5)** and **BlackBerry 10 (QNX 8.0)**, plus all 12 QNX 6.5 / PlayBook bugs solved along the way so nobody has to debug them twice.
 
-PB Browser was the original standalone modern web browser for the 2011 BlackBerry PlayBook (QNX 6.5, dual-core ARMv7 Cortex-A9 1 GHz, PowerVR SGX540 GPU, 1 GB RAM, 1024x600 screen). It runs WPE WebKit 2.36.8 with ARMv7 JIT enabled, OpenSSL 3.5.0 (TLS 1.3 + post-quantum ML-KEM), HTTP/2, and hardware-accelerated GLES 2.0 compositing directly into PlayBook's `libscreen` window system.
-
-This guide explains what PB Browser does, how to rebuild and deploy it from source on Linux, and every QNX 6.5 / PlayBook bug we hit along the way so nobody has to debug them twice.
+The browser UI, QNX `libscreen` + EGL backend, launcher `.bar` packaging, and deployment script live in the shared **[../common/al-browser/](../common/al-browser/)** codebase (**AL Browser**).
 
 ---
 
-## 1. Capabilities and Comparison with the Stock Browser
+## 1. Engine Capabilities and Comparison with Stock Browser
 
-| Feature | Stock PlayBook Browser (2.1.0.1917 + TLS 1.2 patch) | PB Browser (WPE WebKit 2.36.8) |
+| Feature | Stock PlayBook Browser (2.1.0.1917 + TLS 1.2 patch) | AL Browser (WPE WebKit 2.36.8) |
 | --- | --- | --- |
 | Rendering engine | 2012 WebKit | WPE WebKit 2.36.8 (2022) |
 | JavaScript | ES5 | ES2022 + ARMv7 JIT & DFG JIT |
 | TLS / HTTPS | OpenSSL 1.0.2u (TLS 1.2 ceiling) | OpenSSL 3.5.0 (TLS 1.3 + Post-Quantum ML-KEM) |
 | HTTP protocol | HTTP/1.1 | HTTP/1.1 + HTTP/2 (`libsoup 3.2.3` + `nghttp2`) |
 | Modern CSS & images | Legacy CSS, JPEG/PNG/GIF | CSS Grid, Flexbox, SVG, WebP |
-| GPU compositing | Native | PowerVR SGX540 GLES 2.0 (`SCREEN_CHILD_WINDOW`, zero pixel copy) |
-| Touch & keyboard | Native | 60 fps 1:1 touch drag + momentum glide, virtual keyboard on URL & page `<input>` fields |
-| Typical RAM usage | ~80-120 MB | ~115 MB (`about:home`) to ~180 MB (Wikipedia), 220 MB memory pressure cap |
-| History / cookies / cache | Persistent SQLite | In-memory history & cookies; no disk HTTP cache; per-origin `localStorage`/`IndexedDB` in app sandbox |
+| GPU compositing | Native | PowerVR SGX540 / Adreno GLES 2.0 (`SCREEN_CHILD_WINDOW`, zero pixel copy) |
+| Touch & keyboard | Native | 60 fps 1:1 touch drag + momentum glide, virtual + physical keyboards, Mobile/Desktop toggle |
+| Typical RAM usage | ~80-120 MB | ~115 MB (`about:home`) to ~180 MB (Wikipedia), 220 MB memory pressure cap on PlayBook |
+| History / cookies / cache | Persistent SQLite | In-memory history & cookies; instant page halt & cache flush on navigation |
 
-### Verified live on PlayBook hardware
-- `about:home`: 6-link home page (Google, DuckDuckGo, fast.com, How's My SSL?, Wikipedia, BrowserBench), ~114 MB total data across all 3 processes.
+### Verified live on PlayBook and BB10 hardware
+- `about:home`: 6-link home page (Google, DuckDuckGo, fast.com, How's My SSL?, Wikipedia, BrowserBench), ~114 MB total data across all 3 processes on PlayBook.
 - `https://www.howsmyssl.com/`: TLS 1.3 Good, Post-Quantum Key Agreement Good (~122 MB).
 - `https://en.wikipedia.org/`: Full layout, images, SVG, smooth scrolling (~179 MB).
 - `https://fast.com/` and `https://duckduckgo.com/`: Live speed test and search with virtual keyboard input.
@@ -31,7 +29,7 @@ This guide explains what PB Browser does, how to rebuild and deploy it from sour
 ### Intentional limitations (for 1 GB RAM stability)
 - Single tab (no tab strip; low memory overhead).
 - WebGL, WebAudio, HTML5 `<video>` (GStreamer), and WebAssembly are disabled at build time to keep binary size and RAM low.
-- Requires a rooted PlayBook (see [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md)) because the 83 MB shared runtime lives in `/var/pb-browser/` and the unsigned launcher `.bar` is installed via the developer/PPS installer.
+- Requires a rooted device (see [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) or [../leap/README.md](../leap/README.md)) because the ~85 MB shared runtime lives in `/var/albrowser/` and the unsigned launcher `.bar` is installed via the developer/PPS installer.
 
 ---
 
@@ -39,19 +37,19 @@ This guide explains what PB Browser does, how to rebuild and deploy it from sour
 
 ```text
 +-------------------------------------------------------------------+
-|  Home Screen Icon ("PB Browser" .bar)                             |
-|  /apps/com.local.pbbrowser.../native/pb-launcher                  |
-|    -> sets env (LD_LIBRARY_PATH, LD_PRELOAD, GRAPHICS_ROOT,       |
+|  Home Screen Icon ("AL Browser" .bar)                             |
+|  /apps/com.afterlife.browser.../native/al-launcher                |
+|    -> auto-detects BB10 vs PlayBook, sets env (LD_LIBRARY_PATH,   |
 |       WEBKIT_EXEC_PATH, SSL_CERT_DIR, TMPDIR, XDG_*)              |
-|    -> execv("/var/pb-browser/bin/pb-browser")  (keeps exact PID)  |
+|    -> execv("/var/albrowser/bin/al-browser")  (keeps exact PID)   |
 +-------------------------------------------------------------------+
                                 |
                                 v
 +-------------------------------------------------------------------+
-|  pb-browser (UI Process)                                          |
-|  - 1024x600 libscreen parent window (SCREEN_SENSITIVITY_ALWAYS)   |
-|  - 48 px Cairo top bar (vector icons, URL edit, progress bar)     |
-|  - BPS loop: touch/scroll/momentum, navigator events, virtual KB  |
+|  al-browser (UI Process)                                          |
+|  - libscreen parent window (auto-scaled to PlayBook / BB10 LCD)   |
+|  - Cairo top bar (vector icons, Mobile/Desktop toggle, URL edit)  |
+|  - BPS loop: touch/scroll/momentum, navigator events, keyboard    |
 +-------------------+---------------------------+-------------------+
                     | AF_UNIX SOCK_STREAM       | AF_UNIX SOCK_STREAM
                     | (zero SCM_RIGHTS)         | (zero SCM_RIGHTS)
@@ -59,16 +57,13 @@ This guide explains what PB Browser does, how to rebuild and deploy it from sour
 +-----------------------------------+   +---------------------------+
 |  WPEWebProcess                    |   |  WPENetworkProcess        |
 |  - WebCore + JSC (ARMv7 JIT)      |<->|  - libsoup 3.2.3 (HTTP/2) |
-|  - libWPEBackend-playbook.so      |   |  - glib-networking 2.74.0 |
-|  - 1024x552 SCREEN_CHILD_WINDOW   |   |  - OpenSSL 3.5.0 (TLS 1.3)|
-|    (PowerVR SGX540 GLES 2.0)      |   +---------------------------+
-+-----------------------------------+
+|  - libWPEBackend-al.so            |   |  - glib-networking 2.74.0 |
+|  - SCREEN_CHILD_WINDOW (GLES 2.0) |   |  - OpenSSL 3.5.0 (TLS 1.3)|
++-----------------------------------+   +---------------------------+
 ```
 
-### Repo layout for PB Browser sources and patches
-- `playbook/webkit/pb-browser/pb_browser.c`: UI process, Cairo top bar with vector icons, touch/scroll state machine, `PbImContext` virtual keyboard bridge, memory pressure config.
-- `playbook/webkit/pb-browser/wpe_backend_playbook.c` and `pb_wpe_backend.h`: Custom `libwpe` backend for QNX `libscreen` + PowerVR EGL (zero Wayland/FDO overhead).
-- `playbook/webkit/pb-browser/pb_launcher.c`: Tiny BAR entry-point binary that sets environment variables and `execv()`s `/var/pb-browser/bin/pb-browser` in-place so `sys.navigator` tracks the window under the launcher PID.
+### Repo layout for engine patches and AL Browser sources
+- `common/al-browser/`: Unified AL Browser UI (`al_browser.c`), QNX `libscreen` + EGL `libwpe` backend (`wpe_backend_qnx.c`, `al_wpe_backend.h`), launcher stub (`al_launcher.c`), icon generator (`make_icon.py`), `build.sh`, and `deploy.sh`.
 - `playbook/webkit/pb-browser/sqlite_icu_shim.c`: ICU 71 shim to rebuild `libsqlite3.so.1` without QNX's `libcpp-ne.so.4`.
 - `playbook/webkit/qnx-compat/qnx_compat.h`: Force-included QNX 6.5 compatibility header.
 - `playbook/webkit/playbook-toolchain.cmake` and `playbook/webkit/playbook-meson.cross.in`: Cross-compilation definitions.
@@ -197,122 +192,25 @@ arm-blackberry-qnx8eabi-nm -D build-wpe/lib/libWPEWebKit-1.1.so | grep -E ' (sen
 
 ---
 
-## 6. Building `libWPEBackend-playbook.so`, `pb-browser`, and `pb-launcher`
+## 6. Building and Deploying AL Browser
+
+Once `WPEWebKit` (`playbook/webkit/build-wpe/`) and its dependencies (`playbook/webkit/sysroot/`) are built above, stage the stripped runtime libraries into `playbook/webkit/pb-browser/dist/` (`bin/WPEWebProcess`, `bin/WPENetworkProcess`, `lib/libWPEWebKit-1.1.so.0`, all cross-built `.so` dependencies from `sysroot/lib/`, and `lib/gio/modules/libgioopenssl.so` + `giomodule.cache` containing `libgioopenssl.so: gio-tls-backend`), then build and deploy **AL Browser** for either PlayBook or BB10 using the shared scripts in [../common/al-browser/](../common/al-browser/README.md):
 
 ```bash
-SYS="$PB_ROOT/webkit/sysroot"
-WPE="$PB_ROOT/webkit/build-wpe"
-DIST="$PB_ROOT/webkit/pb-browser/dist"
-SDKLIB="$PB_ROOT/sdk/psyden-gcc9/playbook-gcc9/qnx650/arm-blackberry-qnx8eabi"
-mkdir -p "$DIST/bin" "$DIST/lib/gio/modules"
-
-# 1. WPE PlayBook libscreen + EGL backend
-arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra -fPIC -shared \
-  -I"$SYS/include/wpe-1.0" -I"$SYS/include/glib-2.0" -I"$SYS/lib/glib-2.0/include" \
-  -I"$PB_ROOT/webkit/pb-browser" \
-  "$PB_ROOT/webkit/pb-browser/wpe_backend_playbook.c" \
-  -o "$DIST/lib/libWPEBackend-playbook.so" \
-  -L"$SYS/lib" -lwpe-1.0 -lglib-2.0 -lscreen -lsocket \
-  -Wl,-soname,libWPEBackend-playbook.so
-
-# 2. PB Browser UI binary
-arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra -shared-libgcc \
-  -I"$WPE/DerivedSources/ForwardingHeaders/wpe" \
-  -I"$WPE/DerivedSources/WebKit" \
-  -I"$WPE/DerivedSources/ForwardingHeaders/wpe-jsc" \
-  -I"$WPE/JavaScriptCoreGLib/Headers" \
-  -I"$WPE/JavaScriptCoreGLib/DerivedSources" \
-  -I"$SYS/include/wpe-1.0" -I"$SYS/include/glib-2.0" -I"$SYS/lib/glib-2.0/include" \
-  -I"$SYS/include/cairo" -I"$SYS/include/libsoup-3.0" \
-  -I"$PB_ROOT/webkit/pb-browser" \
-  "$PB_ROOT/webkit/pb-browser/pb_browser.c" \
-  -o "$DIST/bin/pb-browser" \
-  -L"$WPE/lib" -L"$DIST/lib" -L"$SYS/lib" \
-  -Wl,-rpath-link,"$DIST/lib:$SYS/lib:$SDKLIB/lib:$SDKLIB/usr/lib" \
-  -lWPEWebKit-1.1 -lWPEBackend-playbook -lwpe-1.0 -lcairo -lgobject-2.0 -lglib-2.0 -lbps -lscreen -lsocket
-
-# 3. BAR native launcher (execv's /var/pb-browser/bin/pb-browser)
-arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra \
-  "$PB_ROOT/webkit/pb-browser/pb_launcher.c" \
-  -o "$PB_ROOT/webkit/pb-browser/pb-launcher"
+common/al-browser/build.sh
+common/al-browser/deploy.sh playbook   # or: common/al-browser/deploy.sh bb10
 ```
 
 ---
 
-## 7. Staging, Deploying, and Installing the Home Screen App
+## 7. QNX 6.5 and PlayBook Pitfalls (Root Causes and Fixes)
 
-### Stage and strip `/var/pb-browser/` (~83 MB)
-Copy into `$DIST`:
-- `bin/`: `pb-browser`, `WPEWebProcess`, `WPENetworkProcess`
-- `lib/`: `libWPEWebKit-1.1.so.0`, `libWPEBackend-playbook.so`, all cross-built `.so` dependencies from `$SYS/lib/` (ICU 71, OpenSSL 3.5, GLib/GObject/GIO/GModule, libsoup 3, nghttp2, libpsl, Cairo, Pixman, HarfBuzz, libxml2, libwebp, libtasn1, libgcrypt, libgpg-error, libxkbcommon, libepoxy, libwpe, libffi, PCRE2, `libsqlite3.so.1`, `libintl`, plus GCC 9's `libstdc++.so.6` and `libgcc_s.so.1`).
-- `lib/gio/modules/`: `libgioopenssl.so` + a `giomodule.cache` file containing:
-
-```text
-libgioopenssl.so: gio-tls-backend
-```
-
-Strip all binaries and shared libraries (`arm-blackberry-qnx8eabi-strip --strip-unneeded`), copy `$DIST` to `/var/pb-browser/` on the PlayBook, and create the two required runtime symlinks:
-
-```bash
-ssh playbook '
-ln -sf libWPEBackend-playbook.so /var/pb-browser/lib/libWPEBackend-default.so
-ln -sf /usr/lib/libGLESv2.so.1 /var/pb-browser/lib/libGLESv2.so.2
-chmod -R a+rX /var/pb-browser
-'
-```
-
-### Package and install `pb-browser.bar`
-A PlayBook BAR is a standard ZIP archive containing `META-INF/MANIFEST.MF`, `native/pb-launcher`, and `native/icon.png` (86x86 PNG). Note the path quirk: `MANIFEST.MF` sets `Entry-Point: app/native/pb-launcher`, while the file inside the ZIP must be stored at `native/pb-launcher` (no `app/` prefix).
-
-Key `META-INF/MANIFEST.MF` fields (CRLF line endings):
-```text
-Archive-Manifest-Version: 1.1
-Package-Author: Local
-Package-Name: com.local.pbbrowser
-Package-Id: testEPbBrowserWpe2368ArmV7a
-Package-Version: 1.0.0.1
-Package-Version-Id: testEPbBrowserWpeVer1000002
-Package-Type: application
-Package-Architecture: armle-v7
-Application-Name: PB Browser
-Application-Id: testEPbBrowserWpeApp0000001
-Application-Category: core.internet
-Application-Requires-System: Tablet OS/2.1.0.0
-Application-Development-Mode: true
-Entry-Point-Name: PB Browser
-Entry-Point-Icon: native/icon.png
-Entry-Point-Type: Qnx/Elf
-Entry-Point: app/native/pb-launcher
-Entry-Point-Orientation: landscape
-Entry-Point-User-Actions: access_internet,run_native
-Entry-Point-System-Actions: run_native
-```
-
-Install directly over SSH using the PlayBook `sud` PPS installer (requires Development Mode / root, no laptop password tool needed):
-
-```bash
-scp bars/pb-browser.bar playbook:/var/tmp/pb-browser.bar
-ssh playbook '
-P=/pps/system/installer/upd/current/external_pbbrowser
-touch "$P" && chmod 666 "$P"
-printf "action::install\npackage_location::/var/tmp/pb-browser.bar\nextras::source::developer\n" > "$P"
-sleep 4
-chmod 750 /apps/com.local.pbbrowser.testEPbBrowserWpe2368ArmV7a/native/pb-launcher
-'
-```
-
-To place **PB Browser** first on the Home Screen dock row next to the stock Browser and sync all 6 bookmarks across both browsers, run `playbook/scripts/restore-layout.sh`.
-
----
-
-## 8. QNX 6.5 and PlayBook Pitfalls (Root Causes and Fixes)
-
-Every issue below caused a real crash, hang, or device lockup during development. All fixes are already included in `playbook/webkit/patches/` and `playbook/webkit/pb-browser/`.
+Every issue below caused a real crash, hang, or device lockup during development. All fixes are already included in `playbook/webkit/patches/` and `common/al-browser/`.
 
 ### 1. QNX `io-pkt-v6-hc` kernel/daemon panic on `SCM_RIGHTS` (kills USB + Wi-Fi + all `AF_UNIX`)
-- **Symptom:** After browsing/scrolling and closing PB Browser, USB networking (`169.254.0.1`), Wi-Fi, and all `AF_UNIX` `socketpair()` calls died across the entire tablet until a 5-minute hard reboot. Reopening PB Browser aborted in `socketpair()`.
+- **Symptom:** After browsing/scrolling and closing the browser, USB networking (`169.254.0.1`), Wi-Fi, and all `AF_UNIX` `socketpair()` calls died across the entire tablet until a 5-minute hard reboot. Reopening aborted in `socketpair()`.
 - **Root cause (proven from `/var/log/io-pkt-v6-hc.core`):** In QNX 6.5's `/sbin/io-pkt-v6-hc`, `soreceive()` caches `nextrecord = m->m_nextpkt` before calling `unp_externalize() -> unp_discard() -> blockop_dispatch()`. `blockop_dispatch()` releases the `io-pkt` stack lock while closing a dup'd `SCM_RIGHTS` fd. If the peer concurrently calls `sendmsg()`, `uipc_usrreq()` appends mbufs without taking `so_rcv.sb_lock`, incrementing `sb_cc` and `sb_mbcnt`. When `soreceive()` wakes up, it overwrites `sb_mb = NULL` from the stale `nextrecord`. Closing the socket later runs `unp_detach -> sorflush -> sbflush -> sbdrop` and triggers `panic("sbdrop")` (`SIGABRT`).
-- **Fix:** Eliminated `SCM_RIGHTS` 100% on QNX (`0002` patch + `wpe_backend_playbook.c`). `SharedMemory` passes `/dev/shmem/WK2Shm.<pid>.<seq>` paths (unlinked on receive); child-to-child sockets use short-lived listening `AF_UNIX` sockets + `connect()`. Zero `sendmsg`/`recvmsg` calls remain in the binaries.
+- **Fix:** Eliminated `SCM_RIGHTS` 100% on QNX (`0002` patch + `common/al-browser/wpe_backend_qnx.c`). `SharedMemory` passes `/dev/shmem/WK2Shm.<pid>.<seq>` paths (unlinked on receive); child-to-child sockets use short-lived listening `AF_UNIX` sockets + `connect()`. Zero `sendmsg`/`recvmsg` calls remain in the binaries.
 
 ### 2. `SOCK_SEQPACKET` rejected + tiny 5 KB `AF_UNIX` send buffers
 - **Symptom:** `IPC::Connection::createPlatformConnection()` aborted because QNX headers define `SOCK_SEQPACKET` but `socketpair(AF_UNIX, SOCK_SEQPACKET, ...)` returns `EPROTONOSUPPORT`. Switching to `SOCK_STREAM` exposed partial writes because QNX `unpst_sendspace` defaults to only 5120 bytes (`0x1400`).
@@ -337,7 +235,7 @@ Every issue below caused a real crash, hang, or device lockup during development
 - **Fix:** Patched `StackBounds.cpp` to query `DCMD_PROC_TIDSTATUS` on `/proc/self/as` when inspecting another thread's stack bounds.
 
 ### 7. Hardcoded build-host `PKGLIBEXECDIR`
-- **Symptom:** `pb-browser` tried to spawn `WPEWebProcess` from the Linux host build path instead of `/var/pb-browser/bin/`.
+- **Symptom:** The browser UI process tried to spawn `WPEWebProcess` from the Linux host build path instead of `/var/albrowser/bin/`.
 - **Fix:** Enabled `WEBKIT_EXEC_PATH` and executable-dir lookup on `OS(QNX)` in `ProcessExecutablePathGLib.cpp`.
 
 ### 8. QNX `printf("%s", NULL)` crashes + `libsoup` HTTP/2 `GOAWAY` bug
@@ -346,10 +244,10 @@ Every issue below caused a real crash, hang, or device lockup during development
 
 ### 9. PowerVR SGX540 EGL/GLESv2 loading and resize quirks
 - **Symptom:** `libkhronos` failed to load EGL drivers (`GRAPHICS_ROOT` missing), `libepoxy` failed to `dlopen("libGLESv2.so.2")` (`_gles2_fntbl` unresolved because system `libGLESv2.so.1` lacks `DT_NEEDED libEGL.so.1`), and resizing the child window on keyboard popup caused `wsegl error: screen wsegl resize not supported`.
-- **Fix:** Set `GRAPHICS_ROOT=/usr/lib/graphics/omap4430` and `LD_PRELOAD=/usr/lib/libEGL.so.1:/usr/lib/libGLESv2.so.1`, symlink `libGLESv2.so.2 -> /usr/lib/libGLESv2.so.1`, and keep the 1024x552 EGL child window fixed when the system overlay virtual keyboard opens.
+- **Fix:** Set `GRAPHICS_ROOT=/usr/lib/graphics/omap4430`, load `libEGL.so.1` and `libGLESv2.so.1` via `dlopen(..., RTLD_NOW | RTLD_GLOBAL)` inside `common/al-browser/wpe_backend_qnx.c` (works on both QNX 6.5 and BB10 QNX 8.0 without `LD_PRELOAD` crashes), symlink `libGLESv2.so.2 -> /usr/lib/libGLESv2.so.1`, and keep the EGL child window fixed when the system overlay virtual keyboard opens.
 
 ### 10. WPE `ThreadedCompositor` dual-core `frame_complete` freeze
-- **Symptom:** Scrolling heavy pages like Wikipedia felt choppy and eventually froze the viewport completely while `pb-browser` and `WPEWebProcess` kept loading pages in the background (`GLib-CRITICAL: Source ID ... was not found`).
+- **Symptom:** Scrolling heavy pages like Wikipedia felt choppy and eventually froze the viewport completely while `al-browser` and `WPEWebProcess` kept loading pages in the background (`GLib-CRITICAL: Source ID ... was not found`).
 - **Root cause:** Calling `g_idle_add()` from `egl_target_frame_rendered()` (Compositor thread) ran `frameComplete()` on the main thread (violating `ASSERT(!RunLoop::isMain())`) and raced with the Compositor thread on `frame_idle_id`, leaving `frame_idle_id` permanently non-zero.
 - **Fix:** `egl_target_frame_rendered()` now calls `wpe_renderer_backend_egl_target_dispatch_frame_complete()` directly on the Compositor thread right after vsync (`eglSwapBuffers()`).
 
@@ -358,5 +256,5 @@ Every issue below caused a real crash, hang, or device lockup during development
 - **Fix:** Set `SCREEN_SENSITIVITY_ALWAYS` on the parent window and `SCREEN_SENSITIVITY_NEVER` on the child window, track touch IDs across the top-bar boundary, coalesce moves to 60 fps `wpe_input_axis_2d_event` with axis lock + momentum glide, and emit direct pointer clicks for taps (`< 10 px`).
 
 ### 12. `sys.navigator` unmanaged windows and BAR packaging
-- **Symptom:** Processes started directly over SSH were hidden behind the Home Screen by `sys.navigator`; packaging `app/native/pb-launcher` inside the BAR zip failed to launch; `sud` extracted `pb-launcher` without execute bits.
-- **Fix:** Package `native/pb-launcher` in the BAR with `Entry-Point: app/native/pb-launcher`, `chmod 750` after install, and `execv()` `/var/pb-browser/bin/pb-browser` in-place so `sys.navigator` matches the PID.
+- **Symptom:** Processes started directly over SSH were hidden behind the Home Screen by `sys.navigator`; packaging `app/native/al-launcher` inside the BAR zip failed to launch; Python `zipfile` defaulted to `create_system = 0` (MS-DOS), causing `deckard` to strip execute bits on extraction (`error 13`).
+- **Fix:** Package `native/al-launcher` in the BAR with `Entry-Point: app/native/al-launcher`, `create_system = 3` (Unix) + `0100755` permissions in `common/al-browser/build.sh`, and `execv()` `/var/albrowser/bin/al-browser` in-place so `sys.navigator` matches the PID.

@@ -26,7 +26,7 @@ What is new here is mostly the detail Psyden's guide leaves out:
 | Official 2.1.0.1917 image `PlayBook_2.1.0.1917_R1315.signed` (1,099,891,248 B) | [playbook-root-downgrade-1.0](https://archive.org/details/playbook-root-downgrade-1.0), folder `2.1.0.1917/Official` | MD5 `794ec09697a45379711cd82e01682a0c`; ends in a genuine `QNXH-OS-1` seal |
 | Root image `PlayBook_2.1.0.1917_ROOT_V1.4.EXE` (1,161,637,548 B) | [PlayBook-ROOT-patch](https://archive.org/details/PlayBook-ROOT-patch) | MD5 `1897c3fa211bcef627c5afe65b72303a`; no seal (zeros) |
 | `PlayBook-root-setup-V3.py`, `BerryShell-V2.py`, `QCL.py` | same item | MD5 `bfd938db…`, `dc9f905b…`, `bb721511…` |
-| `bb10mt` (Linux build) + `loaders.dat` | `v3root.zip` from [bb10.root.sx](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3) | `LDR_01` already maps `06001a06` |
+| `bb10mt` (Linux build) + `loaders.dat` | `autoroot_v4.zip` (`bb10mt` v0.6, or legacy `v3root.zip`) from [bb10.root.sx](https://bb10.root.sx/blog/autoroot-back-to-the-roots) | `LDR_01` already maps `06001a06` |
 | libusb, libfuse 2, Python 3 with `cryptography` | distro packages; `cryptography` in a venv |  |
 | A udev rule for vendor `0fca` | see the Leap write-up |  |
 

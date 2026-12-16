@@ -24,7 +24,7 @@ It replaces aging 2012-era stock BlackBerry browsers with a native QNX browser t
 
 ## Building and Deploying
 
-Prerequisites: the compiled [WPE WebKit](https://wpewebkit.org/) 2.36.8 + [OpenSSL](https://github.com/openssl/openssl) 3.5.0 runtime (`playbook/webkit/pb-browser/dist/` and `playbook/webkit/sysroot/`) and [Psyden57's GCC 9.3 toolchain](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) (`playbook/sdk/psyden-gcc9/`). To compile WPE WebKit 2.36.8 itself from upstream source tarballs, follow [../../playbook/PB-BROWSER-BUILD-GUIDE.md](../../playbook/PB-BROWSER-BUILD-GUIDE.md).
+Prerequisites: the compiled [WPE WebKit](https://wpewebkit.org/) 2.36.8 + [OpenSSL](https://github.com/openssl/openssl) 3.5.0 runtime (`playbook/webkit/pb-browser/dist/` and `playbook/webkit/sysroot/`) and [Psyden57's GCC 9.3 toolchain](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) (`playbook/sdk/psyden-gcc9/`). To compile WPE WebKit 2.36.8 itself from upstream source tarballs, follow [../../playbook/WPE-WEBKIT-BUILD-GUIDE.md](../../playbook/WPE-WEBKIT-BUILD-GUIDE.md).
 
 ```sh
 # 1. Cross-compile AL Browser and package both BB10 and PlayBook .bar files
@@ -37,4 +37,4 @@ common/al-browser/deploy.sh bb10
 common/al-browser/deploy.sh playbook
 ```
 
-On BB10, make sure your hardened [../../leap/scripts/btool](../../leap/scripts/btool) is deployed so `/var/albrowser/` and `al-launcher` are re-trusted with `/proc/boot/pathtrust` automatically on every cold boot.
+On BB10, make sure our Afterlife boot addon ([../../leap/scripts/afterlife-v4-init.sh](../../leap/scripts/afterlife-v4-init.sh) on AutoRoot v4.5, or legacy [../../leap/scripts/btool](../../leap/scripts/btool) on v3) is deployed so `/var/albrowser/` and `al-launcher` are re-trusted with `/proc/boot/pathtrust` automatically on every cold boot.

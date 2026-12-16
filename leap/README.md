@@ -2,7 +2,7 @@
 
 If you have an old **BlackBerry 10 phone** sitting in a drawer, this guide turns it from abandoned hardware into a clean, fast, useful everyday tool again, using only Linux (no Windows at any step).
 
-![Debloated BlackBerry Leap Home Screen with AL Browser, Fennec F-Droid, VLC, ChromaDoze, Open Camera, KOReader, and Term49](images/home-screen.png)
+![Debloated BlackBerry Leap Home Screen with AL Browser, F-Droid, Fennec F-Droid, VLC, ChromaDoze, Open Camera, KOReader, and term51](images/home-screen.png)
 
 Everything here was built and cold-boot verified on a **BlackBerry Leap (STR100-2)** running BB10 `10.3.3.3216`, and the browser, scripts, and tooling are written to work across the **BlackBerry 10 family** (Leap, Z30, Z10, Q10, Q5, Classic, and Passport).
 
@@ -22,7 +22,7 @@ BlackBerry 10 phones were built with solid hardware, crisp displays, physical ke
 
 | Capability | Stock BB10 10.3.3 (in 2026) | Revived BB10 (Afterlife) |
 | --- | --- | --- |
-| **Setup & dead bloat** | Broken BBID setup, 12+ dead cloud apps, Amazon Appstore auto-reinstalls on boot | Setup skipped, 12 dead apps uninstalled, Amazon reinstall permanently blocked, **0 dead cloud daemons** |
+| **Setup & dead bloat** | Broken BBID setup, 16 dead cloud apps, Amazon Appstore auto-reinstalls on boot | Setup skipped, 16 dead apps uninstalled, Amazon reinstall permanently blocked, **0 dead cloud daemons** |
 | **Web browsing** | 2012 stock WebKit1 (breaks on modern JS/CSS) | Native **AL Browser** (WPE WebKit 2.36.8, OpenSSL 3.5.0 TLS 1.3 + ML-KEM, Mobile/Desktop toggle, instant page halt) + **Fennec 68.12** |
 | **Android 4.3 HTTPS** | Locked to TLS 1.0 with 204 expired 2018 CAs | **TLS 1.2 + ECDHE-AES-GCM** shim in `zygote` + **428 CAs** (236 Mozilla 2026 + stock), RAM-overlaid so signed `/apps` stays stock |
 | **Video playback** | Native Videos app only | **VLC 3.7.1** (2026 build) using Qualcomm MSM8960 hardware decode (**44.7 fps** 720p / **34.5 fps** 1080p H.264, **56.4 fps** MPEG-4) |
@@ -44,8 +44,8 @@ We do not host or link directly to third-party APK files. Every app below is ope
 | **Open Camera** | Open Camera (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Last Open Camera version supporting Android 4.3; adds manual ISO/exposure/focus, grid overlays, and HDR | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
 | **Chroma Doze** | ChromaDoze (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Clean open-source bedside white-noise generator with live frequency shaping and low CPU use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
 | **Fennec F-Droid** | Mozilla / F-Droid (MPL-2.0) | `68.12.0` / `689400` (`2020-08-28`) | Last Firefox-based browser compiled for Android 4.3; bundles its own NSS TLS 1.3 stack as a backup browser | `22ae009aedbe64c528ceb16021a9c23c4f7c68269849cd5a8c7a2f20136217e4` |
-| **F-Droid** | F-Droid (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid client supporting Android 4.0-5.0 (API 14-21); on-device open-source app store (with our TLS 1.2 + 2026 CAs) | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
-| **term51** | [bb10root/term51](https://github.com/bb10root/term51) (MIT) | `v0.0.2` (native `.bar`, replaces Term49) | Updated native BB10 terminal emulator with bundled `busybox` and `dropbear` SSH client; installed via `--with-term51` | `63a8fa5e0633c4955b55287980ce1204e2bf3cf8532919fe9f53b67a881fb92d` |
+| **F-Droid** | F-Droid (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid client supporting Android 4.0-5.0 (API 14-21); on-device open-source app store (with our TLS 1.2 + 2026 CAs + static Android 4.3 catalog) | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
+| **term51** | [bb10root/term51](https://github.com/bb10root/term51) (MIT) | `v0.0.2` (native `.bar`, replaces Term49) | Updated native BB10 terminal emulator with bundled `busybox` and `dropbear` SSH client; auto-installed when placed in `leap/apks/` | `63a8fa5e0633c4955b55287980ce1204e2bf3cf8532919fe9f53b67a881fb92d` |
 
 *(Native BlackBerry apps that still work well offline/standard: **BlackBerry Hub** for IMAP/POP/SMTP/Exchange/SMS, **Docs To Go**, **Remember**, **Password Keeper**, **Calculator**, **Clock**, **Calendar**, **Contacts**, **File Manager**, **Pictures/Videos/Music**, and **Assistant** for offline local device search.)*
 
@@ -76,32 +76,33 @@ leap/scripts/flash-bb10.sh --all --pubkey ~/.ssh/bb10_leap.pub
 
 # 2. One-command post-flash setup (--wait polls for USB SSH automatically after first boot;
 #    add --reset-known-host if you generated a fresh AutoRoot host key;
-#    runs hardening, Android + native 2026 CAs, TLS 1.2 shim, debloat 12 dead apps + Amazon block,
-#    clock/TZ sync + default Do Not Disturb, optional AL Browser / term51 / APKs / Home Screen layout + 1-tap Dev Mode shortcut)
-leap/scripts/setup-bb10.sh --wait --with-al-browser --with-term51 --apply-layout bb10 [vlc.apk koreader.apk opencamera.apk chromadoze.apk fennec.apk fdroid.apk]
+#    runs hardening, Android + native 2026 CAs, TLS 1.2 shim, debloat 16 dead apps + Amazon block,
+#    clock/TZ sync + default Do Not Disturb, optional AL Browser, auto-installs any APKs in
+#    common/apks/ + leap/apks/ and term51 if present (gracefully skipping if absent), and applies layout)
+leap/scripts/setup-bb10.sh --wait --with-al-browser --apply-layout bb10
 ```
 
 > **Hands-free flashing note:** When the Leap is powered on and connected over USB in normal OS mode (`0fca:8017`, not mass-storage `0fca:8014`), `bb10mt` automatically reboots it into BootROM and starts flashing without unplugging or pressing any buttons (watch for the green LED). Only power-cycle manually if the phone is off, stuck in BootROM, or in mass-storage mode.
 
 ### Approximate timing (measured on Leap STR100-2)
 
-**Start-to-finish total:** **~12-15 minutes** if already on BB10 `10.3.3.3216` (`~20-25 minutes` if flashing stock `10.3.3.3216` first with `--all`). Plan **~30-45 minutes** the very first time from scratch including downloading and splitting the 3.07 GB autoloader (plus ~25-45 min if compiling AL Browser's WPE WebKit from source).
+**Start-to-finish total:** **~15-16 minutes** if already on BB10 `10.3.3.3216` (`~22-25 minutes` if flashing stock `10.3.3.3216` first with `--all`). Plan **~30-45 minutes** the very first time from scratch including downloading and splitting the 3.07 GB autoloader (plus ~25-45 min if compiling AL Browser's WPE WebKit from source).
 
 | Stage | Approx. Time | Notes |
 | --- | ---: | --- |
 | Split stock autoloader (`al_inspect.py`, first time only) | **~10-20 s** | Splits `3.07 GB` `.exe` into OS + radio `.signed` images |
-| Build hardened AutoRoot v4.5 `.0.unsigned` (first time only) | **~45 s - 2 min** | Measured `43 s` on NVMe SSD; cached in `leap/firmware/rooted-v45/` |
+| Build hardened AutoRoot v4.5 `.0.unsigned` (first time only) | **~45 s - 2 min** | Measured `47 s` on NVMe SSD; cached in `leap/firmware/rooted-v45/` |
 | Flash Stock OS + Radio (`flash-bb10.sh --stock`, if needed) | **~5 min** | Required once if phone is not already on `10.3.3.3216` (`3.01 GB` OS + `55 MB` radio) |
-| Flash AutoRoot v4.5 + Radio (`flash-bb10.sh --root`) | **~4 min** | Measured `4m 5s` hands-free over USB (`bb10mt` v0.6) |
-| First boot after AutoRoot v4.5 flash (root + USB SSH come up) | **~2.5-3 min** | Measured `165 s`; `setup-bb10.sh --wait` polls automatically until SSH is ready |
-| One-command setup (`setup-bb10.sh --with-al-browser --with-term51 --apply-layout` + 6 APKs) | **~5-6 min** | Hardening, 428 Android + 330 native CAs, TLS 1.2, debloat, AL Browser, `term51`, 6 APKs, layout reboot |
-| **Total: AutoRoot v4.5 flash -> full restore (already on 10.3.3.3216)** | **~12-15 min** | `4m 5s` flash + `~3 min` boot + `~5-6 min` setup + layout reboot |
-| **Total: full wipe (`--all` stock 10.3.3.3216 + v4.5 -> full restore)** | **~20-25 min** | Adds `~5 min` stock OS/radio flash + one boot |
+| Flash AutoRoot v4.5 + Radio (`flash-bb10.sh --root`) | **~3.5-4 min** | Measured `3m 30s` hands-free over USB (`bb10mt` v0.6) |
+| First boot after AutoRoot v4.5 flash (USB SSH + `afterlife-v4-init`) | **~3-3.5 min** | Measured `3m 20s` (`140 s` to USB SSH + `60 s` init); `setup-bb10.sh --wait` polls automatically |
+| One-command setup (`setup-bb10.sh --with-al-browser --apply-layout`) | **~4-4.5 min** | Measured `4m 13s` with AL Browser, `term51`, 9 APKs via collaborative `pm install`, 6.7 MB static F-Droid DB, layout, and health check |
+| Post-layout cold reboot to ready (`afterlife-v4-init` done) | **~3.5-4 min** | Measured `4m 10s` (`1243 MB` free RAM, persistent root, no PC required) |
+| **Total: AutoRoot v4.5 flash -> full restore + reboot (on 10.3.3.3216)** | **~15-16 min** | `3m 30s` flash + `3m 20s` first boot + `4m 13s` setup + `4m 10s` layout reboot |
+| **Total: full wipe (`--all` stock 10.3.3.3216 + v4.5 -> full restore)** | **~22-25 min** | Adds `~5 min` stock OS/radio flash + one boot |
 | **Total: first time from scratch (downloads + image build)** | **~30-45 min** | Depends on 3.07 GB download speed (add ~25-45 min if building AL Browser from source) |
-| **Normal cold reboot after setup (hands-free, persistent root)** | **~3 min** | Measured `191 s` to USB SSH on v4.5 (`1242 MB` free RAM), no PC required |
 
-> **What you will see on the Leap screen:** During `flash-bb10.sh` the screen stays black with only the **green LED** lit until the phone reboots. During `setup-bb10.sh` (~5-6 min) there is no on-phone progress bar; watch the Linux terminal until `ALL CHECKS PASSED (0 warnings)` and wait for the clean reboot after `--apply-layout`.
-> **F-Droid 1.12.1:** Passing `org.fdroid.fdroid_1012051.apk` to `setup-bb10.sh` automatically builds and deploys the ~6.7 MB static Android 4.3-only F-Droid catalog (`3,087` compatible apps, dark mode, Wi-Fi icons/screenshots, `UpdateService` disabled) via [../common/scripts/build_fdroid_static_db.py](../common/scripts/build_fdroid_static_db.py).
+> **What you will see on the Leap screen:** During `flash-bb10.sh` the screen stays black with only the **green LED** lit until the phone reboots. During `setup-bb10.sh` (~4-4.5 min) there is no on-phone progress bar; watch the Linux terminal until `ALL CHECKS PASSED (0 warnings)` and wait for the clean reboot after `--apply-layout`.
+> **F-Droid 1.12.1:** Whenever `org.fdroid.fdroid_1012051.apk` is installed (from `common/apks/`, `leap/apks/`, or an explicit path), `setup-bb10.sh` automatically builds and deploys the ~6.7 MB static Android 4.3-only F-Droid catalog (`3,087` compatible apps, dark mode, Wi-Fi icons/screenshots, `UpdateService` disabled) via [../common/scripts/build_fdroid_static_db.py](../common/scripts/build_fdroid_static_db.py).
 
 #### Tested Android 4.3 APKs & BB10 addons
 
@@ -113,7 +114,9 @@ leap/scripts/setup-bb10.sh --wait --with-al-browser --with-term51 --apply-layout
 | **KOReader** | `v2026.07.1` ARM (`koreader-android-arm-*.apk`) | [GitHub `koreader/koreader` releases](https://github.com/koreader/koreader/releases) |
 | **Open Camera** | `1.53.1` (`net.sourceforge.opencamera_90.apk`) | [F-Droid (`net.sourceforge.opencamera`)](https://f-droid.org/packages/net.sourceforge.opencamera/) |
 | **Chroma Doze** | `4.4` (`net.pmarks.chromadoze_30.apk` / `_25.apk`) | [F-Droid (`net.pmarks.chromadoze`)](https://f-droid.org/packages/net.pmarks.chromadoze/) |
-| **`term51`** (native BB10 terminal) | `v0.0.2` (`term51.zip`) | [GitHub `bb10root/term51`](https://github.com/bb10root/term51) |
+| **`term51`** (native BB10 terminal) | `v0.0.2` (`io.github.xiazy.term51.bar`) | [GitHub `bb10root/term51`](https://github.com/bb10root/term51) |
+
+> **APK folder convention (optional, zero forced apps):** Drop any Android 4.3 `.apk` files you want on both Leap and PlayBook into git-ignored `common/apks/`, and Leap-only apps (like `org.mozilla.fennec_fdroid_689400.apk` and `io.github.xiazy.term51.bar`) into `leap/apks/`. `setup-bb10.sh` installs whatever is present and gracefully skips anything you did not download (pass `--skip-apks` / `--skip-term51` to opt out, or pass explicit `.apk` paths to override).
 
 Or run the base setup and optional components step by step:
 
@@ -174,6 +177,6 @@ High-level Linux flash & root steps (full walkthrough in [notes/flashing-bb10-fr
 | [scripts/deploy-hardening.sh](scripts/deploy-hardening.sh), [scripts/afterlife-v4-init.sh](scripts/afterlife-v4-init.sh), [scripts/sshd-usb.sh](scripts/sshd-usb.sh) | Persistent hardened root (auto-detects v4.5 `/var/addons/afterlife` vs legacy v3 `install.sh`/`btool`), USB-only key-only `sshd` (`ifwatchd`), dead-daemon cleanup, RAM-only overlays, and AL Browser `pathtrust` |
 | [scripts/sync-cacerts.sh](scripts/sync-cacerts.sh), [src/tls12_unlock.c](src/tls12_unlock.c), [scripts/deploy-tls12.sh](scripts/deploy-tls12.sh) | Android 4.3 + native BB10 OpenSSL Mozilla 2026 CA store + clean-room TLS 1.2 & ECDHE-GCM shim |
 | [scripts/debloat-dead-apps.sh](scripts/debloat-dead-apps.sh) | Uninstalls 16 dead cloud apps via `on -u upd /bin/sh` (14 also stripped at image-build time in `--v4`, preserving `sys.appworld` and `sys.smartcard` required by AutoRoot v4.5) and blocks Amazon reinstall |
-| [scripts/install-apk.sh](scripts/install-apk.sh) | Headless CLI `.apk` installer via BB10 `upd` (`action::install_apk`) with automatic `AndroidManifest.xml` / `resources.arsc` parsing and BB10 hardware permission mapping |
-| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the saved 20+11 Home Screen layout (`term51`, F-Droid, and installed APKs resolved across install methods), adds a native 1-tap `settings://devmode` **Dev Mode** shortcut, and reboots cleanly |
-| [scripts/check-health.sh](scripts/check-health.sh) | Read-only pass/skip/warn verification (non-zero exit on warnings) of clock, AutoRoot v4.5 (or legacy v3 `getroot`), USB SSH, hardening, dead daemons, Amazon block, Android + native CAs, TLS 1.2 shim, and optional AL Browser |
+| [scripts/install-apk.sh](scripts/install-apk.sh) | Headless CLI `.apk` installer using BB10's official collaborative `QNXInstallerService` (`on -u 810:10011` `pm install -r`), atomically registering `/data/data/<pkg>` in Android `PackageManager` and waiting for the async `/apps/<pkg>.*` Home Screen wrapper |
+| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the clean Home Screen layout (putting AL Browser, installed APKs, and `term51` first, plus any extra installed user APKs on Page 1), adds a native 1-tap `settings://devmode` **Dev Mode** shortcut, and reboots cleanly |
+| [scripts/check-health.sh](scripts/check-health.sh) | Read-only pass/skip/warn verification (non-zero exit on warnings) of clock, AutoRoot v4.5 (or legacy v3 `getroot`), USB SSH, hardening, dead daemons, Amazon block, Android + native CAs, TLS 1.2 shim, optional AL Browser, optional `term51`, and optional F-Droid static Android 4.3 catalog |

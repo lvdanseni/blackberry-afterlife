@@ -16,7 +16,7 @@ Released in **April 2011**, the BlackBerry PlayBook had solid hardware for its t
 
 Its biggest disappointment was software support. PlayBook shipped with an early **Android 2.3.3** compatibility layer that could only run pure-Java apps (no native ARM libraries). BlackBerry promised to bring **BlackBerry 10** and its much better **Android 4.3** runtime to the PlayBook, then canceled the upgrade in **June 2013**. Years of neglect followed, and on **January 4, 2022**, BlackBerry shut down its backend services altogether, leaving stock PlayBooks stuck with dead cloud apps, a TLS 1.0 browser that fails on modern HTTPS sites, and an obsolete 2010 Android layer.
 
-**This repository makes good on the canceled BlackBerry 10 promise** by porting BlackBerry 10's full Android 4.3 runtime (with native ARMv7 app support and hardware-accelerated video decoding) onto the PlayBook, adding our modern TLS 1.3 **AL / PB Browser**, updating root certificates across the device, hardening the root kit, and stripping out the dead BlackBerry services.
+**This repository makes good on the canceled BlackBerry 10 promise** by porting BlackBerry 10's full Android 4.3 runtime (with native ARMv7 app support and hardware-accelerated video decoding) onto the PlayBook, adding our modern TLS 1.3 **AL Browser**, updating root certificates across the device, hardening the root kit, and stripping out the dead BlackBerry services.
 
 > **Why did BlackBerry never ship this?** PlayBook 2.1 already shared the QNX 6.6 kernel and PowerVR SGX graphics family with BlackBerry 10, so BB10's Android 4.3 runtime runs cleanly on top of Tablet OS 2.1's lighter shell once Dalvik heaps are trimmed for 1 GB RAM (`48m`/`64m`). Running the *full* BlackBerry 10 OS and Android 4.3 together inside 1 GB of non-overcommit QNX RAM (BB10 phones had 2 GB) would have been genuinely tight, and once BlackBerry canceled BB10 for PlayBook in June 2013, they never funded a standalone Android 4.3 backport to Tablet OS 2.1.
 
@@ -51,7 +51,7 @@ Ported from BlackBerry 10.3.3 using clean-room QNX compatibility shims, Android 
 ### 2. Three upgraded web browsers
 You have three working ways to browse the modern HTTPS web on the PlayBook:
 
-1. **AL Browser / PB Browser (recommended):** Our standalone **WPE WebKit 2.36.8** port with ARMv7 JIT, **OpenSSL 3.5.0 (TLS 1.3 + post-quantum ML-KEM)**, HTTP/2, CSS Grid/Flexbox/SVG/WebP, 60 fps SGX 540 GPU compositing, momentum touch scrolling, and virtual keyboard input. The unified codebase in [../common/al-browser/](../common/al-browser/) adds a Mobile/Desktop toggle and instant page halt/cache cleanup for both PlayBook and BB10. Full engine build guide: [PB-BROWSER-BUILD-GUIDE.md](PB-BROWSER-BUILD-GUIDE.md).
+1. **AL Browser (recommended):** Our standalone **WPE WebKit 2.36.8** port with ARMv7 JIT, **OpenSSL 3.5.0 (TLS 1.3 + post-quantum ML-KEM)**, HTTP/2, CSS Grid/Flexbox/SVG/WebP, 60 fps SGX 540 GPU compositing, momentum touch scrolling, virtual keyboard input, Mobile/Desktop toggle, and instant page halt/cache cleanup ([../common/al-browser/](../common/al-browser/)). Full engine cross-compile guide: [WPE-WEBKIT-BUILD-GUIDE.md](WPE-WEBKIT-BUILD-GUIDE.md).
 2. **Upgraded stock PlayBook Browser:** Drop-in **OpenSSL 1.0.2u** build unlocking TLS 1.2 plus **236 combined stock + Mozilla root CAs** persisted on `/var`, re-applied automatically on re-root.
 3. **Android 4.3 Browser:** Unlocked to **TLS 1.2 + ECDHE-GCM** with **236 2026 Mozilla root CAs** and a PowerVR SGX 540 WebView fence fix so pages render without stalling.
 
@@ -80,15 +80,12 @@ We do not host or link directly to third-party APK binaries. Obtain open-source 
 
 | App | Project / License | Version & Build Date | Why We Include It | Verified APK SHA-256 |
 | --- | --- | --- | --- | --- |
-| **AL / PB Browser** | Afterlife (MIT / LGPL-2.1) | Native QNX ([../common/al-browser/](../common/al-browser/)) | Modern WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), GPU composited, tuned for 1 GB RAM | *(built from source)* |
+| **AL Browser** | Afterlife (MIT / LGPL-2.1) | Native QNX ([../common/al-browser/](../common/al-browser/)) | Modern WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), GPU composited, tuned for 1 GB RAM | *(built from source)* |
 | **VLC for Android** | [VideoLAN](https://code.videolan.org/videolan/vlc-android) (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; drives all 5 OMAP4430 Ducati hardware video codecs | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
 | **Chroma Doze** | [ChromaDoze](https://github.com/pmarks-net/chromadoze) (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Bedside white-noise generator over PlayBook's stereo speakers with low RAM use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
 | **KOReader** | [KOReader](https://github.com/koreader/koreader) (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) targeting Android 4.3 | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
 | **Open Camera** | [Open Camera](https://sourceforge.net/projects/opencamera/) (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Manual exposure/ISO/focus camera app; full-width landscape viewfinder on PlayBook | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
 | **F-Droid** | [F-Droid](https://f-droid.org/en/docs/Running_on_old_Android_versions/) (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid client for Android 4.0-5.0 (API 14-21); on-device open-source app store | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
-| **Markers** | [Markers](https://f-droid.org/packages/org.dsandler.apps.markers/) (Apache-2.0) | `1.2.3` / `56` | Lightweight pressure-sensitive finger-painting canvas | `536e941e0bbf6b9b121d661aa6ba315c35b24fa85c86f17b0b393ea4babed2c9` |
-| **Pocket Paint** | [Catrobat Paintroid](https://f-droid.org/packages/org.catrobat.paintroid/) (AGPL-3.0) | `2.4.1` / `30` | Full-featured drawing and image editor (layers, shapes, fill, undo) | `c9a31151b65da3f5828bab03075c6789fb57df736467d7b7bb5593214682fdda` |
-| **Coloring Book** | [Quelltext Coloring](https://f-droid.org/packages/eu.quelltext.coloring/) (GPL-3.0) | `1.1.8` / `8` | Modernized 299-image coloring book with save/load, fullscreen, and gallery | `eceefa667886e80b29c62b25a911f7d0f79c4bf1876b31af0b2d070398010e20` |
 
 ---
 
@@ -98,7 +95,7 @@ It is still a 2011 tablet with 1 GB of RAM, so it will not replace a modern iPad
 
 - **Dedicated media player:** Play local H.264, MPEG-2, MPEG-4, or old `.wmv` files, or stream H.264 from a home Jellyfin/Plex/DLNA/HTTP server in VLC 3.7.1 (with loud front-facing stereo speakers and micro-HDMI output).
 - **Bedside white-noise / ambient sound machine:** Chroma Doze 4.4 runs smoothly over PlayBook's surprisingly good stereo speakers with plenty of free RAM.
-- **Distraction-free reader & light web lookup:** Wikipedia, documentation, text-heavy sites, PDFs/EPUBs (KOReader, built-in Adobe Reader / Docs To Go), and lightweight search via AL / PB Browser.
+- **Distraction-free reader & light web lookup:** Wikipedia, documentation, text-heavy sites, PDFs/EPUBs (KOReader, built-in Adobe Reader / Docs To Go), and lightweight search via AL Browser.
 - **Simple camera, voice recorder, or retro Android 4.3 apps:** Front/rear 5 MP photos, 48 kHz voice notes, offline calculators/utilities, and classic ARMv7 Android 4.0-4.3 apps or emulators.
 
 ---
@@ -115,12 +112,12 @@ Everything is built from public downloads (see [Reproducing from scratch](#repro
    ```
    **Note on the default password:** Psyden's `ROOT V1.4` image comes pre-activated (skipping BlackBerry's dead initial setup wizard) with **`password`** already set as the lock-screen and Development Mode password. You can change it later in *Settings -> Security -> Device Password*.
 3. **Enable Development Mode** on the tablet (unlock with `password`, open *Settings -> Security -> Development Mode* and toggle it ON) and set *Settings -> Storage & Sharing -> USB Connections* to **Connect to Mac**.
-4. **One-command full restore** (clears stale host key, roots, hardens, removes 20 dead cloud apps, auto-builds/stages OpenSSL 1.0.2u + 236 CAs, syncs clock, deploys AL Browser + Android 4.3 + APKs + pre-filtered static Android 4.3 F-Droid catalog, applies Home Screen layout, and runs the health check):
+4. **One-command full restore** (clears stale host key, roots, hardens, removes 20 dead cloud apps, auto-builds/stages OpenSSL 1.0.2u + 236 CAs, syncs clock, deploys AL Browser + Android 4.3 + any `.apk` files placed in `common/apks/` or `playbook/apks/` + pre-filtered static Android 4.3 F-Droid catalog if F-Droid is present, applies Home Screen layout, and runs the health check):
    ```sh
    PB_PASSWORD=password playbook/scripts/setup-playbook.sh \
-     --wait --reset-known-host --with-al-browser --with-android43 --apply-layout \
-     playbook [vlc.apk koreader.apk opencamera.apk chromadoze.apk ...]
+     --wait --reset-known-host --with-al-browser --with-android43 --apply-layout playbook
    ```
+   *(All extra apps are optional: drop any Android 4.3 `.apk` files you want into git-ignored `common/apks/` or `playbook/apks/`, pass explicit `.apk` paths to override, or pass `--skip-apks` to install none.)*
 
 Or run the base setup and optional components step by step (`restore-layout.sh` and `check-health.sh` adapt automatically, and `android-runtime/deploy.sh` preserves existing `/var/bb10rt/data` unless `--clean` is passed):
 
@@ -190,7 +187,9 @@ Once Android 4.3 is running (tap **Android 4.3** on the PlayBook Home Screen and
 
 The app appears immediately under **Installed Apps** in PBLauncher.
 
-#### Tested Android 4.3 APKs (place in `playbook/apks/` if passing to `setup-playbook.sh`)
+#### Tested Android 4.3 APKs (optional, zero forced apps)
+
+Drop any Android 4.3 `.apk` files you want on both PlayBook and Leap into git-ignored `common/apks/` (or PlayBook-only APKs into `playbook/apks/`). `setup-playbook.sh --with-android43` installs whatever is present and gracefully skips anything you did not download (pass `--skip-apks` to opt out, or pass explicit `.apk` paths to override):
 
 | App | Tested Version / APK | Source |
 | --- | --- | --- |
@@ -198,18 +197,15 @@ The app appears immediately under **Installed Apps** in PBLauncher.
 | **VLC** | `3.7.1` ARMv7 (`org.videolan.vlc_13070105.apk`) | [F-Droid (`org.videolan.vlc`)](https://f-droid.org/packages/org.videolan.vlc/) |
 | **KOReader** | `v2026.07.1` ARM (`koreader-android-arm-*.apk`) | [GitHub `koreader/koreader` releases](https://github.com/koreader/koreader/releases) |
 | **Open Camera** | `1.53.1` (`net.sourceforge.opencamera_90.apk`) | [F-Droid (`net.sourceforge.opencamera`)](https://f-droid.org/packages/net.sourceforge.opencamera/) |
-| **Chroma Doze** | `4.4` (`net.pmarks.chromadoze_25.apk`) | [F-Droid (`net.pmarks.chromadoze`)](https://f-droid.org/packages/net.pmarks.chromadoze/) |
-| **Markers** | `1.2.3` (`org.dsandler.apps.markers_56.apk`) | [F-Droid Archive (`org.dsandler.apps.markers`)](https://f-droid.org/packages/org.dsandler.apps.markers/) |
-| **Pocket Paint** | `2.4.1` (`org.catrobat.paintroid_30.apk`) | [F-Droid (`org.catrobat.paintroid`)](https://f-droid.org/packages/org.catrobat.paintroid/) |
-| **Coloring Book** | `1.1.8` (`eu.quelltext.coloring_8.apk`) | [F-Droid (`eu.quelltext.coloring`)](https://f-droid.org/packages/eu.quelltext.coloring/) |
+| **Chroma Doze** | `4.4` (`net.pmarks.chromadoze_30.apk`) | [F-Droid (`net.pmarks.chromadoze`)](https://f-droid.org/packages/net.pmarks.chromadoze/) |
 
 ---
 
 ## Known limitations
 
 - **Tethered root across reboots:** Everything runs from `/var` and RAM overlays without modifying `/base` or `/apps`. Re-rooting after a reboot takes ~15 seconds over USB.
-- **1 GB RAM ceiling:** Keep one heavy app (AL / PB Browser or VLC) active at a time.
-- **2011 video silicon:** No hardware decode for HEVC/H.265, VP9, or AV1 (physical OMAP4430 ASIC limit); those codecs play on CPU at 360p in VLC.
+- **1 GB RAM ceiling:** Keep one heavy app (AL Browser or VLC) active at a time.
+- **2011 video silicon:** No hardware decode for HEVC/H.265, VP9, or AV1 (physical OMAP4430 ASIC limit). VP9 and Opus run in Android 4.3 via our custom NEON `libvpx` + fixed-point `libopus` software OMX decoders (up to 480p); HEVC and AV1 play on CPU at 360p in VLC.
 - **Legacy hardware radios:** Bluetooth is 2.1+EDR only (no BLE/GATT; RFCOMM/A2DP audio routing in Android stays stubbed), and the 2011 Wi-Fi PlayBook has no NFC hardware. GPS works via the onboard TI WL128x receiver with clear sky view.
 
 ---
@@ -223,7 +219,7 @@ Download these public prerequisites into the git-ignored paths below:
 | Official `PlayBook_2.1.0.1917_R1315.signed` | `playbook/firmware/official/` | [Internet Archive (`playbook-root-downgrade-1.0`)](https://archive.org/details/playbook-root-downgrade-1.0) | MD5 `794ec09697a45379711cd82e01682a0c` |
 | Root image `PlayBook_2.1.0.1917_ROOT_V1.4.EXE` | `playbook/firmware/` | [Psyden57](https://github.com/Psyden57) via [Internet Archive (`PlayBook-ROOT-patch`)](https://archive.org/details/PlayBook-ROOT-patch) | MD5 `1897c3fa211bcef627c5afe65b72303a` |
 | `PlayBook-root-setup-V3.py`, `BerryShell-V2.py`, `QCL.py` | `playbook/third-party/psyden/` | [Internet Archive (`PlayBook-ROOT-patch`)](https://archive.org/details/PlayBook-ROOT-patch) | Loaded by helper scripts |
-| [`bb10mt`](https://github.com/bb10root/bb10mt) + `loaders.dat` | `leap/v3root/` | [`v3root.zip` from `bb10.root.sx`](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3) | PlayBook ID already mapped |
+| [`bb10mt`](https://github.com/bb10root/bb10mt) + `loaders.dat` | `leap/v4root/` | [`autoroot_v4.zip`](https://bb10.root.sx/blog/autoroot-back-to-the-roots) (`bb10mt` v0.6; or legacy `leap/v3root/`) | PlayBook ID already mapped |
 | BlackBerry Native SDK 2.1.0 for Linux | `playbook/sdk/bbndk-2.1.0/` | [Internet Archive (`native-sdk-for-blackberry-tablet`)](https://archive.org/details/native-sdk-for-blackberry-tablet) | MD5 `933c13c934c6312a6ff45b09b790b870` |
 | [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | Toolchain `fe7c6fc8...dfabf`, libs `8e6f5c9d...ecf0` |
 | BB10 10.3.3 `sys.android` package | `playbook/analysis/bb10rt/bb10-apps/` | Extracted from your own BB10 10.3.3 firmware (see [../leap/README.md](../leap/README.md)) | Required to deploy Android 4.3 |
@@ -232,7 +228,7 @@ Download these public prerequisites into the git-ignored paths below:
 Build guides for each component:
 
 - **Android 4.3 runtime port (shims, OMX Ducati decoder, host BAR, PBLauncher):** [android-runtime/README.md](android-runtime/README.md)
-- **AL Browser / WPE WebKit 2.36.8 + OpenSSL 3.5.0:** [../common/al-browser/README.md](../common/al-browser/README.md) and [PB-BROWSER-BUILD-GUIDE.md](PB-BROWSER-BUILD-GUIDE.md)
+- **AL Browser / WPE WebKit 2.36.8 + OpenSSL 3.5.0:** [../common/al-browser/README.md](../common/al-browser/README.md) and [WPE-WEBKIT-BUILD-GUIDE.md](WPE-WEBKIT-BUILD-GUIDE.md)
 - **Stock Browser OpenSSL 1.0.2u TLS 1.2 upgrade:** run `playbook/openssl/build.sh` (produces `playbook/openssl/out/*.so.2`), stage in `/var/tls102/` on the PlayBook with your CA bundle, and run `scripts/tls-switch.sh`.
 - **Deep engineering notes, QNX/BB10 fixes, and pitfalls (for developers & AI agents):** [notes/engineering-notes.md](notes/engineering-notes.md)
 
@@ -242,11 +238,11 @@ Build guides for each component:
 
 | Path | What it contains |
 | --- | --- |
-| `android-runtime/` | Android 4.3 port: clean-room QNX shims, 5-codec Ducati OMX plugin, `android43-host.bar`, `PBLauncher.apk`, start/stop scripts, and build guide |
-| `PB-BROWSER-BUILD-GUIDE.md`, `webkit/` | WPE WebKit 2.36.8 / GLib / libsoup QNX 6.5 cross-compile patches and original PB Browser sources (superseded by shared [../common/al-browser/](../common/al-browser/)) |
+| `android-runtime/` | Android 4.3 port: clean-room QNX shims, 5-codec Ducati OMX plugin + NEON VP9/Opus software OMX decoders, `android43-host.bar`, `PBLauncher.apk`, start/stop scripts, and build guide |
+| `WPE-WEBKIT-BUILD-GUIDE.md`, `webkit/` | WPE WebKit 2.36.8 / GLib / libsoup QNX 6.5 cross-compile patches and engine build guide (used by shared [../common/al-browser/](../common/al-browser/)) |
 | `openssl/` | Reproducible OpenSSL 1.0.2u build script, QNX shim, and HTTPS test |
 | `root-kit-hardening.diff` | Security and stability patch for Psyden's root kit (`/accounts/devuser`) |
-| `scripts/` | One-command setup and verification (`flash-playbook.sh`, `reroot-playbook.sh`, `setup-playbook.sh`, `check-health.sh`, `restore-layout.sh`, `tls-switch.sh`, `android-perms-fix.sh`, `pb_cgi.py`, `pb_install.py`, `pb_door.py`, `pb_flash_pw.py`, `sync-time.sh` wrapper) |
+| `scripts/` | One-command setup and verification (`flash-playbook.sh`, `reroot-playbook.sh`, `setup-playbook.sh`, `check-health.sh`, `restore-layout.sh`, `tls-switch.sh`, `android-perms-fix.sh`, `pb_cgi.py`, `pb_install.py`, `pb_door.py`, `sync-time.sh` wrapper) |
 | `layout/` | Saved home-screen layout, 55-app baseline list, and 86x86 shortcut icons |
 | `notes/` | [engineering-notes.md](notes/engineering-notes.md) (consolidated pitfalls & technical fixes) and [rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) |
 | `analysis/` | Static ELF analysis scripts (`bb10rt/`), firmware diffs (`image-diff/`), and symbol lists |

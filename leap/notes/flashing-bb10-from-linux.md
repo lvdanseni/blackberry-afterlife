@@ -19,7 +19,7 @@ A BB10 phone, a USB data cable, a Linux PC (tested on Arch-based Omarchy, x86-64
 | Item | Where | Check |
 | --- | --- | --- |
 | Stock autoloader `Z30_10.3.3.3216_STA100.exe` (3,073,914,372 B; one file for Z30, Classic/Q20 and Leap) | [Internet Archive](https://archive.org/details/z30-10333216-sta100) | MD5 `497e5a918a214c09f944fb921d3c8c19` |
-| `bb10mt` Linux binary + `loaders.dat` + `bb10mt.ini` | `v3root.zip` from [bb10.root.sx](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3); source at [github.com/bb10root/bb10mt](https://github.com/bb10root/bb10mt) | bb10mt SHA-256 `4d6d7406…aae57bc`, loaders.dat `37e34cb6…e907f9` |
+| `bb10mt` Linux binary + `loaders.dat` + `bb10mt.ini` | **`autoroot_v4.zip` + `v4.5.zip`** (recommended, [bb10.root.sx](https://bb10.root.sx/blog/autoroot-back-to-the-roots)) or legacy `v3root.zip` ([pre-rooted-autoloaders-v3](https://bb10.root.sx/blog/pre-rooted-autoloaders-v3)); source at [github.com/bb10root/bb10mt](https://github.com/bb10root/bb10mt) | `bb10mt` v0.6 includes Leap `06002e0a=LDR_29` and hands-free OS-to-BootROM reboot |
 | libusb 1.0 | distro package (`libusb`) | usually already installed |
 | libfuse 2 (`libfuse.so.2`) | `sudo pacman -S fuse2` (Debian/Ubuntu: `libfuse2`) | bb10mt will not start without it |
 | `al_inspect.py` (our splitter, plain Python 3) | `common/` in this repo | read-only on the input |
@@ -143,7 +143,7 @@ Four problems turned up after the AutoRoot v3 flash; all are fixed on our phone 
 
 ## Apps that work
 
-The runtime is Android 4.3 (API 18, `armeabi-v7a`), confirmed from the phone's `build.prop`. Plain APKs can be installed by tapping them in File Manager (the phone converts them itself), or headlessly over SSH using [../scripts/install-apk.sh](../scripts/install-apk.sh) (which generates the `Embedded Apk2Bar` wrapper directory that BB10's `upd` `action::install_apk` expects). All four below installed and ran on 2 October 2026.
+The runtime is Android 4.3 (API 18, `armeabi-v7a`), confirmed from the phone's `build.prop`. Plain APKs can be installed by tapping them in File Manager (the phone converts them itself), or headlessly over SSH using [../scripts/install-apk.sh](../scripts/install-apk.sh) (which runs `pm install -r` as `on -u 810:10011` through BB10's official collaborative `QNXInstallerService`, atomically registering `/data/data/<pkg>` and creating the `/apps/<pkg>.*` Home Screen wrapper). All four below installed and ran on 2 October 2026 (see [../README.md](../README.md) for the current list including AL Browser, KOReader, F-Droid, and `term51`).
 
 | App | Version | Source |
 | --- | --- | --- |

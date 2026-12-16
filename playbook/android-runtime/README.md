@@ -15,7 +15,7 @@ Everything runs out of `/var/bb10rt/` using `LD_LIBRARY_PATH`, `LD_PRELOAD`, and
 | Feature | Status | Details |
 | --- | --- | --- |
 | **Display & GPU** | Working | Fullscreen 1024x600 @ 60 Hz on physical LCD via hardware PowerVR SGX 540 (`SurfaceFlinger` + `OpenGLRenderer`), automatic host reattach across card close/reopen |
-| **Launcher & Controls** | Working | One-tap launch from the PlayBook Home Screen (`android43-host.bar` + `android43_ctl`), animated boot progress screen, PlayBook-styled **PBLauncher** (Installed vs. Built-in Apps, live local clock, Downloads viewer), top-bezel swipe Quick Controls bar (`HOME`, `BACK`, `KEYBOARD`, `VOL -`, `VOL +`) |
+| **Launcher & Controls** | Working | One-tap launch from the PlayBook Home Screen (`android43-host.bar` + `android43_ctl`), animated Android robot boot progress screen, PlayBook-styled **PBLauncher** (Installed vs. Built-in Apps, live local clock, Downloads viewer, clean-room on-device `InstallActivity` APK installer), top-bezel swipe Quick Controls bar (`HOME`, `FORCE CLOSE`, `BACK`, `KEYBOARD`, `VOL -`, `VOL +`) |
 | **Touch & Keyboard** | Working | Live physical multitouch (`screen_notify()` ring-buffer bridge) and PlayBook's native virtual keyboard (full QNX-to-Android keymaps + background `ictrl` worker) |
 | **Native ARMv7 NDK Apps** | Working | Standard ARMv7 (`armeabi-v7a`) NDK `.so` libraries execute through BB10's userspace Bionic + `libchost.so` bridge (with `SOCK_CLOEXEC`/`MSG_FASTOPEN` GOT fixes). Verified with **VLC 3.7.1** (45 MB, 44.4 MB of native `.so`s, 373 plugins) and **Chroma Doze 4.4** |
 | **Video & Audio OMX Codecs** | Working | Clean-room `libstagefrighthw.so` exposing **5 Ducati IVA-HD hardware codecs** (H.264, MPEG-4 ASP, H.263, MPEG-2, WMV3/VC-1) with both ByteBuffer/I420 and `ANativeWindow` Surface NEON RGBA output, plus **VP9** (NEON `libvpx`) and **Opus** (fixed-point `libopus`) software OMX decoders (details below) |
@@ -127,7 +127,7 @@ Running `playbook/android-runtime/deploy.sh` also runs steps 1-5 automatically i
 | `src/playbook_bt.c` | Clean-room 99-symbol `libbtapi.so.1` Bluetooth 2.1+EDR shim over `/pps/services/bluetooth/` |
 | `patch_rel32.py` | Pre-resolves the 24 intra-DSO `R_ARM_REL32` text relocations in 6 BB10 `.so` files |
 | `package_bar.py` | Packages `out/bin/android43_host` and an 86x86 Android robot icon into `out/android43-host.bar` |
-| `build_launcher.py`, `launcher/` | Clean-room PlayBook-styled Android 4.3 Home Launcher & Downloads viewer (`PBLauncher.apk`) |
+| `build_launcher.py`, `launcher/` | Clean-room PlayBook-styled Android 4.3 Home Launcher, Downloads viewer, and on-device `InstallActivity` APK installer (`PBLauncher.apk`) |
 | `gen_keymaps.py` | Generates PlayBook QNX-to-Android `BlackBerry.kl` and `BlackBerry.kcm` keymaps |
 | `sync_cacerts.py` | Converts a system PEM CA bundle into 236 SHA-1 and MD5 `.0` files for Android's `TrustedCertificateStore` |
 | `src/bb10_exec.c` | Grants inheritable QNX `PROCMGR_ADN_NONROOT` abilities (`0..41`, including `KEYDATA=30`) before exec |
