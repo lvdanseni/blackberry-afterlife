@@ -107,16 +107,18 @@ It is still a 2011 tablet with 1 GB of RAM, so it will not replace a modern iPad
 ### 1. First-time flash, harden, and full restore (Linux only)
 Everything is built from public downloads (see [Reproducing from scratch](#reproducing-from-scratch) below). Once the prerequisites are in place (`playbook/scripts/flash-playbook.sh --check`):
 
-1. **Flash Psyden's `ROOT V1.4` image** (if the PlayBook is already powered on and connected over USB, `bb10mt` reboots it into BootROM automatically; only unplug, power off, and replug if it stays at `Connecting to BootROM...`; `"Signature send error"` is harmless on PlayBook):
+1. **Host SSH setup (first time only):** Generate a 4096-bit RSA key with public exponent 3 (`ssh-keygen -t rsa -b 4096 -e 3` is not a `ssh-keygen` flag; use `openssl genrsa -3 4096 > ~/.ssh/playbook && chmod 600 ~/.ssh/playbook && ssh-keygen -y -f ~/.ssh/playbook > ~/.ssh/playbook.pub`) and add a `playbook` entry to `~/.ssh/config` with PlayBook's legacy OpenSSH algorithms (`HostKeyAlgorithms +ssh-rsa`, `PubkeyAcceptedAlgorithms +ssh-rsa`, `KexAlgorithms +diffie-hellman-group14-sha1`, `Ciphers +aes128-ctr`, `MACs +hmac-sha1`, `User root`, `HostName 169.254.0.1`, `IdentityFile ~/.ssh/playbook`). See [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) for the full block.
+2. **Flash Psyden's `ROOT V1.4` image** (if the PlayBook is already powered on and connected over USB, `bb10mt` reboots it into BootROM automatically; only unplug, power off, and replug if it stays at `Connecting to BootROM...`; `"Signature send error"` is harmless on PlayBook):
    ```sh
    playbook/scripts/flash-playbook.sh
    ```
-2. **Enable Development Mode** on the tablet (*Settings -> Security -> Development Mode*, set a device password) and set *Settings -> Storage & Sharing -> USB Connections* to **Connect to Mac**.
-3. **One-command full restore** (clears stale host key, roots, hardens, removes 20 dead cloud apps, auto-builds/stages OpenSSL 1.0.2u + 236 CAs, syncs clock, deploys AL Browser + Android 4.3 + APKs, applies Home Screen layout, and runs the health check):
+   **Note on the default password:** Psyden's `ROOT V1.4` image comes pre-activated (skipping BlackBerry's dead initial setup wizard) with **`password`** already set as the lock-screen and Development Mode password. You can change it later in *Settings -> Security -> Device Password*.
+3. **Enable Development Mode** on the tablet (unlock with `password`, open *Settings -> Security -> Development Mode* and toggle it ON) and set *Settings -> Storage & Sharing -> USB Connections* to **Connect to Mac**.
+4. **One-command full restore** (clears stale host key, roots, hardens, removes 20 dead cloud apps, auto-builds/stages OpenSSL 1.0.2u + 236 CAs, syncs clock, deploys AL Browser + Android 4.3 + APKs + pre-filtered static Android 4.3 F-Droid catalog, applies Home Screen layout, and runs the health check):
    ```sh
-   PB_PASSWORD=<device-password> playbook/scripts/setup-playbook.sh \
+   PB_PASSWORD=password playbook/scripts/setup-playbook.sh \
      --wait --reset-known-host --with-al-browser --with-android43 --apply-layout \
-     playbook [vlc.apk koreader.apk opencamera.apk chromadoze.apk]
+     playbook [vlc.apk koreader.apk opencamera.apk chromadoze.apk ...]
    ```
 
 Or run the base setup and optional components step by step (`restore-layout.sh` and `check-health.sh` adapt automatically, and `android-runtime/deploy.sh` preserves existing `/var/bb10rt/data` unless `--clean` is passed):
@@ -139,16 +141,24 @@ Full step-by-step flashing and initial rooting background is in [notes/rooting-p
 
 ### Approximate timing (measured on hardware)
 
+**Start-to-finish total:** **~18-20 minutes** for a full flash and restore once prerequisites are built (`7m 03s` flash + `~1-2 min` boot/Dev Mode + `10m 15s` one-command restore with all 8 APKs). Plan **~45-90 minutes** the very first time from scratch if you are also downloading firmware/SDKs and compiling OpenSSL + WPE WebKit (AL Browser) from source.
+
 | Stage | Approx. Time | Notes |
-| --- | --- | --- |
-| Flash `ROOT V1.4` (`flash-playbook.sh`) | **~7 min** | Measured `7m 1s` hands-free over USB (`1.15 GB`) |
-| Boot to Home Screen + enable Dev Mode | **~1-2 min** | Manual step: toggle Dev Mode ON and set password |
-| Base restore (`setup-playbook.sh` only) | **~1.5-2 min** | Root, harden, 20 dead apps, OpenSSL 1.0.2u + 236 CAs, clock sync (add ~3-5 min first time if building OpenSSL from source) |
-| Optional: AL Browser (`--with-al-browser`) | **~1.5 min** | Streams ~85 MB runtime to `/var/albrowser` + installs `.bar` |
-| Optional: Android 4.3 + 4 APKs (`--with-android43`) | **~5 min** | Includes ~90 s first-boot `dalvik-cache` build + VLC/KOReader/Open Camera/Chroma Doze |
-| Optional: Home Screen layout + health check (`--apply-layout`) | **~20 s** | Restarts launcher cleanly and verifies 21 checks |
-| **Total: fresh flash -> full restore (all options + 4 APKs)** | **~16-18 min** | `~7 min` flash + `~1-2 min` Dev Mode + `~8.5 min` one-command `setup-playbook.sh` |
+| --- | ---: | --- |
+| Flash `ROOT V1.4` (`flash-playbook.sh`) | **~7 min** | Measured `7m 03s` hands-free over USB (`1.15 GB`) |
+| Boot to Home Screen + enable Dev Mode | **~1-2 min** | Manual step: unlock (`password`), toggle Dev Mode ON, set USB to Connect to Mac |
+| Base restore (`setup-playbook.sh` steps 1-6) | **~1.75 min** | Measured `1m 44s`: root, harden, 20 dead apps, OpenSSL 1.0.2u + 236 CAs, clock sync (add ~3-5 min first time if building OpenSSL from source) |
+| Optional: AL Browser (`--with-al-browser`) | **~1.25 min** | Measured `1m 18s`: streams ~85 MB runtime to `/var/albrowser` + installs `.bar` |
+| Optional: Android 4.3 + 8 APKs + F-Droid static DB (`--with-android43`) | **~7 min** | Measured `6m 57s` (`~5 min` with 4 APKs): runtime upload (`2 min`), first-boot `dalvik-cache` (`70 s`), `PBLauncher` + 8 APKs (`3m 23s`), static 6.7 MB F-Droid DB (`4 s`) + prefs |
+| Optional: Home Screen layout + health check (`--apply-layout`) | **~16 s** | Restarts launcher cleanly and verifies 21 checks |
+| **Total: fresh flash -> full restore (cached builds, 8 APKs)** | **~18-20 min** | `7m 03s` flash + `~1-2 min` Dev Mode + `10m 15s` one-command `setup-playbook.sh` |
+| **Total: first time from scratch (downloads + WebKit/OpenSSL builds)** | **~45-90 min** | One-time downloads and cross-compiles; cached for all future restores |
 | **Subsequent tethered re-root after reboot** | **~15-20 s** | Tap the **Dev Mode** Home Screen shortcut, then run `playbook/scripts/reroot-playbook.sh` |
+| **Warm Android 4.3 launch (after first boot)** | **~20 s** | Measured `19 s` to `PBLauncher` |
+
+> **What you will see on the PlayBook screen (it is not stalled):**
+> - **During flashing (~7 min):** The screen stays black and only the **green LED** stays lit until the PlayBook reboots on its own.
+> - **During `setup-playbook.sh` (~10 min):** There is no progress bar on the tablet. The PlayBook stays on the Home Screen, briefly flashes the Android 4.3 screen or sits on a **black screen with a small bottom back bar** while Android builds its first-boot `dalvik-cache` and installs APKs (~5-7 min), and then reloads the Home Screen at the end. **Watch the Linux terminal** and wait for `=== PlayBook setup complete ===` and `ALL CHECKS PASSED (0 warnings)`.
 
 ### 2. Re-rooting after a reboot (tethered, ~15-20 seconds)
 Root on Tablet OS 2.1 is **tethered**: rebooting resets RAM overlays and turns Development Mode off. Stock `launcher-secure` verifies `sys.android`'s `MANIFEST.MF` on first launch after a cold boot and blocks all unsigned `.bar` apps, so neither a standalone "Root" app nor a persistent `start-android-core.sh` edit can run before tethered re-root. After a reboot:
@@ -166,17 +176,31 @@ Root on Tablet OS 2.1 is **tethered**: rebooting resets RAM overlays and turns D
 
 With [root-kit-hardening.diff](root-kit-hardening.diff) applied, that single command restores key-only root SSH, applies the OpenSSL 1.0.2u TLS 1.2 upgrade for the stock Browser, reloads patched `launcher-secure`, stops unused PlayBook daemons (`ema`, `printd`, `ebm`, `pim`), and starts `android43_ctl` (with one-tap Android 4.3 launch, single-app RAM reclaim, and clean power-off handling).
 
-### 3. Sideloading Android apps (APKs)
-Once Android 4.3 is running (tap **Android 4.3** on the PlayBook Home Screen and wait for **PBLauncher**):
+### 3. Installing & managing Android apps (F-Droid, on-device installer, & Force Close)
+Once Android 4.3 is running (tap **Android 4.3** on the PlayBook Home Screen and wait ~20 s for **PBLauncher**):
 
-1. Pick a compatible APK: **`minSdkVersion <= 18`** (Android 4.3 or older), **pure-Java or ARMv7 (`armeabi-v7a`)**, with a standard **JAR v1 signature** (no Google Play Services).
-2. Copy and install over SSH:
-   ```sh
-   scp -O myapp.apk playbook:/tmp/
-   ssh playbook '/var/bb10rt/a43 pm install -r /tmp/myapp.apk && rm -f /tmp/myapp.apk'
-   ```
+- **On-device via F-Droid 1.12.1 (recommended):** When `org.fdroid.fdroid_1012051.apk` is included during deploy, `deploy.sh` automatically runs [../common/scripts/build_fdroid_static_db.py](../common/scripts/build_fdroid_static_db.py) on Linux to pre-build a compact **~6.7 MB static Android 4.3-only catalog** (`3,087` compatible apps across F-Droid, F-Droid Archive, Guardian Project, and Guardian Project Archive; incompatible apps discarded), configures dark mode + on-demand Wi-Fi icons/screenshots, and disables `UpdateService` at the OS level so F-Droid never wastes RAM re-downloading 100 MB repo indexes. Tapping **Install** or **Uninstall** inside F-Droid (or tapping any `.apk` in **Downloads**) routes directly to `PBLauncher`'s clean-room **Package Installer** (`InstallActivity` + `android43_ctl`), replacing BB10's broken stock `PackageInstaller`.
+- **Top-bezel Quick Controls:** Swipe down from the top bezel inside Android 4.3 to open **ALL APPS / HOME**, **FORCE CLOSE** (kills the current foreground app and returns to Home), **BACK**, **KEYBOARD**, and **VOL - / VOL +**.
+- **Manual sideloading over SSH:** Pick a compatible APK (`minSdkVersion <= 18`, pure-Java or `armeabi-v7a`, JAR v1 signature, no Google Play Services) and run:
+  ```sh
+  scp -O myapp.apk playbook:/var/bb10rt/data/local/tmp/
+  ssh playbook '/var/bb10rt/a43 pm install -r /data/local/tmp/myapp.apk && rm -f /var/bb10rt/data/local/tmp/myapp.apk'
+  ```
 
 The app appears immediately under **Installed Apps** in PBLauncher.
+
+#### Tested Android 4.3 APKs (place in `playbook/apks/` if passing to `setup-playbook.sh`)
+
+| App | Tested Version / APK | Source |
+| --- | --- | --- |
+| **F-Droid** | `1.12.1` (`org.fdroid.fdroid_1012051.apk`) | [F-Droid Archive (old Android docs)](https://f-droid.org/en/docs/Running_on_old_Android_versions/) |
+| **VLC** | `3.7.1` ARMv7 (`org.videolan.vlc_13070105.apk`) | [F-Droid (`org.videolan.vlc`)](https://f-droid.org/packages/org.videolan.vlc/) |
+| **KOReader** | `v2026.07.1` ARM (`koreader-android-arm-*.apk`) | [GitHub `koreader/koreader` releases](https://github.com/koreader/koreader/releases) |
+| **Open Camera** | `1.53.1` (`net.sourceforge.opencamera_90.apk`) | [F-Droid (`net.sourceforge.opencamera`)](https://f-droid.org/packages/net.sourceforge.opencamera/) |
+| **Chroma Doze** | `4.4` (`net.pmarks.chromadoze_25.apk`) | [F-Droid (`net.pmarks.chromadoze`)](https://f-droid.org/packages/net.pmarks.chromadoze/) |
+| **Markers** | `1.2.3` (`org.dsandler.apps.markers_56.apk`) | [F-Droid Archive (`org.dsandler.apps.markers`)](https://f-droid.org/packages/org.dsandler.apps.markers/) |
+| **Pocket Paint** | `2.4.1` (`org.catrobat.paintroid_30.apk`) | [F-Droid (`org.catrobat.paintroid`)](https://f-droid.org/packages/org.catrobat.paintroid/) |
+| **Coloring Book** | `1.1.8` (`eu.quelltext.coloring_8.apk`) | [F-Droid (`eu.quelltext.coloring`)](https://f-droid.org/packages/eu.quelltext.coloring/) |
 
 ---
 
@@ -202,6 +226,7 @@ Download these public prerequisites into the git-ignored paths below:
 | BlackBerry Native SDK 2.1.0 for Linux | `playbook/sdk/bbndk-2.1.0/` | [Internet Archive (`native-sdk-for-blackberry-tablet`)](https://archive.org/details/native-sdk-for-blackberry-tablet) | MD5 `933c13c934c6312a6ff45b09b790b870` |
 | [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | Toolchain `fe7c6fc8...dfabf`, libs `8e6f5c9d...ecf0` |
 | BB10 10.3.3 `sys.android` package | `playbook/analysis/bb10rt/bb10-apps/` | Extracted from your own BB10 10.3.3 firmware (see [../leap/README.md](../leap/README.md)) | Required to deploy Android 4.3 |
+| Android SDK Build-Tools `23.0.3` (`dx`, `aapt`, `zipalign`) + JDK | `playbook/sdk/android-sdk/build-tools/23.0.3/` | Android SDK (`sdkmanager "build-tools;23.0.3"`) | Only needed to rebuild `PBLauncher.apk` |
 
 Build guides for each component:
 
@@ -220,7 +245,7 @@ Build guides for each component:
 | `PB-BROWSER-BUILD-GUIDE.md`, `webkit/` | WPE WebKit 2.36.8 / GLib / libsoup QNX 6.5 cross-compile patches and original PB Browser sources (superseded by shared [../common/al-browser/](../common/al-browser/)) |
 | `openssl/` | Reproducible OpenSSL 1.0.2u build script, QNX shim, and HTTPS test |
 | `root-kit-hardening.diff` | Security and stability patch for Psyden's root kit (`/accounts/devuser`) |
-| `scripts/` | One-command setup and verification (`flash-playbook.sh`, `setup-playbook.sh`, `check-health.sh`, `restore-layout.sh`, `tls-switch.sh`, `android-perms-fix.sh`, `pb_cgi.py`, `pb_install.py`, `pb_door.py`, `pb_flash_pw.py`, `sync-time.sh` wrapper) |
+| `scripts/` | One-command setup and verification (`flash-playbook.sh`, `reroot-playbook.sh`, `setup-playbook.sh`, `check-health.sh`, `restore-layout.sh`, `tls-switch.sh`, `android-perms-fix.sh`, `pb_cgi.py`, `pb_install.py`, `pb_door.py`, `pb_flash_pw.py`, `sync-time.sh` wrapper) |
 | `layout/` | Saved home-screen layout, 55-app baseline list, and 86x86 shortcut icons |
 | `notes/` | [engineering-notes.md](notes/engineering-notes.md) (consolidated pitfalls & technical fixes) and [rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) |
 | `analysis/` | Static ELF analysis scripts (`bb10rt/`), firmware diffs (`image-diff/`), and symbol lists |

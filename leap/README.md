@@ -85,16 +85,35 @@ leap/scripts/setup-bb10.sh --wait --with-al-browser --with-term51 --apply-layout
 
 ### Approximate timing (measured on Leap STR100-2)
 
+**Start-to-finish total:** **~12-15 minutes** if already on BB10 `10.3.3.3216` (`~20-25 minutes` if flashing stock `10.3.3.3216` first with `--all`). Plan **~30-45 minutes** the very first time from scratch including downloading and splitting the 3.07 GB autoloader (plus ~25-45 min if compiling AL Browser's WPE WebKit from source).
+
 | Stage | Approx. Time | Notes |
-| --- | --- | --- |
+| --- | ---: | --- |
 | Split stock autoloader (`al_inspect.py`, first time only) | **~10-20 s** | Splits `3.07 GB` `.exe` into OS + radio `.signed` images |
 | Build hardened AutoRoot v4.5 `.0.unsigned` (first time only) | **~45 s - 2 min** | Measured `43 s` on NVMe SSD; cached in `leap/firmware/rooted-v45/` |
 | Flash Stock OS + Radio (`flash-bb10.sh --stock`, if needed) | **~5 min** | Required once if phone is not already on `10.3.3.3216` (`3.01 GB` OS + `55 MB` radio) |
 | Flash AutoRoot v4.5 + Radio (`flash-bb10.sh --root`) | **~4 min** | Measured `4m 5s` hands-free over USB (`bb10mt` v0.6) |
 | First boot after AutoRoot v4.5 flash (root + USB SSH come up) | **~2.5-3 min** | Measured `165 s`; `setup-bb10.sh --wait` polls automatically until SSH is ready |
 | One-command setup (`setup-bb10.sh --with-al-browser --with-term51 --apply-layout` + 6 APKs) | **~5-6 min** | Hardening, 428 Android + 330 native CAs, TLS 1.2, debloat, AL Browser, `term51`, 6 APKs, layout reboot |
-| **Total: AutoRoot v4.5 flash -> full restore (already on 10.3.3.3216)** | **~12-13 min** | Add `~5 min` + one boot if flashing stock 10.3.3.3216 first (`--all`) |
+| **Total: AutoRoot v4.5 flash -> full restore (already on 10.3.3.3216)** | **~12-15 min** | `4m 5s` flash + `~3 min` boot + `~5-6 min` setup + layout reboot |
+| **Total: full wipe (`--all` stock 10.3.3.3216 + v4.5 -> full restore)** | **~20-25 min** | Adds `~5 min` stock OS/radio flash + one boot |
+| **Total: first time from scratch (downloads + image build)** | **~30-45 min** | Depends on 3.07 GB download speed (add ~25-45 min if building AL Browser from source) |
 | **Normal cold reboot after setup (hands-free, persistent root)** | **~3 min** | Measured `191 s` to USB SSH on v4.5 (`1242 MB` free RAM), no PC required |
+
+> **What you will see on the Leap screen:** During `flash-bb10.sh` the screen stays black with only the **green LED** lit until the phone reboots. During `setup-bb10.sh` (~5-6 min) there is no on-phone progress bar; watch the Linux terminal until `ALL CHECKS PASSED (0 warnings)` and wait for the clean reboot after `--apply-layout`.
+> **F-Droid 1.12.1:** Passing `org.fdroid.fdroid_1012051.apk` to `setup-bb10.sh` automatically builds and deploys the ~6.7 MB static Android 4.3-only F-Droid catalog (`3,087` compatible apps, dark mode, Wi-Fi icons/screenshots, `UpdateService` disabled) via [../common/scripts/build_fdroid_static_db.py](../common/scripts/build_fdroid_static_db.py).
+
+#### Tested Android 4.3 APKs & BB10 addons
+
+| App / Addon | Tested Version / File | Source |
+| --- | --- | --- |
+| **F-Droid** | `1.12.1` (`org.fdroid.fdroid_1012051.apk`) | [F-Droid Archive (old Android docs)](https://f-droid.org/en/docs/Running_on_old_Android_versions/) |
+| **Fennec F-Droid** | `68.12.0` (`org.mozilla.fennec_fdroid_689400.apk`) | [F-Droid Archive (`org.mozilla.fennec_fdroid`)](https://f-droid.org/packages/org.mozilla.fennec_fdroid/) |
+| **VLC** | `3.7.1` ARMv7 (`org.videolan.vlc_13070105.apk`) | [F-Droid (`org.videolan.vlc`)](https://f-droid.org/packages/org.videolan.vlc/) |
+| **KOReader** | `v2026.07.1` ARM (`koreader-android-arm-*.apk`) | [GitHub `koreader/koreader` releases](https://github.com/koreader/koreader/releases) |
+| **Open Camera** | `1.53.1` (`net.sourceforge.opencamera_90.apk`) | [F-Droid (`net.sourceforge.opencamera`)](https://f-droid.org/packages/net.sourceforge.opencamera/) |
+| **Chroma Doze** | `4.4` (`net.pmarks.chromadoze_30.apk` / `_25.apk`) | [F-Droid (`net.pmarks.chromadoze`)](https://f-droid.org/packages/net.pmarks.chromadoze/) |
+| **`term51`** (native BB10 terminal) | `v0.0.2` (`term51.zip`) | [GitHub `bb10root/term51`](https://github.com/bb10root/term51) |
 
 Or run the base setup and optional components step by step:
 
@@ -137,7 +156,7 @@ Download these public prerequisites into git-ignored folders:
 
 High-level Linux flash & root steps (full walkthrough in [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md)):
 
-1. **Host setup:** Install `fuse2` and `libusb`, and copy [../common/51-blackberry.rules](../common/51-blackberry.rules) to `/etc/udev/rules.d/`.
+1. **Host setup:** Install `fuse2` and `libusb`, copy [../common/51-blackberry.rules](../common/51-blackberry.rules) to `/etc/udev/rules.d/`, and add a `bb10` host block to `~/.ssh/config` (`HostName 169.254.0.1`, `User root`, `IdentityFile ~/.ssh/bb10_leap`, `Ciphers aes128-ctr`, `HostKeyAlgorithms +ssh-rsa`, `PubkeyAcceptedAlgorithms +ssh-rsa`; see [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md)).
 2. **Preflight check:** Run `leap/scripts/flash-bb10.sh --check` (verifies `bb10mt`, `libfuse.so.2`, Leap ID `06002e0a=LDR_29` in `bb10mt.ini`, and `patch.txt`).
 3. **Flash stock + AutoRoot v4.5:** Run `leap/scripts/flash-bb10.sh --all --pubkey ~/.ssh/bb10_leap.pub` (or `--stock` and `--root` separately; pass `--v3` to build legacy v3). It splits the autoloader, generates a unique PEM RSA host key, bakes `/var/addons/afterlife` + USB-only SSH + default Do Not Disturb into the `.0.unsigned` AutoRoot image, and flashes hands-free over USB with automatic BootROM retries and wrong-password abort protection.
 4. **Run Quick Start above (`leap/scripts/setup-bb10.sh`).**
@@ -154,7 +173,7 @@ High-level Linux flash & root steps (full walkthrough in [notes/flashing-bb10-fr
 | [scripts/flash-bb10.sh](scripts/flash-bb10.sh), [scripts/setup-bb10.sh](scripts/setup-bb10.sh) | One-command Linux flasher/AutoRoot builder (with BootROM retry + password-attempt guard) and one-command post-flash setup orchestrator |
 | [scripts/deploy-hardening.sh](scripts/deploy-hardening.sh), [scripts/afterlife-v4-init.sh](scripts/afterlife-v4-init.sh), [scripts/sshd-usb.sh](scripts/sshd-usb.sh) | Persistent hardened root (auto-detects v4.5 `/var/addons/afterlife` vs legacy v3 `install.sh`/`btool`), USB-only key-only `sshd` (`ifwatchd`), dead-daemon cleanup, RAM-only overlays, and AL Browser `pathtrust` |
 | [scripts/sync-cacerts.sh](scripts/sync-cacerts.sh), [src/tls12_unlock.c](src/tls12_unlock.c), [scripts/deploy-tls12.sh](scripts/deploy-tls12.sh) | Android 4.3 + native BB10 OpenSSL Mozilla 2026 CA store + clean-room TLS 1.2 & ECDHE-GCM shim |
-| [scripts/debloat-dead-apps.sh](scripts/debloat-dead-apps.sh) | Uninstalls 12 dead cloud apps via `on -u upd /bin/sh` (preserving `sys.appworld` and `sys.smartcard` required by AutoRoot v4.5) and blocks Amazon reinstall |
+| [scripts/debloat-dead-apps.sh](scripts/debloat-dead-apps.sh) | Uninstalls 16 dead cloud apps via `on -u upd /bin/sh` (14 also stripped at image-build time in `--v4`, preserving `sys.appworld` and `sys.smartcard` required by AutoRoot v4.5) and blocks Amazon reinstall |
 | [scripts/install-apk.sh](scripts/install-apk.sh) | Headless CLI `.apk` installer via BB10 `upd` (`action::install_apk`) with automatic `AndroidManifest.xml` / `resources.arsc` parsing and BB10 hardware permission mapping |
-| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the saved 20+10 Home Screen layout (`term51`, F-Droid, and installed APKs resolved across install methods), adds a native 1-tap `settings://devmode` **Dev Mode** shortcut, and reboots cleanly |
+| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the saved 20+11 Home Screen layout (`term51`, F-Droid, and installed APKs resolved across install methods), adds a native 1-tap `settings://devmode` **Dev Mode** shortcut, and reboots cleanly |
 | [scripts/check-health.sh](scripts/check-health.sh) | Read-only pass/skip/warn verification (non-zero exit on warnings) of clock, AutoRoot v4.5 (or legacy v3 `getroot`), USB SSH, hardening, dead daemons, Amazon block, Android + native CAs, TLS 1.2 shim, and optional AL Browser |
