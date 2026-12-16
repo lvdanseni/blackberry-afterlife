@@ -53,7 +53,12 @@ echo "uri.nav.0001,0" >> /var/etc/default_order
 echo "uri.nav.0002,0" >> /var/etc/default_order
 chmod 644 /var/etc/default_dock /var/etc/default_order
 
-# 3. Stop navigator, launcher-secure, and SystemTray by exact PID
+# 3. Stop android43_host (so it cannot orphan above a restarted navigator),
+#    navigator, launcher-secure, and SystemTray by exact PID
+for p in $(pidin -F "%a %n" | awk "/android43_host/ && !/awk/ {print \$1}"); do
+    kill -9 "$p" 2>/dev/null || true
+done
+rm -f /tmp/android43_group
 for pat in "sys.navigator" "launcher-secure" "SystemTray-app.xml"; do
     for p in $(pidin arg | awk "/$pat/ && !/awk/ {print \$1}"); do
         kill -9 "$p" 2>/dev/null || true
