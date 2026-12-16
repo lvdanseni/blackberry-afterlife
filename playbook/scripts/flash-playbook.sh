@@ -44,14 +44,20 @@ PB_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$PB_ROOT/.." && pwd)"
 BB10MT_DIR="$REPO_ROOT/leap/v4root"
 BB10MT="$BB10MT_DIR/bb10mt"
+if [ "$(uname -s)" = "Darwin" ]; then
+    case "$(uname -m)" in
+        arm64|aarch64) [ -f "$BB10MT_DIR/bb10mt_aarch64_darwin" ] && BB10MT="$BB10MT_DIR/bb10mt_aarch64_darwin" ;;
+        x86_64)        [ -f "$BB10MT_DIR/bb10mt_x64_darwin" ] && BB10MT="$BB10MT_DIR/bb10mt_x64_darwin" ;;
+    esac
+fi
 PW_GUARD="$REPO_ROOT/common/scripts/bb10mt_pw_guard.py"
 
 if [ ! -x "$BB10MT" ]; then
-    echo "ERROR: bb10mt not found at $BB10MT" >&2
-    echo "Unpack autoroot_v4.zip + v4.5.zip from https://bb10.root.sx/blog/autoroot-back-to-the-roots into leap/v4root/." >&2
+    echo "ERROR: bb10mt not found or not executable at $BB10MT" >&2
+    echo "Unpack autoroot_v4.zip + v4.5.zip from https://bb10.root.sx/blog/autoroot-back-to-the-roots into leap/v4root/ (chmod +x if needed)." >&2
     exit 1
 fi
-if ldd "$BB10MT" 2>&1 | grep -q "not found"; then
+if command -v ldd >/dev/null 2>&1 && ldd "$BB10MT" 2>&1 | grep -q "not found"; then
     echo "ERROR: bb10mt has missing shared libraries (install fuse2 / libfuse2 and libusb):" >&2
     ldd "$BB10MT" | grep "not found" >&2
     exit 1
@@ -74,7 +80,7 @@ if [ ! -f "$IMAGE" ] && [ -z "$IMG_ARG" ]; then
     if [ -f "$EXE" ]; then
         echo "Splitting $EXE into $PB_ROOT/firmware/split/..."
         mkdir -p "$PB_ROOT/firmware/split"
-        (cd "$BB10MT_DIR" && ./bb10mt split -i "$EXE" -o "$PB_ROOT/firmware/split")
+        (cd "$BB10MT_DIR" && "$BB10MT" split -i "$EXE" -o "$PB_ROOT/firmware/split")
     fi
 fi
 if [ ! -f "$IMAGE" ]; then
@@ -91,7 +97,11 @@ export PB_PASSWORD
 
 LOG="$(mktemp /tmp/pb-flash-XXXXXX.log)"
 WPID=""
+TPID=""
 cleanup() {
+    if [ -n "$TPID" ]; then
+        kill "$TPID" 2>/dev/null || true
+    fi
     if [ -n "$WPID" ]; then
         kill "$WPID" 2>/dev/null || true
     fi
@@ -113,11 +123,20 @@ echo "Note: 'Signature send error' at the end is harmless on PlayBook ROOT V1.4.
 cd "$BB10MT_DIR"
 while true; do
     : > "$LOG"
-    python3 "$PW_GUARD" "$LOG" ./bb10mt flash -i "$IMAGE" &
+    python3 "$PW_GUARD" "$LOG" "$BB10MT" flash -i "$IMAGE" &
     WPID=$!
     # Tail progress cleanly while bb10mt_pw_guard.py runs
-    tail -n +1 -f "$LOG" --pid="$WPID" 2>/dev/null || true
-    wait "$WPID" || true
+    if [ "$(uname -s)" = "Linux" ]; then
+        tail -n +1 -f "$LOG" --pid="$WPID" 2>/dev/null || true
+        wait "$WPID" || true
+    else
+        tail -n +1 -f "$LOG" 2>/dev/null &
+        TPID=$!
+        wait "$WPID" || true
+        kill "$TPID" 2>/dev/null || true
+        wait "$TPID" 2>/dev/null || true
+        TPID=""
+    fi
     WPID=""
 
     if grep -q "Flash completed successfully" "$LOG"; then

@@ -12,7 +12,7 @@
 set -eu
 
 HOST="${1:-bb10}"
-BUNDLE="${2:-/etc/ssl/certs/ca-certificates.crt}"
+BUNDLE="${2:-}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SYNC_PY="${HERE}/../../common/scripts/sync_cacerts.py"
 SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"

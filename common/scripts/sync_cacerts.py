@@ -16,15 +16,46 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
+DEFAULT_BUNDLES = (
+    "/etc/ssl/certs/ca-certificates.crt",       # Debian/Ubuntu/Arch/Alpine
+    "/etc/pki/tls/certs/ca-bundle.crt",         # Fedora/RHEL
+    "/etc/ssl/cert.pem",                        # macOS / BSD
+    "/opt/homebrew/etc/openssl@3/cert.pem",     # macOS Apple Silicon Homebrew
+    "/usr/local/etc/openssl@3/cert.pem",        # macOS Intel Homebrew
+)
 DEFAULT_OUT = os.path.join(HERE, "out", "cacerts")
 
 
+def resolve_bundle(arg):
+    if arg:
+        return arg
+    env_override = os.environ.get("AFTERLIFE_CA_BUNDLE")
+    if env_override:
+        return env_override
+    for path in DEFAULT_BUNDLES:
+        if os.path.isfile(path):
+            return path
+    ssl_cert_file = os.environ.get("SSL_CERT_FILE")
+    if ssl_cert_file and os.path.isfile(ssl_cert_file):
+        return ssl_cert_file
+    try:
+        import certifi
+        cpath = certifi.where()
+        if os.path.isfile(cpath):
+            return cpath
+    except Exception:
+        pass
+    return DEFAULT_BUNDLES[0]
+
+
 def main():
-    bundle = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_BUNDLE
+    bundle = resolve_bundle(sys.argv[1] if len(sys.argv) > 1 else "")
     out_dir = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_OUT
     if not os.path.isfile(bundle):
-        print(f"CA bundle not found: {bundle}", file=sys.stderr)
+        print(
+            f"CA bundle not found: {bundle} (pass a PEM bundle path or set AFTERLIFE_CA_BUNDLE)",
+            file=sys.stderr,
+        )
         sys.exit(1)
 
     os.makedirs(out_dir, exist_ok=True)

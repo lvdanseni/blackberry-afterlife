@@ -85,6 +85,27 @@ To avoid repeating solved debugging work or known dead ends, read the consolidat
 
 ---
 
+## macOS and Windows (experimental / untested)
+
+> [!NOTE]
+> **Linux x86_64 is the only tested host OS.** The notes below are untested pointers for anyone (or an AI coding agent) adapting this repo on macOS or Windows.
+
+The project splits into two halves with different host requirements:
+- **Flashing & SSH deploy** (`bb10mt`, Python 3, `ssh`/`scp`, Bash 3.2-compatible scripts): portable to macOS with minor prerequisites, or to Windows via WSL2.
+- **Cross-compiling C/C++ binaries** (`libtls12_unlock.so`, PlayBook Android 4.3 shims/OMX codecs, OpenSSL 1.0.2u, AL Browser / WPE WebKit): requires **Linux x86_64**, because Psyden's GCC 9.3.0 QNX toolchain (`qnx650/x86_64-linux`) is Linux x86_64 only and BlackBerry's 2012 Native SDK 2.1.0 is 32-bit Intel on macOS. Run build scripts inside a Linux `x86_64` container (Docker/OrbStack/Colima with `--platform linux/amd64` on macOS, or WSL2 on Windows), then flash/deploy the resulting `out/` artifacts from the host.
+
+### macOS (untested)
+- **`bb10mt` binaries:** AutoRoot v4.5 (`leap/v4root/`) already bundles `bb10mt_aarch64_darwin` (Apple Silicon) and `bb10mt_x64_darwin` (Intel). `flash-bb10.sh` and `flash-playbook.sh` auto-select them on macOS; run `chmod +x` (and `xattr -d com.apple.quarantine` if macOS blocks them) and install `libusb` via Homebrew if needed.
+- **GNU `timeout`:** Stock macOS lacks `timeout`, which the deploy scripts use for SSH/SCP safety. Install GNU coreutils (`brew install coreutils`) and prepend its `gnubin` directory to `PATH` (e.g., `/opt/homebrew/opt/coreutils/libexec/gnubin`).
+- **CA certificates:** `common/scripts/sync_cacerts.py` auto-detects `/etc/ssl/cert.pem`, Homebrew OpenSSL certs, `$AFTERLIFE_CA_BUNDLE`, `$SSL_CERT_FILE`, and Python `certifi` (or pass a Mozilla `cacert.pem` path explicitly).
+- **USB networking & verification:** PlayBook **Connect to Mac** mode uses standard CDC-ECM Ethernet (`169.254.0.1`); BB10 USB Ethernet on Apple Silicon is untested. Verify host setup first with `leap/scripts/flash-bb10.sh --check` or `playbook/scripts/flash-playbook.sh --check`.
+
+### Windows (untested)
+- **Recommended path (WSL2 + `usbipd-win`):** Run the Linux guides, scripts, and x86_64 cross-compilers directly inside Ubuntu/Debian on WSL2, and forward BlackBerry USB devices (vendor `0fca`) with [`usbipd-win`](https://github.com/dorssel/usbipd-win) (`usbipd attach --wsl --auto-attach`). Expect USB re-enumeration when a device reboots between BootROM and OS/USB Ethernet modes.
+- **Native Windows (requires porting):** AutoRoot v4.5 includes `bb10mt.exe` and `PlayBook-root-setup-V3.py` is pure Python, but native Windows needs workarounds for several Linux assumptions: the `.sh` orchestrators need Git Bash/MSYS2 or porting, `common/scripts/bb10mt_pw_guard.py` uses POSIX `pty.fork()`, native Windows OpenSSH does not support `ControlMaster` Unix sockets (scripts fall back to per-command SSH), `common/scripts/sync-time.sh` reads `/etc/localtime`, and Windows 11 needs working BlackBerry USB / WinUSB drivers.
+
+---
+
 ## Ground rules, license, and credits
 
 - **Linux only:** Never run Windows `cap.exe`. `common/al_inspect.py` splits autoloader `.exe` archives into raw `.signed` images on Linux, and open-source [`bb10mt`](https://github.com/bb10root/bb10mt) flashes them over USB.

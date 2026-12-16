@@ -92,14 +92,28 @@ VROOT="$LEAP_ROOT/v4root"
 ROOTED_DIR="$LEAP_ROOT/firmware/rooted-v45"
 AR_LABEL="AutoRoot v4.5"
 BB10MT="$VROOT/bb10mt"
+if [ "$(uname -s)" = "Darwin" ]; then
+    case "$(uname -m)" in
+        arm64|aarch64) [ -f "$VROOT/bb10mt_aarch64_darwin" ] && BB10MT="$VROOT/bb10mt_aarch64_darwin" ;;
+        x86_64)        [ -f "$VROOT/bb10mt_x64_darwin" ] && BB10MT="$VROOT/bb10mt_x64_darwin" ;;
+    esac
+fi
+
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
 
 check_prereqs() {
     if [ ! -x "$BB10MT" ]; then
         echo "ERROR: bb10mt not found or not executable at $BB10MT" >&2
-        echo "Unpack autoroot_v4.zip + v4.5.zip from https://bb10.root.sx/blog/autoroot-back-to-the-roots into leap/v4root/." >&2
+        echo "Unpack autoroot_v4.zip + v4.5.zip from https://bb10.root.sx/blog/autoroot-back-to-the-roots into leap/v4root/ (chmod +x if needed)." >&2
         exit 1
     fi
-    if ldd "$BB10MT" 2>&1 | grep -q "not found"; then
+    if command -v ldd >/dev/null 2>&1 && ldd "$BB10MT" 2>&1 | grep -q "not found"; then
         echo "ERROR: bb10mt has missing shared libraries (install fuse2 / libfuse2 and libusb):" >&2
         ldd "$BB10MT" | grep "not found" >&2
         exit 1
@@ -156,7 +170,7 @@ ensure_ssh_keys() {
             exit 1
         fi
         cp "$PUBKEY" "$ssh_dir/authorized_keys2"
-    elif [ ! -f "$ssh_dir/authorized_keys2" ] || [ "$(sha256sum "$ssh_dir/authorized_keys2" | awk '{print $1}')" = "$STOCK_AUTH_SHA" ]; then
+    elif [ ! -f "$ssh_dir/authorized_keys2" ] || [ "$(sha256_file "$ssh_dir/authorized_keys2")" = "$STOCK_AUTH_SHA" ]; then
         if [ -f "$PUBKEY" ]; then
             echo "Installing SSH public key $PUBKEY into $ssh_dir/authorized_keys2..."
             cp "$PUBKEY" "$ssh_dir/authorized_keys2"
@@ -166,19 +180,19 @@ ensure_ssh_keys() {
             exit 1
         fi
     fi
-    if [ "$(sha256sum "$ssh_dir/authorized_keys2" | awk '{print $1}')" = "$STOCK_AUTH_SHA" ]; then
+    if [ "$(sha256_file "$ssh_dir/authorized_keys2")" = "$STOCK_AUTH_SHA" ]; then
         echo "ERROR: refusing to build AutoRoot with the stock public authorized_keys2." >&2
         exit 1
     fi
     chmod 644 "$ssh_dir/authorized_keys2"
 
     # Ensure a unique PEM RSA-2048 host key (QNX OpenSSH 6.2 requires PEM format)
-    if [ ! -f "$ssh_dir/ssh_host_rsa_key" ] || [ "$(sha256sum "$ssh_dir/ssh_host_rsa_key" | awk '{print $1}')" = "$STOCK_HOST_SHA" ]; then
+    if [ ! -f "$ssh_dir/ssh_host_rsa_key" ] || [ "$(sha256_file "$ssh_dir/ssh_host_rsa_key")" = "$STOCK_HOST_SHA" ]; then
         echo "Generating a unique PEM RSA-2048 SSH host key for the device..."
         rm -f "$ssh_dir/ssh_host_rsa_key" "$ssh_dir/ssh_host_rsa_key.pub"
         ssh-keygen -q -t rsa -b 2048 -m PEM -N "" -C "root@bb10" -f "$ssh_dir/ssh_host_rsa_key"
     fi
-    if [ "$(sha256sum "$ssh_dir/ssh_host_rsa_key" | awk '{print $1}')" = "$STOCK_HOST_SHA" ]; then
+    if [ "$(sha256_file "$ssh_dir/ssh_host_rsa_key")" = "$STOCK_HOST_SHA" ]; then
         echo "ERROR: refusing to build AutoRoot with the stock public ssh_host_rsa_key." >&2
         exit 1
     fi
@@ -227,14 +241,16 @@ prepare_autoroot_v4() {
     fi
 
     # Stage 236 Mozilla 2026 CAs for instant first-boot bootstrap (native + Android 4.3)
-    local ca_bundle="/etc/ssl/certs/ca-certificates.crt"
     local sync_py="$REPO_ROOT/common/scripts/sync_cacerts.py"
-    if [ -f "$ca_bundle" ] && [ -f "$sync_py" ]; then
+    if [ -f "$sync_py" ]; then
         rm -rf "$rd_dir/mozilla-cacerts"
         mkdir -p "$rd_dir/mozilla-cacerts"
-        python3 "$sync_py" "$ca_bundle" "$rd_dir/mozilla-cacerts" >/dev/null
-        chmod 755 "$rd_dir/mozilla-cacerts"
-        chmod 644 "$rd_dir/mozilla-cacerts"/*.0
+        if python3 "$sync_py" "" "$rd_dir/mozilla-cacerts" >/dev/null; then
+            chmod 755 "$rd_dir/mozilla-cacerts"
+            chmod 644 "$rd_dir/mozilla-cacerts"/*.0
+        else
+            rmdir "$rd_dir/mozilla-cacerts" 2>/dev/null || true
+        fi
     fi
     cat <<'EOF' > "$addon_init/trusted"
 /var/rootdata/sshd-usb.sh
@@ -332,7 +348,7 @@ build_autoroot() {
     work_dir="$(mktemp -d "$VROOT/work-XXXXXX")"
     trap 'rm -rf "$work_dir"' RETURN
 
-    (cd "$VROOT" && ./bb10mt batch -i "$AUTOLOADER" -s patch.txt -o "$work_dir")
+    (cd "$VROOT" && "$BB10MT" batch -i "$AUTOLOADER" -s patch.txt -o "$work_dir")
 
     local ufs built
     ufs="$(find "$work_dir" -maxdepth 2 -name "*.ufs" | head -n 1)"
@@ -372,9 +388,9 @@ flash_images() {
     local label="$1"
     local img_arg="$2"
     local eta="${3:-~3-5 minutes}"
-    local log wpid=""
+    local log wpid="" tpid=""
     log="$(mktemp /tmp/bb10-flash-XXXXXX.log)"
-    trap '[ -n "${wpid:-}" ] && kill "$wpid" 2>/dev/null || true; rm -f "$log"' RETURN INT TERM
+    trap '[ -n "${tpid:-}" ] && kill "$tpid" 2>/dev/null || true; [ -n "${wpid:-}" ] && kill "$wpid" 2>/dev/null || true; rm -f "$log"' RETURN INT TERM
 
     echo ""
     echo "=== BB10 Flash Listener: $label ==="
@@ -390,10 +406,19 @@ flash_images() {
     cd "$VROOT"
     while true; do
         : > "$log"
-        python3 "$PW_GUARD" "$log" ./bb10mt flash -i "$img_arg" &
+        python3 "$PW_GUARD" "$log" "$BB10MT" flash -i "$img_arg" &
         wpid=$!
-        tail -n +1 -f "$log" --pid="$wpid" 2>/dev/null || true
-        wait "$wpid" || true
+        if [ "$(uname -s)" = "Linux" ]; then
+            tail -n +1 -f "$log" --pid="$wpid" 2>/dev/null || true
+            wait "$wpid" || true
+        else
+            tail -n +1 -f "$log" 2>/dev/null &
+            tpid=$!
+            wait "$wpid" || true
+            kill "$tpid" 2>/dev/null || true
+            wait "$tpid" 2>/dev/null || true
+            tpid=""
+        fi
         wpid=""
 
         if grep -q "Flash completed successfully" "$log"; then
