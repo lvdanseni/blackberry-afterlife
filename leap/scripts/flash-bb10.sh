@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # Flash stock BB10 10.3.3 firmware and/or build + flash a hardened AutoRoot v4.5
-# (mount-based root, default when leap/v4root/ is present) or legacy AutoRoot v3
-# image from Linux using bb10mt + common/scripts/bb10mt_pw_guard.py.
+# (mount-based root via leap/v4root/) image from Linux using bb10mt +
+# common/scripts/bb10mt_pw_guard.py.
 #
 # Features:
-#   - Auto-selects AutoRoot v4.5 (leap/v4root/, mount-based root via libscs.so.1 +
-#     bb10mt batch) or falls back to AutoRoot v3 (leap/v3root/)
+#   - Uses AutoRoot v4.5 (leap/v4root/, mount-based root via libscs.so.1 + bb10mt batch)
 #   - Auto-splits the stock autoloader .exe into leap/firmware/stock/
 #   - Ensures bb10mt has libfuse.so.2 and Leap hardware ID 06002e0a=LDR_29
 #   - Bakes USB-only key-only sshd_config + ifwatchd helpers, expanded stop.services,
-#     and Afterlife boot addon (/var/addons/afterlife/init/start.sh on v4.5;
-#     hardened install.sh + btool on v3) directly into the AutoRoot image
+#     Amazon reinstall blocker, Mozilla 2026 CAs, Android 4.3 TLS 1.2 shim, and
+#     Afterlife boot addon (/var/addons/afterlife/init/start.sh) into the AutoRoot image
 #   - Replaces the toolkit's public SSH host key with a unique PEM RSA-2048 host key
 #     and refuses to ship the toolkit author's authorized_keys2
 #   - Auto-retries BootROM detection and guards against wrong device passwords
@@ -23,8 +22,6 @@
 #   leap/scripts/flash-bb10.sh --check       [options]   Verify prerequisites and paths only
 #
 # Options:
-#   --v4                Force AutoRoot v4.5 mode (leap/v4root/, default if present)
-#   --v3                Force legacy AutoRoot v3 mode (leap/v3root/)
 #   --autoloader PATH   Path to stock autoloader .exe
 #                       (default: leap/firmware/Z30_10.3.3.3216_STA100.exe)
 #   --pubkey PATH       SSH public key to install into AutoRoot
@@ -42,14 +39,13 @@ STOCK_AUTH_SHA="d0fe783ce6b9aa8d94512311d12bf57f6fcd9e0db71d62c723c6ec6ea2f53efb
 STOCK_HOST_SHA="17f6efd1b76dfaf5cba8de3ca9f6c44cfb0b1ad3534db62f3979afc0b00eacf6"
 
 MODE=""
-AR_VER=""
 AUTOLOADER="$LEAP_ROOT/firmware/Z30_10.3.3.3216_STA100.exe"
 PUBKEY="${BB_PUBKEY:-$HOME/.ssh/bb10_leap.pub}"
 PUBKEY_EXPLICIT=0
 REBUILD=0
 
 usage() {
-    sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -59,11 +55,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --v4)
-            AR_VER="v4"
-            shift
-            ;;
-        --v3)
-            AR_VER="v3"
+            # Accepted for backwards compatibility (v4.5 is the only mode)
             shift
             ;;
         --autoloader)
@@ -96,33 +88,15 @@ if [ -z "$MODE" ]; then
     exit 1
 fi
 
-if [ -z "$AR_VER" ]; then
-    if [ -x "$LEAP_ROOT/v4root/bb10mt" ] && [ -f "$LEAP_ROOT/v4root/patchdata/libscs.so.1" ]; then
-        AR_VER="v4"
-    else
-        AR_VER="v3"
-    fi
-fi
-
-if [ "$AR_VER" = "v4" ]; then
-    VROOT="$LEAP_ROOT/v4root"
-    ROOTED_DIR="$LEAP_ROOT/firmware/rooted-v45"
-    AR_LABEL="AutoRoot v4.5"
-else
-    VROOT="$LEAP_ROOT/v3root"
-    ROOTED_DIR="$LEAP_ROOT/firmware/rooted-ssh"
-    AR_LABEL="AutoRoot v3"
-fi
+VROOT="$LEAP_ROOT/v4root"
+ROOTED_DIR="$LEAP_ROOT/firmware/rooted-v45"
+AR_LABEL="AutoRoot v4.5"
 BB10MT="$VROOT/bb10mt"
 
 check_prereqs() {
     if [ ! -x "$BB10MT" ]; then
         echo "ERROR: bb10mt not found or not executable at $BB10MT" >&2
-        if [ "$AR_VER" = "v4" ]; then
-            echo "Unpack autoroot_v4.zip + v4.5.zip from https://bb10.root.sx/blog/ into leap/v4root/." >&2
-        else
-            echo "Download v3root.zip from https://bb10.root.sx/blog/pre-rooted-autoloaders-v3 into leap/v3root/." >&2
-        fi
+        echo "Unpack autoroot_v4.zip + v4.5.zip from https://bb10.root.sx/blog/autoroot-back-to-the-roots into leap/v4root/." >&2
         exit 1
     fi
     if ldd "$BB10MT" 2>&1 | grep -q "not found"; then
@@ -347,78 +321,18 @@ PY
     ensure_ssh_keys "$ssh_dir"
 }
 
-prepare_autoroot_v3() {
-    local ssh_dir="$VROOT/patchdata/var/etc/ssh"
-    local rd_dir="$VROOT/patchdata/var/rootdata"
-    local btool_dir="$VROOT/patchdata/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/system/xbin"
-    local stock_bk="$VROOT/.stock-backup"
-    mkdir -p "$ssh_dir" "$rd_dir" "$btool_dir"
-
-    if [ ! -d "$stock_bk" ]; then
-        mkdir -p "$stock_bk"
-        cp -p "$VROOT/patch.txt" "$stock_bk/patch.txt" 2>/dev/null || true
-        cp -p "$rd_dir/install.sh" "$stock_bk/install.sh" 2>/dev/null || true
-        cp -p "$btool_dir/btool" "$stock_bk/btool" 2>/dev/null || true
-        cp -p "$ssh_dir/sshd_config" "$stock_bk/sshd_config" 2>/dev/null || true
-    fi
-
-    if ! grep -q 'chmod 644 "/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/init.cfg"' "$VROOT/patch.txt"; then
-        echo "Applying leap/autoroot-v3-patch.txt.diff to $VROOT/patch.txt..."
-        patch -d "$VROOT" -p1 < "$LEAP_ROOT/autoroot-v3-patch.txt.diff"
-    fi
-
-    cp "$SCRIPT_DIR/install.sh" "$rd_dir/install.sh"
-    cp "$SCRIPT_DIR/btool" "$btool_dir/btool"
-    cp "$SCRIPT_DIR/sshd-usb.sh" "$rd_dir/sshd-usb.sh"
-    cp "$SCRIPT_DIR/sshd-usb-down.sh" "$rd_dir/sshd-usb-down.sh"
-    cp "$SCRIPT_DIR/sshd_config" "$ssh_dir/sshd_config"
-    chmod 755 "$rd_dir/install.sh" "$btool_dir/btool" "$rd_dir/sshd-usb.sh" "$rd_dir/sshd-usb-down.sh"
-    chmod 644 "$ssh_dir/sshd_config"
-
-    if ! grep -q 'sshd-usb\.sh' "$VROOT/patch.txt"; then
-        echo "Adding hardened sshd-usb helpers and tightened perms to $VROOT/patch.txt..."
-        cat <<'EOF' >> "$VROOT/patch.txt"
-
-# --- Afterlife hardening (USB-only sshd helpers + tightened root-executed perms) ---
-push "patchdata/var/rootdata/sshd-usb.sh" "/var/rootdata/sshd-usb.sh"
-push "patchdata/var/rootdata/sshd-usb-down.sh" "/var/rootdata/sshd-usb-down.sh"
-chown 0:0 "/var/rootdata/sshd-usb.sh"
-chown 0:0 "/var/rootdata/sshd-usb-down.sh"
-chmod 755 "/var/rootdata"
-chmod 755 "/var/rootdata/install.sh"
-chmod 755 "/var/rootdata/launcher_patcher"
-chmod 755 "/var/rootdata/sshd-usb.sh"
-chmod 755 "/var/rootdata/sshd-usb-down.sh"
-chmod 755 "/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/system/bin/r"
-chmod 755 "/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/system/xbin/btool"
-chmod 644 "/var/etc/autostart.conf"
-chmod 644 "/var/etc/system/config/sud.cfg"
-EOF
-    fi
-
-    ensure_ssh_keys "$ssh_dir"
-}
-
 build_autoroot() {
-    if [ "$AR_VER" = "v4" ]; then
-        prepare_autoroot_v4
-    else
-        prepare_autoroot_v3
-    fi
+    prepare_autoroot_v4
     if [ -f "$ROOTED_OS" ] && [ "$REBUILD" -eq 0 ]; then
         echo "Using existing $AR_LABEL image: $ROOTED_OS (pass --rebuild to regenerate)"
         return 0
     fi
-    echo "=== Building patched $AR_LABEL image (takes ~30s-2 min locally) ==="
+    echo "=== Building patched $AR_LABEL image (takes ~45s-2 min locally) ==="
     local work_dir
     work_dir="$(mktemp -d "$VROOT/work-XXXXXX")"
     trap 'rm -rf "$work_dir"' RETURN
 
-    if [ "$AR_VER" = "v4" ]; then
-        (cd "$VROOT" && ./bb10mt batch -i "$AUTOLOADER" -s patch.txt -o "$work_dir")
-    else
-        (cd "$VROOT" && ./root_v3.sh "$AUTOLOADER" "$work_dir")
-    fi
+    (cd "$VROOT" && ./bb10mt batch -i "$AUTOLOADER" -s patch.txt -o "$work_dir")
 
     local ufs built
     ufs="$(find "$work_dir" -maxdepth 2 -name "*.ufs" | head -n 1)"
@@ -430,11 +344,9 @@ build_autoroot() {
         echo "ERROR: hardened sshd-usb.sh not found in built UFS ($ufs); aborting." >&2
         exit 1
     fi
-    if [ "$AR_VER" = "v4" ]; then
-        if [ "$(grep -c -a -F 'afterlife-v4-init' "$ufs" || true)" -lt 1 ] || [ "$(grep -c -a -F 'root v4.5' "$ufs" || true)" -lt 1 ]; then
-            echo "ERROR: expected v4.5 (libscs.so.1) + afterlife-v4-init markers missing in built UFS ($ufs); aborting." >&2
-            exit 1
-        fi
+    if [ "$(grep -c -a -F 'afterlife-v4-init' "$ufs" || true)" -lt 1 ] || [ "$(grep -c -a -F 'root v4.5' "$ufs" || true)" -lt 1 ]; then
+        echo "ERROR: expected v4.5 (libscs.so.1) + afterlife-v4-init markers missing in built UFS ($ufs); aborting." >&2
+        exit 1
     fi
 
     built="$(find "$work_dir" -maxdepth 2 -name "*.unsigned" | head -n 1)"
@@ -512,14 +424,9 @@ if [ "$MODE" = "check" ]; then
     [ -f "$ROOTED_OS" ] && echo "AutoRoot:   $ROOTED_OS (ready)" || echo "AutoRoot:   not built yet ($AR_LABEL)"
     grep -qi "^06002e0a=" "$VROOT/bb10mt.ini" \
         && echo "bb10mt.ini: Leap ID 06002e0a present" || echo "bb10mt.ini: Leap ID missing"
-    if [ "$AR_VER" = "v4" ]; then
-        [ -f "$VROOT/patchdata/libscs.so.1" ] \
-            && echo "v4.5 core:  libscs.so.1 + libslog2.so.1 + installer ready" \
-            || echo "v4.5 core:  MISSING libscs.so.1"
-    else
-        grep -q 'chmod 644 "/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/init.cfg"' "$VROOT/patch.txt" \
-            && echo "patch.txt:  patched (Android *.cfg 0644)" || echo "patch.txt:  unpatched (will patch on build)"
-    fi
+    [ -f "$VROOT/patchdata/libscs.so.1" ] \
+        && echo "v4.5 core:  libscs.so.1 + libslog2.so.1 + installer ready" \
+        || echo "v4.5 core:  MISSING libscs.so.1"
     exit 0
 fi
 
@@ -527,13 +434,13 @@ case "$MODE" in
     build-only)
         ensure_split
         build_autoroot
-        echo "Ready to flash with: leap/scripts/flash-bb10.sh --${AR_VER} --root"
+        echo "Ready to flash with: leap/scripts/flash-bb10.sh --root"
         ;;
     stock)
         ensure_split
         prompt_password
         flash_images "Stock OS + Radio" "${STOCK_OS},${STOCK_RADIO}" "~5 minutes"
-        echo "Wait for the phone to boot once, then run: leap/scripts/flash-bb10.sh --${AR_VER} --root"
+        echo "Wait for the phone to boot once, then run: leap/scripts/flash-bb10.sh --root"
         ;;
     root)
         ensure_split

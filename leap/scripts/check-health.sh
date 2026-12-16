@@ -50,21 +50,7 @@ if [ -f /apps/sys.smartcard.gYABgNk7IIG4IwwaZJBWMOiRy6E/public/lib/libscs.so.1 ]
         warn "Afterlife v4.5 boot addon missing (run leap/scripts/deploy-hardening.sh)"
     fi
 else
-    if mount | grep -q "getroot"; then
-        ok "sys.data.getroot mounted (AutoRoot v3)"
-    else
-        warn "getroot NOT mounted"
-    fi
-    if [ -f /var/android/getroot/META-INF/MANIFEST.MF ]; then
-        ok "/var/android/getroot staged"
-    else
-        warn "/var/android/getroot/META-INF/MANIFEST.MF missing"
-    fi
-    if ls /var/pps/system@*/installer@*/upd@*/current@*/getroot.*@88.88.777 >/dev/null 2>&1; then
-        ok "next-boot getroot job staged"
-    else
-        warn "next-boot getroot job NOT staged"
-    fi
+    warn "AutoRoot v4.5 (libscs.so.1) not detected (reflash with leap/scripts/flash-bb10.sh --root)"
 fi
 
 APP=/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns
@@ -240,7 +226,7 @@ fi
 
 if [ "$WARNS" -gt 0 ]; then
     echo "=== RECENT LOGS (because warnings were found) ==="
-    for lf in /tmp/root_install.log /tmp/root_install_x.log /tmp/afterlife-init.log /tmp/root_update.log /tmp/btool.log; do
+    for lf in /tmp/root_install.log /tmp/root_install_x.log /tmp/afterlife-init.log /tmp/root_update.log; do
         if [ -f "$lf" ]; then
             echo "-- $lf (last 10 lines) --"
             tail -n 10 "$lf" 2>&1 || true

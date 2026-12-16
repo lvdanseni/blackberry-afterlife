@@ -3,7 +3,7 @@
 # Keeps /apps/sys.android 100% untouched on disk (preserving META-INF/MANIFEST.MF for cold boots):
 #   - installs libtls12_unlock.so at /var/rootdata/libtls12_unlock.so
 #   - generates /var/rootdata/init.cfg from stock init.cfg with setenv LD_PRELOAD under service zygote
-#   - overlays /apps/sys.android.../native/init.cfg in RAM only via 'ln -sPf' (reapplied by btool on boot)
+#   - overlays /apps/sys.android.../native/init.cfg in RAM only via 'ln -sPf' (reapplied by afterlife-v4-init on boot)
 #   - restarts the Android runtime and verifies zygote and system_server map the shim
 set -eu
 

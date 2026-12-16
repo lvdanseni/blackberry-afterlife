@@ -10,7 +10,6 @@ playbook/.local-devmode.env
 # Firmware, toolkits and downloaded apps (big, and not ours to redistribute)
 common/apks/
 leap/firmware/
-leap/v3root/
 leap/v4root/
 leap/apks/
 leap/out/
@@ -43,12 +42,8 @@ playbook/android-runtime/out/
 playbook/android-runtime/work/
 playbook/analysis/crash-core/
 playbook/analysis/bb10rt/*
-!playbook/analysis/bb10rt/*.py
 !playbook/analysis/bb10rt/unresolved.txt
-!playbook/analysis/bb10rt/*.needed
-playbook/analysis/image-diff/*
-!playbook/analysis/image-diff/tree-changed.txt
-!playbook/analysis/image-diff/content-changed.txt
+playbook/analysis/image-diff/
 
 # Upstream bb10mt clone (Leap ID 06002e0a merged upstream in commit d45b66b)
 common/bb10mt-src/

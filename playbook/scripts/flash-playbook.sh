@@ -42,17 +42,13 @@ done
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PB_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$PB_ROOT/.." && pwd)"
-if [ -x "$REPO_ROOT/leap/v4root/bb10mt" ]; then
-    BB10MT_DIR="$REPO_ROOT/leap/v4root"
-else
-    BB10MT_DIR="$REPO_ROOT/leap/v3root"
-fi
+BB10MT_DIR="$REPO_ROOT/leap/v4root"
 BB10MT="$BB10MT_DIR/bb10mt"
 PW_GUARD="$REPO_ROOT/common/scripts/bb10mt_pw_guard.py"
 
 if [ ! -x "$BB10MT" ]; then
-    echo "ERROR: bb10mt not found in leap/v4root/ or leap/v3root/" >&2
-    echo "Unpack autoroot_v4.zip + v4.5.zip from https://bb10.root.sx/blog/ into leap/v4root/." >&2
+    echo "ERROR: bb10mt not found at $BB10MT" >&2
+    echo "Unpack autoroot_v4.zip + v4.5.zip from https://bb10.root.sx/blog/autoroot-back-to-the-roots into leap/v4root/." >&2
     exit 1
 fi
 if ldd "$BB10MT" 2>&1 | grep -q "not found"; then

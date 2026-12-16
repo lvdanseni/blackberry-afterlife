@@ -2,7 +2,7 @@
 
 Oct 2, 2026 · @Steve
 
-> **Quick-start note:** The manual steps below are now automated by `leap/scripts/flash-bb10.sh` (using **AutoRoot v4.5** mount-based root when `leap/v4root/` is present, with v3 fallback) and `leap/scripts/setup-bb10.sh`. With `bb10mt` v0.6 and the phone powered on in normal USB mode (`0fca:8017`, not mass-storage `0fca:8014`), `flash-bb10.sh` reboots the phone into BootROM hands-free without unplugging or pressing any buttons. See [../README.md](../README.md) for the one-command workflow and current app list (including AL Browser, `term51`, F-Droid, and KOReader).
+> **Quick-start note:** The manual Oct 2026 steps below are now automated by `leap/scripts/flash-bb10.sh` (using **AutoRoot v4.5** mount-based root in `leap/v4root/`; legacy AutoRoot v3 has been retired) and `leap/scripts/setup-bb10.sh`. With `bb10mt` v0.6 and the phone powered on in normal USB mode (`0fca:8017`, not mass-storage `0fca:8014`), `flash-bb10.sh` reboots the phone into BootROM hands-free without unplugging or pressing any buttons. See [../README.md](../README.md) for the one-command workflow and current app list (including AL Browser, `term51`, F-Droid, and KOReader).
 
 ## Summary
 

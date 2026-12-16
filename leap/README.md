@@ -27,7 +27,7 @@ BlackBerry 10 phones were built with solid hardware, crisp displays, physical ke
 | **Android 4.3 HTTPS** | Locked to TLS 1.0 with 204 expired 2018 CAs | **TLS 1.2 + ECDHE-AES-GCM** shim in `zygote` + **428 CAs** (236 Mozilla 2026 + stock), RAM-overlaid so signed `/apps` stays stock |
 | **Video playback** | Native Videos app only | **VLC 3.7.1** (2026 build) using Qualcomm MSM8960 hardware decode (**44.7 fps** 720p / **34.5 fps** 1080p H.264, **56.4 fps** MPEG-4) |
 | **E-books & PDFs** | Legacy Adobe Reader only | **KOReader v2026.07.1** (2026 build, EPUB/PDF/DJVU/MOBI/CBZ with built-in modern OpenSSL) |
-| **Root stability & security** | Stock AutoRoot ships public SSH keys and Wi-Fi SSH open (v3 also broke Android apps with `chmod 777` and timed out at 30 s) | **Persistent hardened root (AutoRoot v4.5 mount-based, or v3 fallback):** unique SSH host/user keys, **USB-only key-only SSH** (`169.254.0.1`), modular `/var/addons/afterlife` boot init, zero dead cloud daemons |
+| **Root stability & security** | Stock AutoRoot ships public SSH keys and leaves Wi-Fi SSH open | **Persistent hardened root (AutoRoot v4.5 mount-based):** unique SSH host/user keys, **USB-only key-only SSH** (`169.254.0.1`), modular `/var/addons/afterlife` boot init, zero dead cloud daemons |
 | **App installation** | Tap APKs manually on phone | One-command headless SSH installer ([scripts/install-apk.sh](scripts/install-apk.sh)) |
 
 ---
@@ -65,13 +65,13 @@ It is a 2015 phone with a dual-core 1.5 GHz Krait CPU, 2 GB RAM, and Android 4.3
 ## Quick Start
 
 ### 1. First-time flash and full restore (Linux only)
-Once you have downloaded the prerequisites below into `leap/firmware/` and `leap/v4root/` (or legacy `leap/v3root/`):
+Once you have downloaded the prerequisites below into `leap/firmware/` and `leap/v4root/`:
 
 ```sh
-# 1. Flash stock OS + radio, then build and flash hardened AutoRoot v4.5 (auto-selects v4.5 when
-#    leap/v4root/ is present, falls back to v3; reboots a powered-on USB-connected phone in normal
-#    0fca:8017 mode into BootROM hands-free without unplugging; guards password attempts; bakes
-#    /var/addons/afterlife, USB-only SSH, default Do Not Disturb, and a unique SSH host key)
+# 1. Flash stock OS + radio, then build and flash hardened AutoRoot v4.5 (reboots a powered-on
+#    USB-connected phone in normal 0fca:8017 mode into BootROM hands-free without unplugging;
+#    guards password attempts; bakes /var/addons/afterlife, USB-only SSH, default Do Not Disturb,
+#    Amazon blocker, Mozilla 2026 CAs, TLS 1.2 shim, and a unique SSH host key)
 leap/scripts/flash-bb10.sh --all --pubkey ~/.ssh/bb10_leap.pub
 
 # 2. One-command post-flash setup (--wait polls for USB SSH automatically after first boot;
@@ -154,14 +154,14 @@ Download these public prerequisites into git-ignored folders:
 | Prerequisite | Place in | Source | Verification |
 | --- | --- | --- | --- |
 | Stock autoloader `Z30_10.3.3.3216_STA100.exe` (3.07 GB, shared by Z30, Classic, and Leap; use your model's 10.3.3 autoloader for Z10/Q10/Passport) | `leap/firmware/` | [Internet Archive (`z30-10333216-sta100`)](https://archive.org/details/z30-10333216-sta100) | MD5 `497e5a918a214c09f944fb921d3c8c19` |
-| AutoRoot v4.5 toolkit (`autoroot_v4.zip` + `v4.5.zip` overlay, recommended; or legacy `v3root.zip` in `leap/v3root/`) | `leap/v4root/` | [bb10.root.sx](https://bb10.root.sx/blog/autoroot-back-to-the-roots) | Includes [`bb10mt`](https://github.com/bb10root/bb10mt) v0.6 (`batch` mode), `libscs.so.1`, `libslog2.so.1`, and `/var/rootdata/installer` |
+| AutoRoot v4.5 toolkit (`autoroot_v4.zip` + `v4.5.zip` overlay) | `leap/v4root/` | [bb10.root.sx](https://bb10.root.sx/blog/autoroot-back-to-the-roots) | Includes [`bb10mt`](https://github.com/bb10root/bb10mt) v0.6 (`batch` mode), `libscs.so.1`, `libslog2.so.1`, and `/var/rootdata/installer` |
 | [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain (only needed to rebuild `tls12_unlock.so` or AL Browser) | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | See [../playbook/README.md](../playbook/README.md) |
 
 High-level Linux flash & root steps (full walkthrough in [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md)):
 
 1. **Host setup:** Install `fuse2` and `libusb`, copy [../common/51-blackberry.rules](../common/51-blackberry.rules) to `/etc/udev/rules.d/`, and add a `bb10` host block to `~/.ssh/config` (`HostName 169.254.0.1`, `User root`, `IdentityFile ~/.ssh/bb10_leap`, `Ciphers aes128-ctr`, `HostKeyAlgorithms +ssh-rsa`, `PubkeyAcceptedAlgorithms +ssh-rsa`; see [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md)).
 2. **Preflight check:** Run `leap/scripts/flash-bb10.sh --check` (verifies `bb10mt`, `libfuse.so.2`, Leap ID `06002e0a=LDR_29` in `bb10mt.ini`, and `patch.txt`).
-3. **Flash stock + AutoRoot v4.5:** Run `leap/scripts/flash-bb10.sh --all --pubkey ~/.ssh/bb10_leap.pub` (or `--stock` and `--root` separately; pass `--v3` to build legacy v3). It splits the autoloader, generates a unique PEM RSA host key, bakes `/var/addons/afterlife` + USB-only SSH + default Do Not Disturb into the `.0.unsigned` AutoRoot image, and flashes hands-free over USB with automatic BootROM retries and wrong-password abort protection.
+3. **Flash stock + AutoRoot v4.5:** Run `leap/scripts/flash-bb10.sh --all --pubkey ~/.ssh/bb10_leap.pub` (or `--stock` and `--root` separately). It splits the autoloader, generates a unique PEM RSA host key, bakes `/var/addons/afterlife` + USB-only SSH + default Do Not Disturb + Mozilla 2026 CAs + TLS 1.2 shim into the `.0.unsigned` AutoRoot image, and flashes hands-free over USB with automatic BootROM retries and wrong-password abort protection.
 4. **Run Quick Start above (`leap/scripts/setup-bb10.sh`).**
 
 ---
@@ -172,11 +172,10 @@ High-level Linux flash & root steps (full walkthrough in [notes/flashing-bb10-fr
 | --- | --- |
 | [notes/engineering-notes.md](notes/engineering-notes.md) | **For developers & AI agents:** consolidated BB10 pitfalls, dead ends, benchmarks, cold-boot architecture, AL Browser QNX 8.0 fixes, and headless APK mechanics |
 | [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md) | Step-by-step Linux flashing guide and troubleshooting |
-| [autoroot-v3-patch.txt.diff](autoroot-v3-patch.txt.diff) | Fixes AutoRoot v3's `chmod 777` bug that breaks Android apps |
-| [scripts/flash-bb10.sh](scripts/flash-bb10.sh), [scripts/setup-bb10.sh](scripts/setup-bb10.sh) | One-command Linux flasher/AutoRoot builder (with BootROM retry + password-attempt guard) and one-command post-flash setup orchestrator |
-| [scripts/deploy-hardening.sh](scripts/deploy-hardening.sh), [scripts/afterlife-v4-init.sh](scripts/afterlife-v4-init.sh), [scripts/sshd-usb.sh](scripts/sshd-usb.sh) | Persistent hardened root (auto-detects v4.5 `/var/addons/afterlife` vs legacy v3 `install.sh`/`btool`), USB-only key-only `sshd` (`ifwatchd`), dead-daemon cleanup, RAM-only overlays, and AL Browser `pathtrust` |
+| [scripts/flash-bb10.sh](scripts/flash-bb10.sh), [scripts/setup-bb10.sh](scripts/setup-bb10.sh) | One-command Linux flasher/AutoRoot v4.5 builder (with BootROM retry + password-attempt guard) and one-command post-flash setup orchestrator |
+| [scripts/deploy-hardening.sh](scripts/deploy-hardening.sh), [scripts/afterlife-v4-init.sh](scripts/afterlife-v4-init.sh), [scripts/sshd-usb.sh](scripts/sshd-usb.sh) | Persistent hardened AutoRoot v4.5 addon (`/var/addons/afterlife`), USB-only key-only `sshd` (`ifwatchd`), dead-daemon cleanup, RAM-only overlays, and AL Browser `pathtrust` |
 | [scripts/sync-cacerts.sh](scripts/sync-cacerts.sh), [src/tls12_unlock.c](src/tls12_unlock.c), [scripts/deploy-tls12.sh](scripts/deploy-tls12.sh) | Android 4.3 + native BB10 OpenSSL Mozilla 2026 CA store + clean-room TLS 1.2 & ECDHE-GCM shim |
 | [scripts/debloat-dead-apps.sh](scripts/debloat-dead-apps.sh) | Uninstalls 16 dead cloud apps via `on -u upd /bin/sh` (14 also stripped at image-build time in `--v4`, preserving `sys.appworld` and `sys.smartcard` required by AutoRoot v4.5) and blocks Amazon reinstall |
 | [scripts/install-apk.sh](scripts/install-apk.sh) | Headless CLI `.apk` installer using BB10's official collaborative `QNXInstallerService` (`on -u 810:10011` `pm install -r`), atomically registering `/data/data/<pkg>` in Android `PackageManager` and waiting for the async `/apps/<pkg>.*` Home Screen wrapper |
 | [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the clean Home Screen layout (putting AL Browser, installed APKs, and `term51` first, plus any extra installed user APKs on Page 1), adds a native 1-tap `settings://devmode` **Dev Mode** shortcut, and reboots cleanly |
-| [scripts/check-health.sh](scripts/check-health.sh) | Read-only pass/skip/warn verification (non-zero exit on warnings) of clock, AutoRoot v4.5 (or legacy v3 `getroot`), USB SSH, hardening, dead daemons, Amazon block, Android + native CAs, TLS 1.2 shim, optional AL Browser, optional `term51`, and optional F-Droid static Android 4.3 catalog |
+| [scripts/check-health.sh](scripts/check-health.sh) | Read-only pass/skip/warn verification (non-zero exit on warnings) of clock, AutoRoot v4.5, USB SSH, hardening, dead daemons, Amazon block, Android + native CAs, TLS 1.2 shim, optional AL Browser, optional `term51`, and optional F-Droid static Android 4.3 catalog |

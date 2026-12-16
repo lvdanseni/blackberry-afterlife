@@ -6,8 +6,8 @@
 # on disk (editing files inside /apps/sys.android breaks META-INF/MANIFEST.MF verification at boot):
 #   - /accounts/1000/appdata/sys.android.../data/apdata/misc/keychain/cacerts-added/
 #     (mounted at /data/misc/keychain/cacerts-added; read by Android TrustedCertificateStore)
-#   - /var/rootdata/cacerts/ (stock 204 + Mozilla certs, RAM-overlaid by btool for NDK/OpenSSL apps)
-#   - /var/rootdata/native-cacerts/ (stock /etc/openssl/certs + Mozilla certs, RAM-overlaid by btool
+#   - /var/rootdata/cacerts/ (stock 204 + Mozilla certs, RAM-overlaid by afterlife-v4-init for NDK/OpenSSL apps)
+#   - /var/rootdata/native-cacerts/ (stock /etc/openssl/certs + Mozilla certs, RAM-overlaid by afterlife-v4-init
 #     for native BB10 OpenSSL 1.0.2g apps such as Hub IMAP/SMTP/CalDAV and curl)
 set -eu
 

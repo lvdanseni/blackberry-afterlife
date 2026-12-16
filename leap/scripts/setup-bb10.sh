@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # One-command post-flash setup for a freshly rooted BlackBerry 10 phone
 # (Leap, Z30, Z10, Q10, Q5, Classic, Passport) over USB SSH (ssh bb10, 169.254.0.1):
-#   1. Hardens AutoRoot (v4.5 /var/addons/afterlife or v3 btool, USB-only key-only sshd)
+#   1. Hardens AutoRoot v4.5 (/var/addons/afterlife, USB-only key-only sshd)
 #   2. Syncs 2026 Mozilla CAs to Android 4.3 and native BB10 OpenSSL (/etc/openssl/certs)
 #   3. Builds & deploys the Android 4.3 TLS 1.2 + ECDHE-GCM + PKCS#7 JarUtils shim (RAM-only overlay)
 #   4. Debloats 16 officially dead cloud apps and blocks Amazon auto-reinstall

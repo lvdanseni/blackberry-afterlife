@@ -219,7 +219,7 @@ Download these public prerequisites into the git-ignored paths below:
 | Official `PlayBook_2.1.0.1917_R1315.signed` | `playbook/firmware/official/` | [Internet Archive (`playbook-root-downgrade-1.0`)](https://archive.org/details/playbook-root-downgrade-1.0) | MD5 `794ec09697a45379711cd82e01682a0c` |
 | Root image `PlayBook_2.1.0.1917_ROOT_V1.4.EXE` | `playbook/firmware/` | [Psyden57](https://github.com/Psyden57) via [Internet Archive (`PlayBook-ROOT-patch`)](https://archive.org/details/PlayBook-ROOT-patch) | MD5 `1897c3fa211bcef627c5afe65b72303a` |
 | `PlayBook-root-setup-V3.py`, `BerryShell-V2.py`, `QCL.py` | `playbook/third-party/psyden/` | [Internet Archive (`PlayBook-ROOT-patch`)](https://archive.org/details/PlayBook-ROOT-patch) | Loaded by helper scripts |
-| [`bb10mt`](https://github.com/bb10root/bb10mt) + `loaders.dat` | `leap/v4root/` | [`autoroot_v4.zip`](https://bb10.root.sx/blog/autoroot-back-to-the-roots) (`bb10mt` v0.6; or legacy `leap/v3root/`) | PlayBook ID already mapped |
+| [`bb10mt`](https://github.com/bb10root/bb10mt) + `loaders.dat` | `leap/v4root/` | [`autoroot_v4.zip`](https://bb10.root.sx/blog/autoroot-back-to-the-roots) (`bb10mt` v0.6) | PlayBook ID already mapped |
 | BlackBerry Native SDK 2.1.0 for Linux | `playbook/sdk/bbndk-2.1.0/` | [Internet Archive (`native-sdk-for-blackberry-tablet`)](https://archive.org/details/native-sdk-for-blackberry-tablet) | MD5 `933c13c934c6312a6ff45b09b790b870` |
 | [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | Toolchain `fe7c6fc8...dfabf`, libs `8e6f5c9d...ecf0` |
 | BB10 10.3.3 `sys.android` package | `playbook/analysis/bb10rt/bb10-apps/` | Extracted from your own BB10 10.3.3 firmware (see [../leap/README.md](../leap/README.md)) | Required to deploy Android 4.3 |
@@ -245,4 +245,4 @@ Build guides for each component:
 | `scripts/` | One-command setup and verification (`flash-playbook.sh`, `reroot-playbook.sh`, `setup-playbook.sh`, `check-health.sh`, `restore-layout.sh`, `tls-switch.sh`, `android-perms-fix.sh`, `pb_cgi.py`, `pb_install.py`, `pb_door.py`, `sync-time.sh` wrapper) |
 | `layout/` | Saved home-screen layout, 55-app baseline list, and 86x86 shortcut icons |
 | `notes/` | [engineering-notes.md](notes/engineering-notes.md) (consolidated pitfalls & technical fixes) and [rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) |
-| `analysis/` | Static ELF analysis scripts (`bb10rt/`), firmware diffs (`image-diff/`), and symbol lists |
+| `analysis/` | Unresolved BB10-vs-PlayBook symbol list (`bb10rt/unresolved.txt`) consumed by `android-runtime/build_shims.py` |
