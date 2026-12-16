@@ -101,7 +101,8 @@ pidin arg | grep -E "navigator|launcher-secure|SystemTray|adl -runtime"
 # Only removes the 9 stock default URLs and inserts our 4 defaults if missing;
 # any bookmarks the user added themselves are preserved. If the Browser has never
 # been opened yet after a fresh flash, initializes browser-v1.0.db with the exact schema.
-BROWSER_DATA="/accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0/data"
+BROWSER_APP="/accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0"
+BROWSER_DATA="$BROWSER_APP/data"
 TMPDB=$(mktemp /tmp/pb-browser-XXXXXX.db)
 rm -f "$TMPDB"
 if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "test -f $BROWSER_DATA/browser-v1.0.db"; then
@@ -152,10 +153,17 @@ for url, title in [
 con.commit()
 con.close()
 PY
-timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "mkdir -p $BROWSER_DATA"
+timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "mkdir -p $BROWSER_APP/data $BROWSER_APP/logs $BROWSER_APP/tmp"
 timeout 20 scp -O "${SSH_OPTS[@]}" "$TMPDB" "${HOST}:$BROWSER_DATA/browser-v1.0.db"
 rm -f "$TMPDB"
-timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "chown 100001000:10000 $BROWSER_DATA/browser-v1.0.db && chmod 644 $BROWSER_DATA/browser-v1.0.db"
+timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "
+chown 89:10000 $BROWSER_APP $BROWSER_APP/data $BROWSER_APP/logs $BROWSER_APP/tmp
+chmod 750 $BROWSER_APP
+chmod 2770 $BROWSER_APP/data
+chmod 770 $BROWSER_APP/logs $BROWSER_APP/tmp
+chown 100001000:10000 $BROWSER_DATA/browser-v1.0.db
+chmod 664 $BROWSER_DATA/browser-v1.0.db
+"
 
 # 8. Sync PlayBook clock and timezone to the host laptop.
 "$SCRIPT_DIR/sync-time.sh" "$HOST"

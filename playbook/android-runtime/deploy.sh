@@ -213,8 +213,8 @@ for apk in "${EXTRA_APKS[@]}"; do
     fi
     base="$(basename "$apk")"
     echo "  Installing $base..."
-    timeout 60 scp -O "${SSH_OPTS[@]}" "$apk" "$HOST:/var/tmp/$base"
-    timeout 90 ssh "${SSH_OPTS[@]}" "$HOST" "/var/bb10rt/a43 pm install -r '/var/tmp/$base' && rm -f '/var/tmp/$base'"
+    timeout 60 scp -O "${SSH_OPTS[@]}" "$apk" "$HOST:/var/bb10rt/data/local/tmp/$base"
+    timeout 90 ssh "${SSH_OPTS[@]}" "$HOST" "chmod 644 '/var/bb10rt/data/local/tmp/$base' && /var/bb10rt/a43 pm install -r '/data/local/tmp/$base' && rm -f '/var/bb10rt/data/local/tmp/$base'"
 done
 
 echo "=== 7. Configuring hide_backbar=1 (qnx_settings.db), screen_off_timeout, and VLC prefs ==="
