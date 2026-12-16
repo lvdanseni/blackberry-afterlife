@@ -608,12 +608,12 @@ static inline void neon_yuv8_to_bgra8(uint8x8_t y, uint8x8_t u, uint8x8_t v, uin
     int16x8_t g_off = vshrq_n_s16(vaddq_s16(vmulq_n_s16(u16, -22), vmulq_n_s16(v16, -46)), 6);
     int16x8_t b_off = vshrq_n_s16(vmulq_n_s16(u16, 113), 6);
 
-    uint8x8x4_t bgra;
-    bgra.val[0] = vqmovun_s16(vaddq_s16(y16, b_off));
-    bgra.val[1] = vqmovun_s16(vaddq_s16(y16, g_off));
-    bgra.val[2] = vqmovun_s16(vaddq_s16(y16, r_off));
-    bgra.val[3] = vdup_n_u8(255);
-    vst4_u8(dst, bgra);
+    uint8x8x4_t rgba;
+    rgba.val[0] = vqmovun_s16(vaddq_s16(y16, r_off));
+    rgba.val[1] = vqmovun_s16(vaddq_s16(y16, g_off));
+    rgba.val[2] = vqmovun_s16(vaddq_s16(y16, b_off));
+    rgba.val[3] = vdup_n_u8(255);
+    vst4_u8(dst, rgba);
 }
 
 static void copy_tiler_nv12_to_bgra_slice(
@@ -649,16 +649,16 @@ static void copy_tiler_nv12_to_bgra_slice(
                 int b_off = (454 * u) >> 8;
 
                 int y0 = (int)yp[x];
-                dp[0] = pb_clamp_u8(y0 + b_off);
+                dp[0] = pb_clamp_u8(y0 + r_off);
                 dp[1] = pb_clamp_u8(y0 + g_off);
-                dp[2] = pb_clamp_u8(y0 + r_off);
+                dp[2] = pb_clamp_u8(y0 + b_off);
                 dp[3] = 255;
 
                 if (x + 1 < outW) {
                     int y1 = (int)yp[x + 1];
-                    dp[4] = pb_clamp_u8(y1 + b_off);
+                    dp[4] = pb_clamp_u8(y1 + r_off);
                     dp[5] = pb_clamp_u8(y1 + g_off);
-                    dp[6] = pb_clamp_u8(y1 + r_off);
+                    dp[6] = pb_clamp_u8(y1 + b_off);
                     dp[7] = 255;
                 }
                 dp += 8;
@@ -685,16 +685,16 @@ static void copy_tiler_nv12_to_bgra_slice(
                 int b_off = (454 * u) >> 8;
 
                 int y0 = ((int)yp[sx] + (int)yp[sx + 1]) >> 1;
-                dp[0] = pb_clamp_u8(y0 + b_off);
+                dp[0] = pb_clamp_u8(y0 + r_off);
                 dp[1] = pb_clamp_u8(y0 + g_off);
-                dp[2] = pb_clamp_u8(y0 + r_off);
+                dp[2] = pb_clamp_u8(y0 + b_off);
                 dp[3] = 255;
 
                 if (x + 1 < outW) {
                     int y1 = ((int)yp[sx + 2] + (int)yp[sx + 3]) >> 1;
-                    dp[4] = pb_clamp_u8(y1 + b_off);
+                    dp[4] = pb_clamp_u8(y1 + r_off);
                     dp[5] = pb_clamp_u8(y1 + g_off);
-                    dp[6] = pb_clamp_u8(y1 + r_off);
+                    dp[6] = pb_clamp_u8(y1 + b_off);
                     dp[7] = 255;
                 }
                 dp += 8;

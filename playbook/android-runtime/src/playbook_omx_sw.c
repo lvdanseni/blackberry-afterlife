@@ -4,13 +4,14 @@
  *   - OMX.playbook.audio.decoder.opus (audio/opus via fixed-point ARMv7 libopus)
  *
  * Linked statically into libstagefrighthw.so alongside playbook_omx_dce.c.
- * VP9 supports both ByteBuffer/I420 and ANativeWindow/GraphicBuffer (BGRA8888
- * via dual-core ARM NEON vst4_u8, with automatic 2x half-scale for >720p).
+ * VP9 supports both ByteBuffer/I420 and ANativeWindow/GraphicBuffer (RGBA8888
+ * via ARM NEON vst4_u8, with automatic 2x half-scale for >720p).
  */
 
 #include <arm_neon.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <sched.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -378,12 +379,12 @@ static inline void sw_neon_yuv8_to_bgra8(uint8x8_t y, uint8x8_t u, uint8x8_t v, 
     int16x8_t g_off = vshrq_n_s16(vaddq_s16(vmulq_n_s16(u16, -22), vmulq_n_s16(v16, -46)), 6);
     int16x8_t b_off = vshrq_n_s16(vmulq_n_s16(u16, 113), 6);
 
-    uint8x8x4_t bgra;
-    bgra.val[0] = vqmovun_s16(vaddq_s16(y16, b_off));
-    bgra.val[1] = vqmovun_s16(vaddq_s16(y16, g_off));
-    bgra.val[2] = vqmovun_s16(vaddq_s16(y16, r_off));
-    bgra.val[3] = vdup_n_u8(255);
-    vst4_u8(dst, bgra);
+    uint8x8x4_t rgba;
+    rgba.val[0] = vqmovun_s16(vaddq_s16(y16, r_off));
+    rgba.val[1] = vqmovun_s16(vaddq_s16(y16, g_off));
+    rgba.val[2] = vqmovun_s16(vaddq_s16(y16, b_off));
+    rgba.val[3] = vdup_n_u8(255);
+    vst4_u8(dst, rgba);
 }
 
 static void sw_i420_to_bgra_slice(
@@ -421,15 +422,15 @@ static void sw_i420_to_bgra_slice(
                 int g_off = (-88 * u - 183 * v) >> 8;
                 int b_off = (454 * u) >> 8;
                 int y0 = (int)yp[x];
-                dp[0] = sw_clamp_u8(y0 + b_off);
+                dp[0] = sw_clamp_u8(y0 + r_off);
                 dp[1] = sw_clamp_u8(y0 + g_off);
-                dp[2] = sw_clamp_u8(y0 + r_off);
+                dp[2] = sw_clamp_u8(y0 + b_off);
                 dp[3] = 255;
                 if (x + 1 < outW) {
                     int y1 = (int)yp[x + 1];
-                    dp[4] = sw_clamp_u8(y1 + b_off);
+                    dp[4] = sw_clamp_u8(y1 + r_off);
                     dp[5] = sw_clamp_u8(y1 + g_off);
-                    dp[6] = sw_clamp_u8(y1 + r_off);
+                    dp[6] = sw_clamp_u8(y1 + b_off);
                     dp[7] = 255;
                 }
                 dp += 8;
@@ -456,15 +457,15 @@ static void sw_i420_to_bgra_slice(
                 int g_off = (-88 * u - 183 * v) >> 8;
                 int b_off = (454 * u) >> 8;
                 int y0 = ((int)yp[sx] + (int)yp[sx + 1]) >> 1;
-                dp[0] = sw_clamp_u8(y0 + b_off);
+                dp[0] = sw_clamp_u8(y0 + r_off);
                 dp[1] = sw_clamp_u8(y0 + g_off);
-                dp[2] = sw_clamp_u8(y0 + r_off);
+                dp[2] = sw_clamp_u8(y0 + b_off);
                 dp[3] = 255;
                 if (x + 1 < outW) {
                     int y1 = ((int)yp[sx + 2] + (int)yp[sx + 3]) >> 1;
-                    dp[4] = sw_clamp_u8(y1 + b_off);
+                    dp[4] = sw_clamp_u8(y1 + r_off);
                     dp[5] = sw_clamp_u8(y1 + g_off);
-                    dp[6] = sw_clamp_u8(y1 + r_off);
+                    dp[6] = sw_clamp_u8(y1 + b_off);
                     dp[7] = 255;
                 }
                 dp += 8;
@@ -710,6 +711,16 @@ static void vp9_deliver_image(PbVp9Dec *d, vpx_image_t *img, OMX_TICKS pts, OMX_
 
 static void *vp9_worker_main(void *arg) {
     PbVp9Dec *d = (PbVp9Dec *)arg;
+    /* Run SW VP9 decode 1 QNX priority below AudioFlinger/SurfaceFlinger so
+     * heavy 720p60 VP9 streams never starve audio output or UI input. */
+    {
+        int pol = 0;
+        struct sched_param sp;
+        if (pthread_getschedparam(pthread_self(), &pol, &sp) == 0 && sp.sched_priority > 2) {
+            sp.sched_priority -= 1;
+            pthread_setschedparam(pthread_self(), pol, &sp);
+        }
+    }
     pthread_mutex_lock(&d->lock);
 
     while (!d->stopping) {

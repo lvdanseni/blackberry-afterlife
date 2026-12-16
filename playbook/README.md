@@ -56,7 +56,7 @@ You have three working ways to browse the modern HTTPS web on the PlayBook:
 3. **Android 4.3 Browser:** Unlocked to **TLS 1.2 + ECDHE-GCM** with **236 2026 Mozilla root CAs** and a PowerVR SGX 540 WebView fence fix so pages render without stalling.
 
 ### 3. Hardware and software video/audio playback (VLC, SkyTube, ExoPlayer)
-Our clean-room OpenMAX decoder plugin (`libstagefrighthw.so`) exposes **5 Ducati IVA-HD hardware video decoders** (H.264, MPEG-4 ASP, H.263, MPEG-2, WMV3/VC-1) supporting both **ByteBuffer/I420** (VLC) and **`ANativeWindow` / `GraphicBuffer` Surface** output (ExoPlayer / YouTube / SkyTube via dual-core ARM NEON NV12-to-BGRA8888), plus **2 modern software OMX decoders** (**VP9** via NEON `libvpx` and **Opus** via fixed-point `libopus`, auto-built by `build_sw_codecs.py`). A `snd_pcm_plugin_params()` audio fallback also enables 44.1 kHz playback on PlayBook's 48 kHz-only `omap4abe-wm8994` DAC.
+Our clean-room OpenMAX decoder plugin (`libstagefrighthw.so`) exposes **5 Ducati IVA-HD hardware video decoders** (H.264, MPEG-4 ASP, H.263, MPEG-2, WMV3/VC-1) supporting both **ByteBuffer/I420** (VLC) and **`ANativeWindow` / `GraphicBuffer` Surface** output (ExoPlayer / YouTube / SkyTube via dual-core ARM NEON NV12-to-RGBA8888), plus **2 modern software OMX decoders** (**VP9** via NEON `libvpx` and **Opus** via fixed-point `libopus`, auto-built by `build_sw_codecs.py`). A `snd_pcm_plugin_params()` audio fallback also enables 44.1 kHz playback on PlayBook's 48 kHz-only `omap4abe-wm8994` DAC.
 
 Measured live on PlayBook hardware:
 
