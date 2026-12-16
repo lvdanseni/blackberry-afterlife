@@ -2,6 +2,19 @@
 # Start BB10 Android 4.3 runtime on a rooted PlayBook 2.1.0.1917.
 # Keeps /apps and /base untouched; uses RAM-only QNX pathspace symlinks.
 
+# Single-instance guard (on /var/tmp, NOT /tmp -> /dev/shmem which forbids mkdir)
+# so concurrent launches can never stomp /dev/socket/zygote or double-boot Android 4.3.
+LOCKDIR=/var/tmp/start-android43.lock
+if ! mkdir "$LOCKDIR" 2>/dev/null; then
+    if [ -f "$LOCKDIR/pid" ] && kill -0 "$(cat "$LOCKDIR/pid" 2>/dev/null)" 2>/dev/null; then
+        exit 0
+    fi
+    rm -rf "$LOCKDIR" 2>/dev/null || true
+    mkdir "$LOCKDIR" 2>/dev/null || exit 0
+fi
+echo $$ > "$LOCKDIR/pid"
+trap 'rm -rf "$LOCKDIR" 2>/dev/null || true' EXIT
+
 export LD_LIBRARY_PATH=/var/bb10rt/shims:/var/bb10rt/native/system/lib:/usr/lib/graphics/omap4430:/proc/boot:/lib:/usr/lib:/lib/dll
 export PATH=/proc/boot:/bin:/usr/bin:/sbin:/usr/sbin:/var/bb10rt/native/system/bin
 export GRAPHICS_ROOT=/usr/lib/graphics/omap4430
@@ -203,26 +216,50 @@ case "$PB_TZ" in
         fi
         ;;
 esac
-if [ -n "$AND_TZ" ]; then
-    /var/bb10rt/a43 /system/bin/setprop persist.sys.timezone "$AND_TZ" >/dev/null 2>&1
-    /var/bb10rt/a43 am broadcast -a android.intent.action.TIMEZONE_CHANGED --es time-zone "$AND_TZ" >/dev/null 2>&1
-fi
-# Leave BB10 background daemon mode so PPSBatteryStateMonitor flushes sticky ACTION_BATTERY_CHANGED
-/var/bb10rt/a43 am broadcast -a com.qnx.android.intent.action.AP_MODE --ez daemon false >/dev/null 2>&1
-
+# Wake display and open PBLauncher FIRST so no slow/hung broadcast receiver can ever
+# leave SurfaceFlinger asleep on a black screen. Never send keyevent 26 twice rapidly
+# (KEYCODE_POWER is a toggle and can put the screen back to sleep).
 if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q "mScreenOn=false"; then
-    /var/bb10rt/a43 input keyevent 26 >/dev/null 2>&1
+    /var/bb10rt/a43 input keyevent 26 >/dev/null 2>&1 || true
+    sleep 2
 fi
-# Route ACTION_VIEW_DOWNLOADS to clean-room PBLauncher DownloadsActivity instead of crashing DownloadProviderUi
-/var/bb10rt/a43 pm disable com.android.providers.downloads.ui >/dev/null 2>&1
+if [ -n "$AND_TZ" ]; then
+    /var/bb10rt/a43 /system/bin/setprop persist.sys.timezone "$AND_TZ" >/dev/null 2>&1 || true
+fi
 echo "95|OPENING ANDROID 4.3 HOME..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage
-/var/bb10rt/a43 am start -n com.local.pblauncher/.LauncherActivity >/dev/null 2>&1
+/var/bb10rt/a43 am start -n com.local.pblauncher/.LauncherActivity >/dev/null 2>&1 || true
 sleep 2
-# Trim boot-cached background Android apps to keep 1 GB PlayBook RAM free for the active app
-for bgpkg in com.android.gallery3d com.android.musicfx com.android.defcontainer com.android.keychain com.android.contacts com.android.providers.contacts com.android.providers.calendar com.android.deskclock com.svox.pico; do
-    /var/bb10rt/a43 am force-stop "$bgpkg" >/dev/null 2>&1
-done
+if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q "mScreenOn=false"; then
+    /var/bb10rt/a43 input keyevent 26 >/dev/null 2>&1 || true
+fi
 echo "100|READY" > /tmp/android43_stage
 echo "1" > /tmp/android43_ready
 chmod 666 /tmp/android43_stage /tmp/android43_ready
+
+# Run non-critical post-boot broadcasts/cleanup asynchronously with hard 15s caps so
+# a slow receiver (e.g. F-Droid BOOT_COMPLETED scan) can never block Android 4.3 startup.
+(
+    run_capped() {
+        "$@" >/dev/null 2>&1 &
+        _cpid=$!
+        _w=0
+        while [ "$_w" -lt 15 ]; do
+            kill -0 "$_cpid" 2>/dev/null || return 0
+            sleep 1
+            _w=$((_w + 1))
+        done
+        kill -9 "$_cpid" 2>/dev/null || true
+    }
+    if [ -n "$AND_TZ" ]; then
+        run_capped /var/bb10rt/a43 am broadcast -a android.intent.action.TIMEZONE_CHANGED --es time-zone "$AND_TZ"
+    fi
+    # Leave BB10 background daemon mode so PPSBatteryStateMonitor flushes sticky ACTION_BATTERY_CHANGED
+    run_capped /var/bb10rt/a43 am broadcast -a com.qnx.android.intent.action.AP_MODE --ez daemon false
+    # Route ACTION_VIEW_DOWNLOADS to clean-room PBLauncher DownloadsActivity instead of crashing DownloadProviderUi
+    run_capped /var/bb10rt/a43 pm disable com.android.providers.downloads.ui
+    # Trim boot-cached background Android apps to keep 1 GB PlayBook RAM free for the active app
+    for bgpkg in com.android.gallery3d com.android.musicfx com.android.defcontainer com.android.keychain com.android.contacts com.android.providers.contacts com.android.providers.calendar com.android.deskclock com.svox.pico; do
+        run_capped /var/bb10rt/a43 am force-stop "$bgpkg"
+    done
+) </dev/null >/dev/null 2>&1 &

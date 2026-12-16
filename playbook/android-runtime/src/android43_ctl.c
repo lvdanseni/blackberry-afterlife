@@ -194,6 +194,13 @@ int main(void) {
             unlink(CMD_FILE);
 
             if (strncmp(line, "launch ", 7) == 0 && is_safe_component(line + 7)) {
+                char *wake_argv[] = {
+                    "/bin/sh", "-c",
+                    "if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q 'mScreenOn=false'; then "
+                    "/var/bb10rt/a43 input keyevent 26 >/dev/null 2>&1; fi",
+                    NULL
+                };
+                run_cmd_wait("/bin/sh", wake_argv);
                 char *argv[] = {"/var/bb10rt/a43", "am", "start", "-n", line + 7, NULL};
                 run_cmd_wait("/var/bb10rt/a43", argv);
             } else if (strncmp(line, "key ", 4) == 0 && is_safe_digits(line + 4)) {

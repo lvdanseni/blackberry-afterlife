@@ -224,7 +224,7 @@ static void render_host_frame(screen_context_t ctx, screen_window_t win,
             snprintf(pbuf, sizeof(pbuf), "%d%%", pct);
             draw_text_centered(ptr, stride, 0, 348, WIN_W, 24, 2, pbuf, 0x8A, 0xA4, 0xC4);
         } else {
-            draw_text_centered(ptr, stride, 0, 258, WIN_W, 30, 2, "RUNTIME READY", 0xF0, 0x8A, 0x24);
+            draw_text_centered(ptr, stride, 0, 258, WIN_W, 30, 2, "LOADING APPS...", 0xF0, 0x8A, 0x24);
             draw_text_centered(ptr, stride, 0, 304, WIN_W, 30, 2, "SWIPE DOWN FROM TOP BEZEL FOR CONTROLS", 0x8A, 0xA4, 0xC4);
         }
     } else {
@@ -351,7 +351,7 @@ int main(void) {
             }
             anim_tick++;
 
-            if (access(READY_FILE, F_OK) == 0 || (anim_tick >= 600 && child_win != NULL)) {
+            if ((access(READY_FILE, F_OK) == 0 || anim_tick >= 600) && child_win != NULL) {
                 booting = 0;
                 disp_pct = 100;
                 menu_open = 0;
@@ -396,7 +396,15 @@ int main(void) {
             } else if (type == SCREEN_EVENT_CLOSE) {
                 screen_window_t child = NULL;
                 screen_get_event_property_pv(sev, SCREEN_PROPERTY_WINDOW, (void **)&child);
-                if (child && child == child_win) child_win = NULL;
+                if (child && child == child_win) {
+                    child_win = NULL;
+                    booting = 1;
+                    menu_open = 0;
+                    disp_pct = 10;
+                    anim_tick = 0;
+                    read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg));
+                    render_host_frame(ctx, win, 0, 1, disp_pct, anim_tick, stage_msg);
+                }
             } else if (type == SCREEN_EVENT_MTOUCH_RELEASE && menu_open) {
                 int pos[2] = {0, 0};
                 screen_get_event_property_iv(sev, SCREEN_PROPERTY_SOURCE_POSITION, pos);

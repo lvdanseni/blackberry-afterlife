@@ -16,6 +16,7 @@ if [ -n "$PIDS" ]; then
     kill -9 $PIDS 2>/dev/null
 fi
 
+rm -rf /var/tmp/start-android43.lock
 rm -f /tmp/android43_cmd /tmp/android43_cmd.tmp /tmp/android43_stop /tmp/android43_kb /tmp/android43_stage /tmp/android43_ready /tmp/android_core_started_by_player /pps/services/android/status
 /bin/ln -sPf /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/system /system
 /bin/ln -sPf /accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data /data

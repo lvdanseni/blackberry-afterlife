@@ -452,6 +452,9 @@ public class LauncherActivity extends Activity {
 
         Comparator<AppEntry> byLabel = new Comparator<AppEntry>() {
             public int compare(AppEntry a, AppEntry b) {
+                boolean aLast = "org.fdroid.fdroid".equals(a.pkg);
+                boolean bLast = "org.fdroid.fdroid".equals(b.pkg);
+                if (aLast != bLast) return aLast ? 1 : -1;
                 return a.label.compareToIgnoreCase(b.label);
             }
         };
