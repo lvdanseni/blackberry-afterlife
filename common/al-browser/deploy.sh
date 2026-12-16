@@ -20,6 +20,7 @@ if [ ! -f "$OUT/bin/al-browser" ] || [ ! -f "$OUT/al-browser-bb10.bar" ]; then
 fi
 
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+[ -n "${BB10_SSH_CONTROL_PATH:-}" ] && SSH_OPTS+=(-o "ControlPath=${BB10_SSH_CONTROL_PATH}")
 
 echo "=== Detecting target platform on $HOST ==="
 PLATFORM=$(timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" \
@@ -121,7 +122,7 @@ cat "$BAR_FILE" | timeout 60 ssh "${SSH_OPTS[@]}" "$HOST" '
 set -e
 cat > /var/tmp/al-browser.bar
 if [ -d /base/usr/share/zoneinfo ]; then
-    __upd << "EOF"
+    on -u upd /bin/sh << "EOF"
 JOB=/pps/system/installer/upd/current/job.albrowser
 rm -f "$JOB"
 print "action::install\npackage_location::/var/tmp/al-browser.bar\nextras::source::developer\n" > "$JOB"
@@ -134,7 +135,7 @@ EOF
     if ! pidin -F "%a %A" 2>/dev/null | awk "/\\/sud\\.py/ && !/awk/" | grep -q .; then
         cd / && on -d /base/usr/sbin/sud.sh </dev/null >/dev/null 2>&1
     fi
-    __upd << "EOF"
+    on -u upd /bin/sh << "EOF"
 JOB=/pps/system/installer/upd/current/job.albrowser
 i=0
 while [ "$i" -lt 30 ]; do

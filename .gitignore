@@ -8,6 +8,7 @@ id_rsa*
 # Firmware, toolkits and downloaded apps (big, and not ours to redistribute)
 leap/firmware/
 leap/v3root/
+leap/v4root/
 leap/apks/
 leap/out/
 playbook/firmware/

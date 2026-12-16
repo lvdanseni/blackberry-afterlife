@@ -13,6 +13,7 @@ if [ "${2:-}" = "--dry-run" ] || [ "${1:-}" = "--dry-run" ]; then
 fi
 
 SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
+[ -n "${BB10_SSH_CONTROL_PATH:-}" ] && SSH_OPTS="$SSH_OPTS -o ControlPath=${BB10_SSH_CONTROL_PATH}"
 
 timeout 240 ssh $SSH_OPTS "$HOST" "DRY_RUN=$DRY_RUN sh -s" << 'REMOTE'
 set -e
@@ -39,6 +40,10 @@ sys.deviceswitch
 sys.places.cards
 sys.bug_reporter_3
 sys.pim.provider.traveler
+sys.weather
+sys.help
+sys.howto
+sys.setupbuffet
 "
 
 removed=0
@@ -73,13 +78,13 @@ for pkg in $DEAD_APPS; do
     fi
 
     echo "Uninstalling $pkg ($pkg_id)..."
-    __upd << EOF
+    on -u upd /bin/sh << EOF
 JOB=/pps/system/installer/upd/current/job.${pkg_id}
 rm -f "\$JOB"
 print "action::update_app_metadata\npackage_id::${pkg_id}\nmetadata:json:{\"permanent\":\"\"}\n" > "\$JOB"
 EOF
     ensure_sud
-    out=$(__upd << EOF
+    out=$(on -u upd /bin/sh << EOF
 JOB=/pps/system/installer/upd/current/job.${pkg_id}
 i=0
 while [ "\$i" -lt 20 ]; do

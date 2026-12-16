@@ -16,6 +16,7 @@ BUNDLE="${2:-/etc/ssl/certs/ca-certificates.crt}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SYNC_PY="${HERE}/../../common/scripts/sync_cacerts.py"
 SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
+[ -n "${BB10_SSH_CONTROL_PATH:-}" ] && SSH_OPTS="$SSH_OPTS -o ControlPath=${BB10_SSH_CONTROL_PATH}"
 
 if [ ! -f "$SYNC_PY" ]; then
     echo "ERROR: sync_cacerts.py not found at $SYNC_PY" >&2

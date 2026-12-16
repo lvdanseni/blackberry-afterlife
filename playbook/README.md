@@ -84,6 +84,10 @@ We do not host or link directly to third-party APK binaries. Obtain open-source 
 | **Chroma Doze** | [ChromaDoze](https://github.com/pmarks-net/chromadoze) (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Bedside white-noise generator over PlayBook's stereo speakers with low RAM use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
 | **KOReader** | [KOReader](https://github.com/koreader/koreader) (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) targeting Android 4.3 | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
 | **Open Camera** | [Open Camera](https://sourceforge.net/projects/opencamera/) (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Manual exposure/ISO/focus camera app; full-width landscape viewfinder on PlayBook | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
+| **F-Droid** | [F-Droid](https://f-droid.org/en/docs/Running_on_old_Android_versions/) (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid client for Android 4.0-5.0 (API 14-21); on-device open-source app store | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
+| **Markers** | [Markers](https://f-droid.org/packages/org.dsandler.apps.markers/) (Apache-2.0) | `1.2.3` / `56` | Lightweight pressure-sensitive finger-painting canvas | `536e941e0bbf6b9b121d661aa6ba315c35b24fa85c86f17b0b393ea4babed2c9` |
+| **Pocket Paint** | [Catrobat Paintroid](https://f-droid.org/packages/org.catrobat.paintroid/) (AGPL-3.0) | `2.4.1` / `30` | Full-featured drawing and image editor (layers, shapes, fill, undo) | `c9a31151b65da3f5828bab03075c6789fb57df736467d7b7bb5593214682fdda` |
+| **Coloring Book** | [Quelltext Coloring](https://f-droid.org/packages/eu.quelltext.coloring/) (GPL-3.0) | `1.1.8` / `8` | Modernized 299-image coloring book with save/load, fullscreen, and gallery | `eceefa667886e80b29c62b25a911f7d0f79c4bf1876b31af0b2d070398010e20` |
 
 ---
 

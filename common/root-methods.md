@@ -6,9 +6,12 @@ On comparing root methods between PlayBook and Leap, it isn't about which OS is 
 
 Both devices have two kinds of storage: system partitions, which are signed by BlackBerry and you can't change, and a user partition (apps, settings), which you can. Both root kits only change the user partition. What differs is what the OS does with it at boot.
 
-## Leap (BB10): a boot hook
+## Leap (BB10): persistent root (AutoRoot v3 -> v4.5)
 
-BB10 added a boot-time startup list, `/var/etc/autostart.conf`, and it lives on the user partition. AutoRoot writes one line there pointing at its root installer, so the root helper starts on every boot with nothing plugged in. `autostart.conf` is a legitimate feature of the newer OS; AutoRoot just turns it into a permanent way back in.
+BB10 supports persistent user-partition root without modifying signed `/base`:
+
+- **AutoRoot v3 (legacy):** Used `/var/etc/autostart.conf` and a `/var/pps/.../upd/current/getroot.*` queue job to hijack Android's `start-android-core.sh`, call `switchzone`, and run shell `btool`.
+- **AutoRoot v4.5 (recommended, mount-based root):** Uses BB10's `app/native/lib` unlisted shared-library loading (`sys.appworld/.../libslog2.so.1`) plus PathTrust symlink inheritance (`libscs.so.1`) to mount an RCFS overlay over `/base/bin/mount`, immediately restoring `/base/bin/mount -> /proc/boot/mount` and running C-based root setup (`libscs.so.1` + `/var/addons/*/init/`). This completely removes the Android Runtime and `/var/pps` installer queue from the root boot path, and requires keeping `sys.appworld` and `sys.smartcard` installed.
 
 ## PlayBook (Tablet OS 2.1): no boot hook, so break in live
 
@@ -83,3 +86,6 @@ On 2026-12-13, we completed a 100% read-only audit of all three previously open 
      - `block drop out on lo0 proto tcp from any to any port = 4455`
    - In addition, `/base/scripts/dtm-up.sh` only starts `bozohttpd` serving `/base/opt/www/scgi` (`appInstaller.cgi`) and `/base/opt/www/cgi` (`RLogging.cgi`) when USB networking (`rndis0` or `ecm0`) comes up (`-i 169.254.0.1`). Over Wi-Fi (`*.443`), `inetd` only serves `/base/opt/www/scgi-dev/login.cgi` (not `appInstaller.cgi`), and any self-connection from the PlayBook to its own IP traverses `lo0` and hits the `pf` drop rule.
    - **Practical alternative (laptop-free, still USB-tethered):** Because `pf.conf` only blocks `lo0` and `dtm-up.sh` serves `appInstaller.cgi` on `ecm0` (`169.254.0.1`), the PlayBook cannot re-root itself from its own browser, but a pocket USB host (such as an Android phone with USB OTG + Termux, or a Raspberry Pi Zero) can run `PlayBook-root-setup-V3.py` over `ecm0` without needing a laptop.
+4. **RIM second-stage loader `BOOTCTR_FCTRY` RPMB factory/CRC path (PARKED due to permanent-brick risk):**
+   - Research in [`bb10root/playbook-linux`](https://github.com/bb10root/playbook-linux) (`docs/project/SAFETY.md`, `docs/project/FACTORY-PATH.md`, `docs/parked/IFS-REBUILD.md`) proved that arming a 4-byte eMMC **RPMB** record (`BOOTCTR_FCTRY`, values `1..0x32`) switches RIM's second-stage loader from ECDSA verification to CRC-32 verification for `os_type=6` region-0 images, enabling both an untethered modified PlayBook 2.1.0.1917 IFS (`rfs_validator` shim + `/accounts/devuser/startup.sh`) and native Linux 7.3.3.
+   - **Why Afterlife intentionally parks this path:** Every factory boot decrements `BOOTCTR_FCTRY`. If the counter ever hits `0` (for example from a broken top-up script or low-battery brownout loop) or receives a malformed/truncated write, the PlayBook halts permanently (`BootModeCount expended`) and **pre-OS reflash cannot recover it** (the only known recovery is desoldering the eMMC chip to rewrite RPMB externally). While armed, stock `os_type=4` images also refuse to boot until RPMB is cleaned from a booted OS and region 0 is un-resealed. Because Afterlife will not introduce unrecoverable brick hazards on working hardware, we keep Psyden's tethered `ROOT V1.4` path (zero RPMB/NVRAM writes, 100% recoverable via stock autoloader).

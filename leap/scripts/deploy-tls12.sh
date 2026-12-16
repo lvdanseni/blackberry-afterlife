@@ -7,16 +7,24 @@
 #   - restarts the Android runtime and verifies zygote and system_server map the shim
 set -eu
 
-HOST="${1:-bb10}"
+HOST="bb10"
+NO_RESTART=0
+for arg in "$@"; do
+    case "$arg" in
+        --no-restart) NO_RESTART=1 ;;
+        *) HOST="$arg" ;;
+    esac
+done
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT_SO="${HERE}/../out/libtls12_unlock.so"
 SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
+[ -n "${BB10_SSH_CONTROL_PATH:-}" ] && SSH_OPTS="$SSH_OPTS -o ControlPath=${BB10_SSH_CONTROL_PATH}"
 
 python3 "${HERE}/build-tls12.py"
 
 timeout 20 scp -O $SSH_OPTS "$OUT_SO" "${HOST}:/var/rootdata/libtls12_unlock.so.new"
 
-timeout 90 ssh $SSH_OPTS "$HOST" '
+timeout 90 ssh $SSH_OPTS "$HOST" "NO_RESTART=$NO_RESTART sh -s" << 'REMOTE_TLS'
 set -e
 APP=/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns
 RD=/var/rootdata
@@ -47,14 +55,14 @@ if [ ! -L "$STOCK_INIT" ]; then
     if [ ! -f "$RD/orig-backup/init.cfg" ]; then
         cp -p "$STOCK_INIT" "$RD/orig-backup/init.cfg"
     fi
-    awk '\''
+    awk '
         /^service zygote / { in_z=1 }
         in_z && /^$/ {
             print "    setenv LD_PRELOAD /var/rootdata/libtls12_unlock.so"
             in_z=0
         }
         { print }
-    '\'' "$STOCK_INIT" > "${OVERLAY_INIT}.tmp" && mv "${OVERLAY_INIT}.tmp" "$OVERLAY_INIT"
+    ' "$STOCK_INIT" > "${OVERLAY_INIT}.tmp" && mv "${OVERLAY_INIT}.tmp" "$OVERLAY_INIT"
     chown 89:10011 "$OVERLAY_INIT"
     chmod 644 "$OVERLAY_INIT"
     CHANGED=1
@@ -63,7 +71,9 @@ fi
 ln -sPf "$OVERLAY_INIT" "$STOCK_INIT"
 
 zpid=$(pidin -F "%a %A" | awk "/zygote/ && !/awk/ {print \$1; exit}")
-if [ "$CHANGED" -eq 0 ] && [ -n "$zpid" ] && pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so"; then
+if [ "$NO_RESTART" -eq 1 ]; then
+    echo "Skipping Android restart (--no-restart); shim will load on next Android start or reboot."
+elif [ "$CHANGED" -eq 0 ] && [ -n "$zpid" ] && pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so"; then
     echo "libtls12_unlock.so unchanged and already loaded in zygote ($zpid); skipping Android restart."
 else
     echo "Restarting Android runtime..."
@@ -94,8 +104,10 @@ fi
 
 zpid=$(pidin -F "%a %A" | awk "/zygote/ && !/awk/ {print \$1; exit}")
 spid=$(pidin -F "%a %A" | awk "/system_server/ && !/awk/ {print \$1; exit}")
-echo "zygote ($zpid):"
-pidin -p "$zpid" mem | grep tls12
-echo "system_server ($spid):"
-pidin -p "$spid" mem | grep tls12
-'
+if [ "$NO_RESTART" -eq 0 ]; then
+    echo "zygote ($zpid):"
+    pidin -p "$zpid" mem | grep tls12
+    echo "system_server ($spid):"
+    pidin -p "$spid" mem | grep tls12
+fi
+REMOTE_TLS

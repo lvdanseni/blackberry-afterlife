@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # One-command post-flash setup for a freshly rooted BlackBerry 10 phone
 # (Leap, Z30, Z10, Q10, Q5, Classic, Passport) over USB SSH (ssh bb10, 169.254.0.1):
-#   1. Hardens AutoRoot v3 (self-detaching btool, USB-only key-only sshd, dead-daemon cleanup)
+#   1. Hardens AutoRoot (v4.5 /var/addons/afterlife or v3 btool, USB-only key-only sshd)
 #   2. Syncs 2026 Mozilla CAs to Android 4.3 and native BB10 OpenSSL (/etc/openssl/certs)
-#   3. Builds & deploys the Android 4.3 TLS 1.2 + ECDHE-GCM shim (RAM-only overlay)
-#   4. Debloats 12 officially dead cloud apps and blocks Amazon auto-reinstall
-#   5. Syncs clock and IANA timezone from Linux
-#   6. Optional: deploys AL Browser (--with-al-browser), installs APKs, seeds first-run
-#      Android prefs (compat tips + VLC onboarding), applies Home Screen layout (--apply-layout),
-#      and runs the health check
+#   3. Builds & deploys the Android 4.3 TLS 1.2 + ECDHE-GCM + PKCS#7 JarUtils shim (RAM-only overlay)
+#   4. Debloats 16 officially dead cloud apps and blocks Amazon auto-reinstall
+#   5. Syncs clock, IANA timezone, and default Do Not Disturb (mode::alertsoff) from Linux
+#   6. Optional: deploys AL Browser (--with-al-browser), installs term51 (--with-term51) & APKs,
+#      seeds first-run Android prefs (compat tips + VLC onboarding), applies Home Screen layout
+#      (--apply-layout), and runs the health check
+#   Reuses a single SSH ControlMaster socket across all steps to avoid repeated RSA handshakes.
 #
 # Usage:
 #   leap/scripts/setup-bb10.sh [options] [ssh-host] [app1.apk app2.apk ...]
@@ -17,6 +18,7 @@
 #   --wait [SECONDS]    Wait up to SECONDS (default 300) for SSH to come up after flash
 #   --reset-known-host  Clear stale post-flash host key entry before connecting over SSH
 #   --with-al-browser   Also build/deploy AL Browser (common/al-browser/deploy.sh)
+#   --with-term51       Also install term51 (leap/apks/io.github.xiazy.term51.bar) and remove Term49
 #   --reinstall-apks    Pass --reinstall to install-apk.sh when an APK is already installed
 #   --apply-layout      Apply leap/layout/core.personal at the end (triggers clean reboot)
 #   --skip-debloat      Keep dead BlackBerry/Amazon apps
@@ -34,6 +36,7 @@ HOST_SET=0
 WAIT_SECS=0
 RESET_KNOWN_HOST=0
 WITH_AL_BROWSER=0
+WITH_TERM51=0
 REINSTALL_APKS=0
 APPLY_LAYOUT=0
 SKIP_DEBLOAT=0
@@ -42,7 +45,7 @@ SKIP_HEALTH=0
 APKS=()
 
 usage() {
-    sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 while [ $# -gt 0 ]; do
@@ -62,6 +65,10 @@ while [ $# -gt 0 ]; do
             ;;
         --with-al-browser)
             WITH_AL_BROWSER=1
+            shift
+            ;;
+        --with-term51)
+            WITH_TERM51=1
             shift
             ;;
         --reinstall-apks)
@@ -157,21 +164,41 @@ else
 fi
 timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'echo "Connected: $(pidin info | sed -n 2p)"'
 
+# Open one reusable SSH ControlMaster socket for all subsequent steps & helper scripts
+CTRL_DIR="$(mktemp -d)"
+CTRL_SOCK="$CTRL_DIR/mux"
+STAGE=""
+cleanup_all() {
+    [ -S "$CTRL_SOCK" ] && ssh -S "$CTRL_SOCK" -O exit "$HOST" >/dev/null 2>&1 || true
+    rm -rf "$CTRL_DIR"
+    [ -n "$STAGE" ] && rm -rf "$STAGE"
+}
+trap cleanup_all EXIT
+if timeout 15 ssh "${SSH_OPTS[@]}" -fNM -S "$CTRL_SOCK" "$HOST" 2>/dev/null; then
+    export BB10_SSH_CONTROL_PATH="$CTRL_SOCK"
+    SSH_OPTS+=(-o "ControlPath=$CTRL_SOCK")
+    echo "SSH ControlMaster active (reusing single USB connection across steps)."
+fi
+
 echo ""
-echo "=== 1. Hardening AutoRoot v3 (btool, install.sh, USB-only sshd) ==="
-"$SCRIPT_DIR/deploy-hardening.sh" "$HOST" --skip-health
+echo "=== 1. Hardening AutoRoot (USB-only sshd, boot addon) ==="
+"$SCRIPT_DIR/deploy-hardening.sh" "$HOST" --skip-health --no-restart
 
 echo ""
 echo "=== 2. Syncing 2026 Mozilla CAs (Android 4.3 + native BB10 OpenSSL) ==="
 "$SCRIPT_DIR/sync-cacerts.sh" "$HOST"
 
 echo ""
-echo "=== 3. Deploying Android 4.3 TLS 1.2 + ECDHE-GCM shim ==="
-"$SCRIPT_DIR/deploy-tls12.sh" "$HOST"
+echo "=== 3. Deploying Android 4.3 TLS 1.2 + ECDHE-GCM + PKCS#7 JarUtils shim ==="
+if [ "$APPLY_LAYOUT" -eq 1 ] && [ "$SKIP_HEALTH" -eq 1 ]; then
+    "$SCRIPT_DIR/deploy-tls12.sh" "$HOST" --no-restart
+else
+    "$SCRIPT_DIR/deploy-tls12.sh" "$HOST"
+fi
 
 if [ "$SKIP_DEBLOAT" -eq 0 ]; then
     echo ""
-    echo "=== 4. Removing 12 dead cloud apps and blocking Amazon reinstall ==="
+    echo "=== 4. Removing dead cloud apps and blocking Amazon reinstall ==="
     "$SCRIPT_DIR/debloat-dead-apps.sh" "$HOST"
 else
     echo ""
@@ -179,13 +206,106 @@ else
 fi
 
 echo ""
-echo "=== 5. Syncing clock and timezone ==="
+echo "=== 5. Syncing clock, timezone, and default Do Not Disturb ==="
 "$REPO_ROOT/common/scripts/sync-time.sh" "$HOST"
+timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" '
+if [ ! -e /var/rootdata/.dnd_applied ] && [ -e /pps/services/notify/settings/global ]; then
+    print "mode::alertsoff\nmodeid::alertsoff" >> /pps/services/notify/settings/global 2>/dev/null || true
+    cat /pps/.flush >/dev/null 2>&1 || true
+    touch /var/rootdata/.dnd_applied 2>/dev/null || true
+    chmod 644 /var/rootdata/.dnd_applied 2>/dev/null || true
+    echo "Set default Do Not Disturb (mode::alertsoff)."
+fi
+'
 
 if [ "$WITH_AL_BROWSER" -eq 1 ]; then
     echo ""
     echo "=== 6. Deploying AL Browser ==="
     "$REPO_ROOT/common/al-browser/deploy.sh" "$HOST"
+fi
+
+if [ "$WITH_TERM51" -eq 1 ]; then
+    echo ""
+    echo "=== 6b. Installing term51 and removing Term49 ==="
+    TERM51_BAR="$LEAP_ROOT/apks/io.github.xiazy.term51.bar"
+    if [ ! -f "$TERM51_BAR" ]; then
+        echo "ERROR: term51 BAR not found at $TERM51_BAR" >&2
+        exit 1
+    fi
+    cat "$TERM51_BAR" | timeout 90 ssh "${SSH_OPTS[@]}" "$HOST" '
+set -e
+cat > /var/tmp/term51.bar
+on -u upd /bin/sh << "EOF"
+JOB=/pps/system/installer/upd/current/job.term51
+rm -f "$JOB"
+print "action::install\npackage_location::/var/tmp/term51.bar\nextras::source::developer\n" > "$JOB"
+EOF
+_w=0
+while [ "$_w" -lt 3 ]; do
+    pidin -F "%a %A" 2>/dev/null | awk "/\\/sud\\.py/ && !/awk/" | grep -q . && break
+    sleep 1; _w=$((_w + 1))
+done
+if ! pidin -F "%a %A" 2>/dev/null | awk "/\\/sud\\.py/ && !/awk/" | grep -q .; then
+    cd / && on -d /base/usr/sbin/sud.sh </dev/null >/dev/null 2>&1
+fi
+on -u upd /bin/sh << "EOF"
+JOB=/pps/system/installer/upd/current/job.term51
+i=0
+while [ "$i" -lt 45 ]; do
+    grep -q "^result::" "$JOB" 2>/dev/null && break
+    sleep 1; i=$((i+1))
+done
+grep -E "^(result|actual_dname)::" "$JOB" 2>/dev/null || true
+rm -f "$JOB"
+EOF
+rm -f /var/tmp/term51.bar
+FOUND=0
+for f in /apps/io.github.xiazy.term51.*/native/term51 \
+         /apps/io.github.xiazy.term51.*/native/busybox/busybox \
+         /apps/io.github.xiazy.term51.*/native/dropbear/dropbearmulti; do
+    if [ -f "$f" ]; then
+        chmod 755 "$f"
+        [ -x /proc/boot/pathtrust ] && /proc/boot/pathtrust !"$f" 2>/dev/null || true
+        FOUND=1
+    fi
+done
+if [ "$FOUND" -ne 1 ]; then
+    echo "ERROR: term51 BAR did not install" >&2
+    exit 1
+fi
+# Uninstall Term49 if installed and mark it skipped for future boots
+touch /var/rootdata/term49.installed && chmod 644 /var/rootdata/term49.installed
+T49=$(ls -d /apps/com.example.Term49.* 2>/dev/null | sed -n "1p")
+if [ -n "$T49" ]; then
+    T49_ID=$(awk -F": " "/^Package-Id:/ {gsub(/\r/, \"\", \$2); print \$2; exit}" "$T49/META-INF/MANIFEST.MF")
+    if [ -n "$T49_ID" ]; then
+        on -u upd /bin/sh << EOF
+JOB=/pps/system/installer/upd/current/job.uninst_term49
+rm -f "\$JOB"
+print "action::uninstall\npackage_id::${T49_ID}\n" > "\$JOB"
+EOF
+        _w=0
+        while [ "$_w" -lt 3 ]; do
+            pidin -F "%a %A" 2>/dev/null | awk "/\\/sud\\.py/ && !/awk/" | grep -q . && break
+            sleep 1; _w=$((_w + 1))
+        done
+        if ! pidin -F "%a %A" 2>/dev/null | awk "/\\/sud\\.py/ && !/awk/" | grep -q .; then
+            cd / && on -d /base/usr/sbin/sud.sh </dev/null >/dev/null 2>&1
+        fi
+        on -u upd /bin/sh << "EOF"
+JOB=/pps/system/installer/upd/current/job.uninst_term49
+i=0
+while [ "$i" -lt 30 ]; do
+    grep -q "^result::" "$JOB" 2>/dev/null && break
+    sleep 1; i=$((i+1))
+done
+grep -E "^result::" "$JOB" 2>/dev/null || true
+rm -f "$JOB"
+EOF
+        echo "Removed Term49 ($T49_ID)."
+    fi
+fi
+'
 fi
 
 if [ "${#APKS[@]}" -gt 0 ]; then
@@ -200,7 +320,6 @@ if [ "$SKIP_PREFS" -eq 0 ]; then
     echo ""
     echo "=== 8. Seeding non-intrusive Android first-run prefs (compat tips + VLC onboarding) ==="
     STAGE="$(mktemp -d)"
-    trap 'rm -rf "$STAGE"' EXIT
     QNX_DB_REMOTE="/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/data/com.android.systemui/databases/qnx_settings.db"
     if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "test -f '$QNX_DB_REMOTE'"; then
         timeout 15 scp -O "${SSH_OPTS[@]}" "${HOST}:${QNX_DB_REMOTE}" "$STAGE/qnx_settings.db"
@@ -216,6 +335,7 @@ if {"application", "compat_tip_displayed", "onm_warning_displayed"}.issubset(col
         "net.sourceforge.opencamera",
         "net.pmarks.chromadoze",
         "org.mozilla.fennec_fdroid",
+        "org.fdroid.fdroid",
     ]:
         row = con.execute("SELECT hide_backbar FROM app_settings WHERE application=?", (pkg,)).fetchone()
         if row is not None:

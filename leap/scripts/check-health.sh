@@ -5,8 +5,10 @@
 set -eu
 
 HOST="${1:-bb10}"
+SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2"
+[ -n "${BB10_SSH_CONTROL_PATH:-}" ] && SSH_OPTS="$SSH_OPTS -o ControlPath=${BB10_SSH_CONTROL_PATH}"
 
-timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "$HOST" '
+timeout 30 ssh $SSH_OPTS "$HOST" '
 WARNS=0
 ok()   { echo "  [OK]   $1"; }
 skip() { echo "  [SKIP] $1"; }
@@ -25,20 +27,44 @@ fi
 /base/bin/boot_region -p 2>/dev/null | grep -E "requested_region|actual_region|boot_count" || true
 
 echo "=== ROOT PERSISTENCE & ANDROID MANIFEST SAFETY ==="
-if mount | grep -q "getroot"; then
-    ok "sys.data.getroot mounted"
+if [ -f /apps/sys.smartcard.gYABgNk7IIG4IwwaZJBWMOiRy6E/public/lib/libscs.so.1 ]; then
+    ok "AutoRoot v4.5 mount-based engine (libscs.so.1) present"
+    if [ -f /apps/sys.appworld.gYABgNSvaLtte_snIx7wjRsOcyM/native/lib/libslog2.so.1 ]; then
+        ok "AutoRoot v4.5 sys.appworld loader (libslog2.so.1) present"
+    else
+        warn "sys.appworld libslog2.so.1 missing (required for v4.5 root boot)"
+    fi
+    if [ -f /var/android/recovery/META-INF/MANIFEST.MF ] && [ -f /var/android/rt/META-INF/MANIFEST.MF ]; then
+        ok "v4.5 recovery + rt mount packages staged"
+    else
+        warn "v4.5 /var/android/{recovery,rt} packages missing"
+    fi
+    if [ -f /tmp/root.done ]; then
+        ok "v4.5 boot root completed (/tmp/root.done present)"
+    else
+        warn "/tmp/root.done missing"
+    fi
+    if [ -x /var/addons/afterlife/init/start.sh ]; then
+        ok "Afterlife v4.5 boot addon (/var/addons/afterlife/init/start.sh) present"
+    else
+        warn "Afterlife v4.5 boot addon missing (run leap/scripts/deploy-hardening.sh)"
+    fi
 else
-    warn "getroot NOT mounted"
-fi
-if [ -f /var/android/getroot/META-INF/MANIFEST.MF ]; then
-    ok "/var/android/getroot staged"
-else
-    warn "/var/android/getroot/META-INF/MANIFEST.MF missing"
-fi
-if ls /var/pps/system@*/installer@*/upd@*/current@*/getroot.*@88.88.777 >/dev/null 2>&1; then
-    ok "next-boot getroot job staged"
-else
-    warn "next-boot getroot job NOT staged"
+    if mount | grep -q "getroot"; then
+        ok "sys.data.getroot mounted (AutoRoot v3)"
+    else
+        warn "getroot NOT mounted"
+    fi
+    if [ -f /var/android/getroot/META-INF/MANIFEST.MF ]; then
+        ok "/var/android/getroot staged"
+    else
+        warn "/var/android/getroot/META-INF/MANIFEST.MF missing"
+    fi
+    if ls /var/pps/system@*/installer@*/upd@*/current@*/getroot.*@88.88.777 >/dev/null 2>&1; then
+        ok "next-boot getroot job staged"
+    else
+        warn "next-boot getroot job NOT staged"
+    fi
 fi
 
 APP=/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns
@@ -186,10 +212,12 @@ fi
 
 if [ "$WARNS" -gt 0 ]; then
     echo "=== RECENT LOGS (because warnings were found) ==="
-    echo "-- /tmp/root_update.log (last 8 lines) --"
-    tail -n 8 /tmp/root_update.log 2>&1 || true
-    echo "-- /tmp/btool.log (last 12 lines) --"
-    tail -n 12 /tmp/btool.log 2>&1 || true
+    for lf in /tmp/root_install.log /tmp/root_install_x.log /tmp/afterlife-init.log /tmp/root_update.log /tmp/btool.log; do
+        if [ -f "$lf" ]; then
+            echo "-- $lf (last 10 lines) --"
+            tail -n 10 "$lf" 2>&1 || true
+        fi
+    done
 fi
 
 echo "=== SUMMARY ==="

@@ -81,6 +81,7 @@ if [ "${#APKS[@]}" -eq 0 ]; then
 fi
 
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+[ -n "${BB10_SSH_CONTROL_PATH:-}" ] && SSH_OPTS+=(-o "ControlPath=${BB10_SSH_CONTROL_PATH}")
 
 install_one() {
     local apk="$1"
@@ -519,7 +520,7 @@ PYEOF
 set -e
 apid=\$(awk -F': ' '/^Package-Id:/ {gsub(/\r/, \"\", \$2); print \$2; exit}' '${existing}/META-INF/MANIFEST.MF')
 if [ -n \"\$apid\" ]; then
-    __upd << EOF
+    on -u upd /bin/sh << EOF
 JOB=/pps/system/installer/upd/current/job.uninst_${pkg}
 rm -f \"\\\$JOB\"
 print \"action::uninstall\npackage_id::\${apid}\n\" > \"\\\$JOB\"
@@ -532,7 +533,7 @@ EOF
     if ! pidin -F '%a %A' 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q .; then
         cd / && on -d /base/usr/sbin/sud.sh </dev/null >/dev/null 2>&1
     fi
-    __upd << EOF
+    on -u upd /bin/sh << EOF
 JOB=/pps/system/installer/upd/current/job.uninst_${pkg}
 i=0
 while [ \"\\\$i\" -lt 45 ]; do
@@ -553,7 +554,7 @@ rm -rf /var/android/$pkg /apps/.new.${pkg}.*
 tar -xf - -C /var/android
 chown -R android_system:upd /var/android/$pkg
 chmod -R a+rX /var/android/$pkg
-__upd << 'EOF'
+on -u upd /bin/sh << 'EOF'
 JOB=/pps/system/installer/upd/current/job.${pkg}
 rm -f \"\$JOB\"
 print \"action::install_apk\npackage_location::/var/android/${pkg}\nextras::source::apk\n\" > \"\$JOB\"
@@ -568,7 +569,7 @@ done
 if ! pidin -F '%a %A' 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q .; then
     cd / && on -d /base/usr/sbin/sud.sh </dev/null >/dev/null 2>&1
 fi
-__upd << 'EOF'
+on -u upd /bin/sh << 'EOF'
 JOB=/pps/system/installer/upd/current/job.${pkg}
 i=0
 go_at=-1
