@@ -261,7 +261,9 @@ TMPQ="$STAGE/qnx_settings.db"
 if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'test -f /var/bb10rt/data/data/com.android.systemui/databases/qnx_settings.db'; then
     timeout 15 scp -O "${SSH_OPTS[@]}" "$HOST:/var/bb10rt/data/data/com.android.systemui/databases/qnx_settings.db" "$TMPQ"
 fi
-python3 - "$TMPQ" <<'PY'
+INSTALLED_PKGS=$(timeout 20 ssh "${SSH_OPTS[@]}" "$HOST" \
+    '/var/bb10rt/a43 pm list packages -3 2>/dev/null | sed -n "s/^package://p" | tr -d "\r"' 2>/dev/null || true)
+python3 - "$TMPQ" "$INSTALLED_PKGS" <<'PY'
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
 con.execute("""CREATE TABLE IF NOT EXISTS app_settings (
@@ -271,18 +273,12 @@ con.execute("""CREATE TABLE IF NOT EXISTS app_settings (
     onm_warning_displayed INTEGER,
     compat_tip_displayed INTEGER,
     UNIQUE (application) ON CONFLICT IGNORE)""")
-for pkg in [
-    "com.local.pblauncher",
-    "com.android.settings",
-    "org.videolan.vlc",
-    "org.koreader.launcher",
-    "net.sourceforge.opencamera",
-    "net.pmarks.chromadoze",
-    "org.fdroid.fdroid",
-    "org.dsandler.apps.markers",
-    "org.catrobat.paintroid",
-    "eu.quelltext.coloring",
-]:
+pkgs = {"com.local.pblauncher", "com.android.settings"}
+for line in sys.argv[2].splitlines():
+    p = line.strip()
+    if p:
+        pkgs.add(p)
+for pkg in sorted(pkgs):
     con.execute(
         "INSERT OR REPLACE INTO app_settings (application, hide_backbar, onm_warning_displayed, compat_tip_displayed) VALUES (?, 1, 1, 1)",
         (pkg,),

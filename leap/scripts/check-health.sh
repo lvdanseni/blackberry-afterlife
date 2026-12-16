@@ -192,7 +192,7 @@ else
     warn "TLS 1.2 shim (libtls12_unlock.so) NOT loaded in zygote"
 fi
 
-echo "=== OPTIONAL: AL BROWSER ==="
+echo "=== OPTIONAL: AL BROWSER, TERM51 & F-DROID ==="
 if [ -d /var/albrowser ] || ls -d /apps/com.afterlife.browser.* >/dev/null 2>&1; then
     AL_BIN=$(ls -la /apps/com.afterlife.browser.*/native/al-launcher 2>/dev/null || true)
     case "$AL_BIN" in
@@ -208,6 +208,34 @@ if [ -d /var/albrowser ] || ls -d /apps/com.afterlife.browser.* >/dev/null 2>&1;
     esac
 else
     skip "AL Browser not installed (optional)"
+fi
+
+if ls -d /apps/io.github.xiazy.term51.* >/dev/null 2>&1; then
+    T51_BIN=$(ls -la /apps/io.github.xiazy.term51.*/native/term51 2>/dev/null | sed -n "1p" || true)
+    case "$T51_BIN" in
+        -rwx*) ok "term51 installed with +x" ;;
+        *) warn "term51 missing +x: $T51_BIN" ;;
+    esac
+else
+    skip "term51 not installed (optional)"
+fi
+
+if ls -d /apps/org.fdroid.fdroid.* >/dev/null 2>&1; then
+    FD_DIR=/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/data/org.fdroid.fdroid
+    FD_DB="$FD_DIR/databases/fdroid"
+    FD_PREFS="$FD_DIR/shared_prefs/org.fdroid.fdroid_preferences.xml"
+    if [ -f "$FD_DB" ] && [ -f "$FD_PREFS" ]; then
+        FD_SZ=$(ls -l "$FD_DB" | awk "{print \$5}")
+        if [ "$FD_SZ" -ge 1000000 ] && [ "$FD_SZ" -le 15000000 ] && grep -q "<string name=\"theme\">dark</string>" "$FD_PREFS" 2>/dev/null && grep -q "name=\"updateIntervalSeekBarPosition\" value=\"0\"" "$FD_PREFS" 2>/dev/null; then
+            ok "F-Droid static Android 4.3 catalog active (${FD_SZ} B, dark mode, auto-updates off)"
+        else
+            warn "F-Droid DB or prefs not using static catalog (size=${FD_SZ} B; re-run setup-bb10.sh)"
+        fi
+    else
+        warn "F-Droid installed but static DB or prefs missing"
+    fi
+else
+    skip "F-Droid not installed (optional)"
 fi
 
 if [ "$WARNS" -gt 0 ]; then

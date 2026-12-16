@@ -46,8 +46,8 @@ if [ ! -f /var/rootdata/orig-backup/core.personal ] && [ -f "$TARGET" ]; then
 fi
 
 # Install native 1-tap Dev Mode Home Screen shortcut (uri.nav.0001 -> settings://devmode)
-DEV_ICON=/apps/sys.settings.gYABgFXZghhSmuJ6oBTACT1DwpQ/native/assets/12ppd/images/global_icons/ca_development_mode.png
-if [ -f "$DEV_ICON" ]; then
+DEV_ICON=$(ls /apps/sys.settings.*/native/assets/12ppd/images/global_icons/ca_development_mode.png 2>/dev/null | sed -n '1p')
+if [ -n "$DEV_ICON" ] && [ -f "$DEV_ICON" ]; then
     cp -f "$DEV_ICON" "$NAV/uri.nav.0001.png"
     chown 89:0 "$NAV/uri.nav.0001.png"
     chmod 644 "$NAV/uri.nav.0001.png"

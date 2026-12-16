@@ -226,11 +226,30 @@ if [ "$NEED_ANDROID_RESTART" -eq 1 ] && [ "$NO_RESTART" -eq 0 ]; then
         w=$((w + 2))
     done
     log "restarting Android runtime so zygote loads TLS 1.2 shim + CAs"
-    for p in $(pidin -F "%a %A" 2>/dev/null | awk '/sys\.android|zygote|system_server|shrimp|servicemanager|mediaserver|surfaceflinger|epolld|installd/ && !/awk/ {print $1}'); do
-        kill -9 "$p" 2>/dev/null || true
+    tries=0
+    while [ "$tries" -lt 8 ] && [ "$(ls -ld /proc/[0-9]*/as 2>/dev/null | grep -c ' android_')" -gt 0 ]; do
+        [ -e /dev/android/lowmemorykiller ] && echo shrink:-20 > /dev/android/lowmemorykiller 2>/dev/null || true
+        sleep 1
+        slay -f init 2>/dev/null || true
+        slay -f shrimp 2>/dev/null || true
+        for p in $(pidin -F "%a %A" 2>/dev/null | awk '/sys\.android|zygote|system_server|servicemanager|mediaserver|surfaceflinger|epolld|installd/ && !/awk/ {print $1}'); do
+            kill -9 "$p" 2>/dev/null || true
+        done
+        sleep 2
+        tries=$((tries + 1))
     done
-    sleep 2
     print "msg::start\ndat::sys.android.gYABgKAOw1czN6neiAT72SGO.ns,ORIENTATION=0\nid::afterlife_tls" >> /pps/services/launcher/control 2>/dev/null || true
+    # Wait for restarted Android runtime to reach state::running before marking init done
+    w=0
+    while [ "$w" -lt 45 ]; do
+        zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
+        if [ -n "$zpid" ] && grep -q "state::running" /pps/services/android/status 2>/dev/null; then
+            log "Android runtime back up in ${w}s (zygote=$zpid)"
+            break
+        fi
+        sleep 1
+        w=$((w + 1))
+    done
 fi
 
 touch "$DONE"

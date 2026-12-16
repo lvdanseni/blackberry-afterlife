@@ -109,7 +109,7 @@ pidin arg | grep -E "navigator|launcher-secure|SystemTray|adl -runtime"
 # been opened yet after a fresh flash, initializes browser-v1.0.db with the exact schema.
 BROWSER_APP="/accounts/1000/appdata/sys.browser.gYABgJYFHAzbeFMPCCpYWBtHAm0"
 BROWSER_DATA="$BROWSER_APP/data"
-TMPDB=$(mktemp /tmp/pb-browser-XXXXXX.db)
+TMPDB=$(mktemp /tmp/pb-layout-XXXXXX.db)
 rm -f "$TMPDB"
 if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "test -f $BROWSER_DATA/browser-v1.0.db"; then
     timeout 20 scp -O "${SSH_OPTS[@]}" "${HOST}:$BROWSER_DATA/browser-v1.0.db" "$TMPDB"

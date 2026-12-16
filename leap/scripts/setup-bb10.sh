@@ -18,7 +18,9 @@
 #   --wait [SECONDS]    Wait up to SECONDS (default 300) for SSH to come up after flash
 #   --reset-known-host  Clear stale post-flash host key entry before connecting over SSH
 #   --with-al-browser   Also build/deploy AL Browser (common/al-browser/deploy.sh)
-#   --with-term51       Also install term51 (leap/apks/io.github.xiazy.term51.bar) and remove Term49
+#   --with-term51       Require term51 install (auto-detected if leap/apks/io.github.xiazy.term51.bar exists)
+#   --skip-term51       Do not auto-install term51 even if present in leap/apks/
+#   --skip-apks         Do not auto-install APKs from common/apks/ or leap/apks/
 #   --reinstall-apks    Pass --reinstall to install-apk.sh when an APK is already installed
 #   --apply-layout      Apply leap/layout/core.personal at the end (triggers clean reboot)
 #   --skip-debloat      Keep dead BlackBerry/Amazon apps
@@ -37,6 +39,8 @@ WAIT_SECS=0
 RESET_KNOWN_HOST=0
 WITH_AL_BROWSER=0
 WITH_TERM51=0
+SKIP_TERM51=0
+SKIP_APKS=0
 REINSTALL_APKS=0
 APPLY_LAYOUT=0
 SKIP_DEBLOAT=0
@@ -69,6 +73,14 @@ while [ $# -gt 0 ]; do
             ;;
         --with-term51)
             WITH_TERM51=1
+            shift
+            ;;
+        --skip-term51)
+            SKIP_TERM51=1
+            shift
+            ;;
+        --skip-apks)
+            SKIP_APKS=1
             shift
             ;;
         --reinstall-apks)
@@ -117,6 +129,27 @@ while [ $# -gt 0 ]; do
             ;;
     esac
 done
+
+# Auto-detect term51 BAR and shared/device APKs if not explicitly overridden
+TERM51_BAR="$LEAP_ROOT/apks/io.github.xiazy.term51.bar"
+if [ "$WITH_TERM51" -eq 0 ] && [ "$SKIP_TERM51" -eq 0 ] && [ -f "$TERM51_BAR" ]; then
+    WITH_TERM51=1
+fi
+if [ "$SKIP_APKS" -eq 0 ] && [ "${#APKS[@]}" -eq 0 ]; then
+    SEEN_APKS=" "
+    for dir in "$REPO_ROOT/common/apks" "$LEAP_ROOT/apks"; do
+        [ -d "$dir" ] || continue
+        for f in "$dir"/*.apk; do
+            [ -f "$f" ] || continue
+            bn="$(basename "$f")"
+            case "$SEEN_APKS" in
+                *" $bn "*) continue ;;
+            esac
+            SEEN_APKS="${SEEN_APKS}${bn} "
+            APKS+=("$f")
+        done
+    done
+fi
 
 SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
 
@@ -340,21 +373,34 @@ if [ "$SKIP_PREFS" -eq 0 ]; then
     STAGE="$(mktemp -d)"
     QNX_DB_REMOTE="/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/data/com.android.systemui/databases/qnx_settings.db"
     if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "test -f '$QNX_DB_REMOTE'"; then
+        INSTALLED_PKGS=$(timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" '
+for d in /apps/*.andrB*; do
+    [ -d "$d" ] || continue
+    bn="${d#/apps/}"
+    case "$bn" in sys.*) continue ;; esac
+    echo "${bn%.andrB*}"
+done
+' || true)
         timeout 15 scp -O "${SSH_OPTS[@]}" "${HOST}:${QNX_DB_REMOTE}" "$STAGE/qnx_settings.db"
-        python3 - "$STAGE/qnx_settings.db" <<'PY'
+        python3 - "$STAGE/qnx_settings.db" "$INSTALLED_PKGS" <<'PY'
 import sqlite3, sys
 con = sqlite3.connect(sys.argv[1])
 # Only update/insert compat_tip_displayed & onm_warning_displayed; preserve each app's hide_backbar!
 cols = {r[1] for r in con.execute("PRAGMA table_info(app_settings)").fetchall()}
 if {"application", "compat_tip_displayed", "onm_warning_displayed"}.issubset(cols):
-    for pkg in [
+    pkgs = {
         "org.videolan.vlc",
         "org.koreader.launcher",
         "net.sourceforge.opencamera",
         "net.pmarks.chromadoze",
         "org.mozilla.fennec_fdroid",
         "org.fdroid.fdroid",
-    ]:
+    }
+    for line in sys.argv[2].splitlines():
+        p = line.strip()
+        if p:
+            pkgs.add(p)
+    for pkg in sorted(pkgs):
         row = con.execute("SELECT hide_backbar FROM app_settings WHERE application=?", (pkg,)).fetchone()
         if row is not None:
             con.execute(
@@ -382,11 +428,11 @@ rm -f '${QNX_DB_REMOTE}.new'
     fi
 
     VLC_DIR="/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/data/org.videolan.vlc"
-    timeout 40 ssh "${SSH_OPTS[@]}" "$HOST" "
+    timeout 60 ssh "${SSH_OPTS[@]}" "$HOST" "
 if ls -d /apps/org.videolan.vlc.* >/dev/null 2>&1; then
-    # Wait up to 25s for Android background dexopt/PackageManager to create VLC's data dir
+    # Wait up to 45s for Android background dexopt/PackageManager to create VLC's data dir
     w=0
-    while [ \$w -lt 25 ] && [ ! -d '$VLC_DIR' ]; do
+    while [ \$w -lt 45 ] && [ ! -d '$VLC_DIR' ]; do
         sleep 1
         w=\$((w + 1))
     done
@@ -413,54 +459,63 @@ fi
     # Build and deploy static Android 4.3 F-Droid DB (Dark mode, API <= 18 only, auto-updates disabled)
     FD_DIR="/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/data/org.fdroid.fdroid"
     if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "ls -d /apps/org.fdroid.fdroid.* >/dev/null 2>&1"; then
-        timeout 35 ssh "${SSH_OPTS[@]}" "$HOST" "
+        timeout 90 ssh "${SSH_OPTS[@]}" "$HOST" "
 w=0
-while [ \$w -lt 20 ] && [ ! -d '$FD_DIR' ]; do
+while [ \$w -lt 60 ] && [ ! -d '$FD_DIR' ]; do
     sleep 1
     w=\$((w + 1))
 done
+if [ ! -d '$FD_DIR' ]; then
+    echo 'ERROR: F-Droid data dir did not appear within 60s ($FD_DIR)' >&2
+    exit 1
+fi
 # Permanently disable F-Droid repo refresh services so pull-to-refresh and background
 # alarms never re-download indexes over our static Android 4.3 catalog.
-on -u 810:10011 /bin/sh -c '
+pm_out=\$(on -u 810:10011 /bin/sh -c '
     export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
     export ANDROID_ROOT=/system ANDROID_DATA=/data CLASSPATH=/system/framework/pm.jar
     export BOOTCLASSPATH=/system/framework/core.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/services.jar:/system/framework/apache-xml.jar
-    /system/bin/app_process /system/bin com.android.commands.pm.Pm disable org.fdroid.fdroid/.UpdateService >/dev/null 2>&1 || true
-    /system/bin/app_process /system/bin com.android.commands.pm.Pm disable org.fdroid.fdroid/androidx.work.impl.background.systemalarm.SystemAlarmService >/dev/null 2>&1 || true
-'
+    /system/bin/app_process /system/bin com.android.commands.pm.Pm disable org.fdroid.fdroid/.UpdateService 2>&1
+    /system/bin/app_process /system/bin com.android.commands.pm.Pm disable org.fdroid.fdroid/androidx.work.impl.background.systemalarm.SystemAlarmService 2>&1
+')
+echo \"\$pm_out\" | sed 's/^/  /'
+if ! echo \"\$pm_out\" | grep -q 'UpdateService.*disabled'; then
+    echo 'ERROR: failed to disable F-Droid UpdateService' >&2
+    exit 1
+fi
 for p in \$(pidin -F '%a %A' | awk '/org\.fdroid\.fdroid/ && !/awk/ {print \$1}'); do kill -9 \"\$p\" 2>/dev/null || true; done
 "
-        if timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "test -d '$FD_DIR'"; then
-            FD_PREFS_LOCAL="$STAGE/org.fdroid.fdroid_preferences.xml"
-            FD_DB_LOCAL="$STAGE/fdroid.db"
-            timeout 15 scp -O "${SSH_OPTS[@]}" "${HOST}:${FD_DIR}/shared_prefs/org.fdroid.fdroid_preferences.xml" "$FD_PREFS_LOCAL" 2>/dev/null || true
-            FD_ARGS=(--prefs "$FD_PREFS_LOCAL")
-            if python3 "$REPO_ROOT/common/scripts/build_fdroid_static_db.py" --out "$FD_DB_LOCAL" --max-apks 2 --cache-dir "${TMPDIR:-/tmp}/fdroid-index-cache"; then
-                FD_ARGS+=(--db "$FD_DB_LOCAL")
-            else
-                echo "  [WARN] Could not build static F-Droid DB (offline?); applying F-Droid prefs only." >&2
-                rm -f "$FD_DB_LOCAL"
-            fi
-            python3 "$REPO_ROOT/common/scripts/seed_fdroid_defaults.py" "${FD_ARGS[@]}"
-            timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "mkdir -p '$FD_DIR/shared_prefs' '$FD_DIR/databases'"
-            timeout 15 scp -O "${SSH_OPTS[@]}" "$FD_PREFS_LOCAL" "${HOST}:${FD_DIR}/shared_prefs/org.fdroid.fdroid_preferences.xml"
-            if [ -f "$FD_DB_LOCAL" ]; then
-                timeout 45 scp -O "${SSH_OPTS[@]}" "$FD_DB_LOCAL" "${HOST}:${FD_DIR}/databases/fdroid.new"
-            fi
-            timeout 20 ssh "${SSH_OPTS[@]}" "$HOST" "
+        FD_PREFS_LOCAL="$STAGE/org.fdroid.fdroid_preferences.xml"
+        FD_DB_LOCAL="$STAGE/fdroid.db"
+        timeout 15 scp -O "${SSH_OPTS[@]}" "${HOST}:${FD_DIR}/shared_prefs/org.fdroid.fdroid_preferences.xml" "$FD_PREFS_LOCAL" 2>/dev/null || true
+        FD_ARGS=(--prefs "$FD_PREFS_LOCAL")
+        if python3 "$REPO_ROOT/common/scripts/build_fdroid_static_db.py" --out "$FD_DB_LOCAL" --max-apks 2 --cache-dir "${TMPDIR:-/tmp}/fdroid-index-cache"; then
+            FD_ARGS+=(--db "$FD_DB_LOCAL")
+        else
+            echo "  [WARN] Could not build static F-Droid DB (offline?); applying F-Droid prefs only." >&2
+            rm -f "$FD_DB_LOCAL"
+        fi
+        python3 "$REPO_ROOT/common/scripts/seed_fdroid_defaults.py" "${FD_ARGS[@]}"
+        timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "mkdir -p '$FD_DIR/shared_prefs' '$FD_DIR/databases'"
+        timeout 15 scp -O "${SSH_OPTS[@]}" "$FD_PREFS_LOCAL" "${HOST}:${FD_DIR}/shared_prefs/org.fdroid.fdroid_preferences.xml"
+        if [ -f "$FD_DB_LOCAL" ]; then
+            timeout 45 scp -O "${SSH_OPTS[@]}" "$FD_DB_LOCAL" "${HOST}:${FD_DIR}/databases/fdroid.new"
+        fi
+        timeout 20 ssh "${SSH_OPTS[@]}" "$HOST" "
+set -e
 FD_OWN=\$(ls -ldn '$FD_DIR' | awk '{print \$3 \":\" \$4}')
 if [ -f '$FD_DIR/databases/fdroid.new' ]; then
     rm -f '$FD_DIR/databases/fdroid-journal' '$FD_DIR/databases/androidx.work.workdb'*
     mv -f '$FD_DIR/databases/fdroid.new' '$FD_DIR/databases/fdroid'
-    chown -R \"\$FD_OWN\" '$FD_DIR/databases' 2>/dev/null || true
-    chmod 771 '$FD_DIR/databases' 2>/dev/null || true
-    chmod 660 '$FD_DIR/databases/fdroid' 2>/dev/null || true
+    chown -R \"\$FD_OWN\" '$FD_DIR/databases'
+    chmod 771 '$FD_DIR/databases'
+    chmod 660 '$FD_DIR/databases/fdroid'
 fi
-chown -R \"\$FD_OWN\" '$FD_DIR/shared_prefs' 2>/dev/null || true
-chmod 771 '$FD_DIR/shared_prefs' 2>/dev/null || true
-chmod 660 '$FD_DIR/shared_prefs/org.fdroid.fdroid_preferences.xml' 2>/dev/null || true
+chown -R \"\$FD_OWN\" '$FD_DIR/shared_prefs'
+chmod 771 '$FD_DIR/shared_prefs'
+chmod 660 '$FD_DIR/shared_prefs/org.fdroid.fdroid_preferences.xml'
+echo '  Deployed static Android 4.3 F-Droid catalog and dark-mode prefs.'
 "
-        fi
     fi
 fi
 

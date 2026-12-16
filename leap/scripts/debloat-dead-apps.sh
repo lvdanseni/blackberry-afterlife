@@ -95,9 +95,20 @@ r1=\$(grep "^result::" "\$JOB" 2>/dev/null || echo "result::timeout")
 rm -f "\$JOB"
 if [ "\$r1" != "result::success" ]; then
     echo "META_FAIL \$r1"
-    exit 1
+    exit 0
 fi
 print "action::uninstall\npackage_id::${pkg_id}\n" > "\$JOB"
+echo "META_OK"
+EOF
+)
+    if [ "$out" != "META_OK" ]; then
+        echo "  FAIL: $pkg -> $out"
+        failed=$((failed + 1))
+        continue
+    fi
+    ensure_sud
+    out2=$(on -u upd /bin/sh << EOF
+JOB=/pps/system/installer/upd/current/job.${pkg_id}
 i=0
 while [ "\$i" -lt 45 ]; do
     grep -q "^result::" "\$JOB" 2>/dev/null && break
@@ -107,17 +118,16 @@ r2=\$(grep "^result::" "\$JOB" 2>/dev/null || echo "result::timeout")
 rm -f "\$JOB"
 if [ "\$r2" != "result::success" ]; then
     echo "UNINST_FAIL \$r2"
-    exit 1
+    exit 0
 fi
 echo "OK"
-exit 0
 EOF
 )
-    if echo "$out" | grep -qx "OK"; then
+    if echo "$out2" | grep -qx "OK"; then
         echo "  OK: removed $pkg"
         removed=$((removed + 1))
     else
-        echo "  FAIL: $pkg -> $out"
+        echo "  FAIL: $pkg -> $out2"
         failed=$((failed + 1))
     fi
 done

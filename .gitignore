@@ -8,6 +8,7 @@ id_rsa*
 playbook/.local-devmode.env
 
 # Firmware, toolkits and downloaded apps (big, and not ours to redistribute)
+common/apks/
 leap/firmware/
 leap/v3root/
 leap/v4root/
@@ -34,9 +35,7 @@ playbook/webkit/*
 !playbook/webkit/playbook-meson.cross.in
 !playbook/webkit/pb-browser/
 playbook/webkit/pb-browser/*
-!playbook/webkit/pb-browser/*.c
-!playbook/webkit/pb-browser/*.h
-playbook/webkit/pb-browser/pb_trace.c
+!playbook/webkit/pb-browser/sqlite_icu_shim.c
 
 # Copies of BlackBerry system files pulled off the device
 playbook/device-backups/

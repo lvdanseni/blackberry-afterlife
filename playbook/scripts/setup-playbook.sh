@@ -16,8 +16,9 @@
 #   --pubkey PATH       SSH public key to install (default: ~/.ssh/playbook.pub)
 #   --reset-known-host  Clear stale post-flash host key entry before connecting over SSH
 #   --with-al-browser   Also deploy AL Browser (common/al-browser/deploy.sh)
-#   --with-android43    Also deploy Android 4.3 runtime + any trailing .apk arguments
+#   --with-android43    Also deploy Android 4.3 runtime + any APKs (explicit args, or auto-scanned from common/apks/ + playbook/apks/)
 #   --clean-android43   Pass --clean to android-runtime/deploy.sh (implies --with-android43)
+#   --skip-apks         Do not auto-install APKs from common/apks/ or playbook/apks/
 #   --apply-layout      Apply Home Screen layout + bookmarks (playbook/scripts/restore-layout.sh)
 #   --skip-health       Skip final check-health.sh
 #   -h, --help          Show this help
@@ -33,6 +34,7 @@ RESET_KNOWN_HOST=0
 WITH_AL_BROWSER=0
 WITH_ANDROID43=0
 CLEAN_ANDROID43=0
+SKIP_APKS=0
 APPLY_LAYOUT=0
 SKIP_HEALTH=0
 EXTRA_APKS=()
@@ -71,6 +73,10 @@ while [ $# -gt 0 ]; do
         --clean-android43)
             WITH_ANDROID43=1
             CLEAN_ANDROID43=1
+            shift
+            ;;
+        --skip-apks)
+            SKIP_APKS=1
             shift
             ;;
         --apply-layout)
@@ -115,6 +121,22 @@ done
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PB_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$PB_ROOT/.." && pwd)"
+
+if [ "$WITH_ANDROID43" -eq 1 ] && [ "$SKIP_APKS" -eq 0 ] && [ "${#EXTRA_APKS[@]}" -eq 0 ]; then
+    SEEN_APKS=" "
+    for dir in "$REPO_ROOT/common/apks" "$PB_ROOT/apks"; do
+        [ -d "$dir" ] || continue
+        for f in "$dir"/*.apk; do
+            [ -f "$f" ] || continue
+            bn="$(basename "$f")"
+            case "$SEEN_APKS" in
+                *" $bn "*) continue ;;
+            esac
+            SEEN_APKS="${SEEN_APKS}${bn} "
+            EXTRA_APKS+=("$f")
+        done
+    done
+fi
 
 if [ -z "${PB_PASSWORD:-}" ]; then
     read -r -s -p "PlayBook Development Mode password: " PB_PASSWORD

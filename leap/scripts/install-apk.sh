@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 # Headlessly install one or more Android .apk files onto a rooted BlackBerry 10
-# device over SSH using BB10's native upd action::install_apk wrapper (same
-# mechanism as /base/scripts/barops.sh).
-#
-# Automatically parses each APK's binary AndroidManifest.xml + resources.arsc
-# to extract package name, main launcher activity, display name, launcher icons,
-# and Android permissions (mapping CAMERA, RECORD_AUDIO, location, WAKE_LOCK,
-# etc. to BB10 Entry-Point-User-Actions).
+# device over SSH via BB10's official Android PackageManager (pm install -r),
+# which runs QNXInstallerService's collaborative Embedded Apk2Bar install:
+# creates the BB10 /apps/<pkg>.andrB* Home Screen icon wrapper, registers the
+# package in Android PackageManager + /data/data/<pkg> with matching GIDs, and
+# preserves full official icons and permissions in a single fast step.
 #
 # Usage:
 #   leap/scripts/install-apk.sh [--host HOST] [--reinstall] [--inspect] <app1.apk> [app2.apk ...]
@@ -14,7 +12,7 @@
 #
 # Options:
 #   --host HOST   Target SSH host (default: bb10)
-#   --reinstall   Uninstall any existing package with the same name first, then reinstall
+#   --reinstall   Replace an already-installed package (pm install -r)
 #   --inspect     Parse manifest, icons, and BB10 permissions locally without touching the phone
 #
 # Examples:
@@ -437,68 +435,7 @@ if inspect_only:
     print(pkg)
     sys.exit(0)
 
-stage = os.path.join(stage_root, pkg)
-os.makedirs(os.path.join(stage, "META-INF"), exist_ok=True)
-os.makedirs(os.path.join(stage, "android"), exist_ok=True)
-
-dpi_map = {192: "480", 144: "320", 96: "240", 72: "160", 48: "120"}
-icon_entries = []
-assets = []
-for sz in sorted(cand.keys(), reverse=True):
-    dpi = dpi_map.get(sz, str(sz))
-    rel = f"android/res/{dpi}/ic_launcher.png"
-    full = os.path.join(stage, rel)
-    os.makedirs(os.path.dirname(full), exist_ok=True)
-    with open(full, "wb") as f:
-        f.write(cand[sz])
-    icon_entries.append(f"{{{sz}x{sz}}}{rel}")
-    assets.append((rel, sha512_b64url(cand[sz])))
-
-apk_base = os.path.basename(apk)
-apk_rel = f"android/{apk_base}"
-shutil.copy2(apk, os.path.join(stage, apk_rel))
-apk_sha = sha512_b64url(open(apk, "rb").read())
-assets.append((apk_rel, apk_sha))
-
-lines = [
-    "Archive-Manifest-Version: 1.5",
-    "Archive-Created-By: Embedded Apk2Bar version 1.0",
-    "",
-    f"Package-Author: {name}",
-    f"Package-Author-Id: {make_id('andrA', pkg + ':author')}",
-    f"Package-Name: {pkg}",
-    f"Package-Description: {pkg}",
-    f"Package-Id: {make_id('andrB', pkg)}",
-    "Package-Version: 1.0.0.1",
-    f"Package-Version-Id: {make_id('andrC', pkg + ':1.0.0.1')}",
-    "Package-Type: application",
-    "Package-Architecture: armle-v7",
-    "",
-    f"Application-Name: {name}",
-    f"Application-Description: {name}",
-    f"Application-Id: {make_id('andrD', pkg + ':app')}",
-    "Application-Version: 1.0.0.1",
-    f"Application-Version-Id: {make_id('andrE', pkg + ':1.0.0.1')}",
-    "",
-    f"Entry-Point-Name: {name}",
-]
-if icon_entries:
-    lines.append("Entry-Point-Icon: " + ":".join(icon_entries))
-lines += [
-    "Entry-Point-Type: Qnx/Android",
-    f"Entry-Point: android://{pkg}?activity-name={act}",
-    "Entry-Point-User-Actions: " + ",".join(bb10_actions),
-    "",
-]
-for rel, digest in assets:
-    lines.append(f"Archive-Asset-Name: {rel}")
-    lines.append(f"Archive-Asset-SHA-512-Digest: {digest}")
-    lines.append("")
-
-with open(os.path.join(stage, "META-INF", "MANIFEST.MF"), "wb") as f:
-    f.write("\r\n".join(lines).encode("utf-8"))
-
-print(f"Staged {name} ({pkg} / {act}) actions=[{','.join(bb10_actions)}]", file=sys.stderr)
+print(f"Parsed {name} ({pkg} / {act})", file=sys.stderr)
 print(pkg)
 PYEOF
 )
@@ -507,19 +444,38 @@ PYEOF
         return 0
     fi
 
-    # Check if already installed (skip by default; cleanly uninstall first if --reinstall)
-    local existing
-    existing=$(timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "ls -d /apps/${pkg}.* 2>/dev/null | sed -n '1p'" || true)
-    if [ -n "$existing" ]; then
-        if [ "$REINSTALL" -eq 0 ]; then
-            echo "[SKIP] $pkg already installed ($existing); pass --reinstall to replace."
-            return 0
-        fi
-        echo "=== Reinstalling $pkg: uninstalling existing $existing first ==="
-        timeout 90 ssh "${SSH_OPTS[@]}" "$HOST" "
+    local apk_base
+    apk_base="$(basename "$apk")"
+    local data_dir="/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/data/${pkg}"
+
+    # Check if already cleanly installed in BOTH /apps and Android /data/data
+    local existing_state
+    existing_state=$(timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" "
+app_dir=\$(ls -d /apps/${pkg}.* 2>/dev/null | sed -n '1p')
+if [ -n \"\$app_dir\" ] && [ -d '${data_dir}' ]; then
+    echo \"INSTALLED:\$app_dir\"
+elif [ -n \"\$app_dir\" ]; then
+    echo \"ORPHAN:\$app_dir\"
+else
+    echo \"NONE\"
+fi
+" || true)
+
+    case "$existing_state" in
+        INSTALLED:*)
+            if [ "$REINSTALL" -eq 0 ]; then
+                echo "[SKIP] $pkg already installed (${existing_state#INSTALLED:}); pass --reinstall to replace."
+                return 0
+            fi
+            ;;
+        ORPHAN:*)
+            echo "=== Cleaning stale half-installed wrapper for $pkg (${existing_state#ORPHAN:}) ==="
+            timeout 60 ssh "${SSH_OPTS[@]}" "$HOST" "
 set -e
-apid=\$(awk -F': ' '/^Package-Id:/ {gsub(/\r/, \"\", \$2); print \$2; exit}' '${existing}/META-INF/MANIFEST.MF')
-if [ -n \"\$apid\" ]; then
+for d in /apps/${pkg}.*; do
+    [ -d \"\$d\" ] || continue
+    apid=\$(awk -F': ' '/^Package-Id:/ {gsub(/\r/, \"\", \$2); print \$2; exit}' \"\$d/META-INF/MANIFEST.MF\")
+    [ -n \"\$apid\" ] || continue
     on -u upd /bin/sh << EOF
 JOB=/pps/system/installer/upd/current/job.uninst_${pkg}
 rm -f \"\\\$JOB\"
@@ -533,63 +489,53 @@ EOF
     if ! pidin -F '%a %A' 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q .; then
         cd / && on -d /base/usr/sbin/sud.sh </dev/null >/dev/null 2>&1
     fi
-    on -u upd /bin/sh << EOF
-JOB=/pps/system/installer/upd/current/job.uninst_${pkg}
-i=0
-while [ \"\\\$i\" -lt 45 ]; do
-    grep -q \"^result::\" \"\\\$JOB\" 2>/dev/null && break
-    sleep 1; i=\\\$((i+1))
+    i=0
+    while [ \$i -lt 30 ]; do
+        grep -q '^result::' /pps/system/installer/upd/current/job.uninst_${pkg} 2>/dev/null && break
+        sleep 1; i=\$((i + 1))
+    done
+    on -u upd rm -f /pps/system/installer/upd/current/job.uninst_${pkg} 2>/dev/null || true
 done
-grep -E \"^result::\" \"\\\$JOB\" 2>/dev/null || true
-rm -f \"\\\$JOB\"
-EOF
-fi
 "
-    fi
+            ;;
+    esac
 
-    echo "=== Streaming $pkg wrapper to $HOST:/var/android/$pkg ==="
-    tar -C "$stage" -cf - "$pkg" | timeout 180 ssh "${SSH_OPTS[@]}" "$HOST" "
+    echo "=== Installing $pkg via BB10 collaborative pm install ($apk_base) ==="
+    cat "$apk" | timeout 180 ssh "${SSH_OPTS[@]}" "$HOST" "
 set -e
-rm -rf /var/android/$pkg /apps/.new.${pkg}.*
-tar -xf - -C /var/android
-chown -R android_system:upd /var/android/$pkg
-chmod -R a+rX /var/android/$pkg
-on -u upd /bin/sh << 'EOF'
-JOB=/pps/system/installer/upd/current/job.${pkg}
-rm -f \"\$JOB\"
-print \"action::install_apk\npackage_location::/var/android/${pkg}\nextras::source::apk\n\" > \"\$JOB\"
-EOF
-# Wait up to 3s for BB10 ppsnetd to auto-spawn sud.py; only start sud.sh manually if not running
-# (prevents spawning a duplicate sud.py on normal boots while still working on first boot after flash)
-_w=0
-while [ \$_w -lt 3 ]; do
-    pidin -F '%a %A' 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q . && break
-    sleep 1; _w=\$((_w + 1))
+STAGE_APK=/var/tmp/install_${pkg}.apk
+rm -f \"\$STAGE_APK\"
+cat > \"\$STAGE_APK\"
+chmod 644 \"\$STAGE_APK\"
+# Ensure Android runtime is running before invoking pm install
+w=0
+while [ \$w -lt 30 ]; do
+    grep -q 'state::running' /pps/services/android/status 2>/dev/null && break
+    sleep 1; w=\$((w + 1))
 done
-if ! pidin -F '%a %A' 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q .; then
-    cd / && on -d /base/usr/sbin/sud.sh </dev/null >/dev/null 2>&1
+pm_out=\$(on -u 810:10011 /bin/sh -c '
+    export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+    export ANDROID_ROOT=/system ANDROID_DATA=/data CLASSPATH=/system/framework/pm.jar
+    export BOOTCLASSPATH=/system/framework/core.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/services.jar:/system/framework/apache-xml.jar
+    /system/bin/app_process /system/bin com.android.commands.pm.Pm install -r '\"\$STAGE_APK\"' 2>&1
+')
+rm -f \"\$STAGE_APK\"
+echo \"\$pm_out\"
+if ! echo \"\$pm_out\" | grep -q '^Success'; then
+    echo 'ERROR: pm install failed for $pkg' >&2
+    exit 1
 fi
-on -u upd /bin/sh << 'EOF'
-JOB=/pps/system/installer/upd/current/job.${pkg}
-i=0
-go_at=-1
-while [ \"\$i\" -lt 60 ]; do
-    if [ ! -e \"\$JOB\" ] || grep -q \"^result::\" \"\$JOB\" 2>/dev/null; then
-        break
-    fi
-    if [ \"\$go_at\" -lt 0 ] && grep -q \"^apk::go\" \"\$JOB\" 2>/dev/null && ls /apps/${pkg}.*/android/*.apk >/dev/null 2>&1; then
-        go_at=\$i
-    fi
-    if [ \"\$go_at\" -ge 0 ] && [ \$((i - go_at)) -ge 10 ]; then
-        break
-    fi
-    sleep 1; i=\$((i+1))
+if [ ! -d '${data_dir}' ]; then
+    echo 'ERROR: ${data_dir} missing after pm install for $pkg' >&2
+    exit 1
+fi
+# Wait briefly for QNXInstallerService's asynchronous Embedded Apk2Bar to finish creating /apps/${pkg}.*
+w=0
+while [ \$w -lt 20 ]; do
+    ls -d /apps/${pkg}.* >/dev/null 2>&1 && break
+    sleep 1; w=\$((w + 1))
 done
-[ -e \"\$JOB\" ] && cat \"\$JOB\" || true
-rm -f \"\$JOB\"
-EOF
-rm -rf /var/android/$pkg
-ls -ld /apps/${pkg}.*
+ls -ld /apps/${pkg}.* '${data_dir}'
 "
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Flash Psyden's PlayBook 2.1.0.1917 ROOT V1.4 image (or another .signed image)
-# from Linux using bb10mt + pb_flash_pw.py (auto-retries until BootROM connects
+# from Linux using bb10mt + common/scripts/bb10mt_pw_guard.py (auto-retries until BootROM connects
 # and automatically answers the bootrom password prompt if set).
 #
 # Usage:
@@ -42,13 +42,17 @@ done
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PB_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$PB_ROOT/.." && pwd)"
-V3ROOT="$REPO_ROOT/leap/v3root"
-BB10MT="$V3ROOT/bb10mt"
+if [ -x "$REPO_ROOT/leap/v4root/bb10mt" ]; then
+    BB10MT_DIR="$REPO_ROOT/leap/v4root"
+else
+    BB10MT_DIR="$REPO_ROOT/leap/v3root"
+fi
+BB10MT="$BB10MT_DIR/bb10mt"
 PW_GUARD="$REPO_ROOT/common/scripts/bb10mt_pw_guard.py"
 
 if [ ! -x "$BB10MT" ]; then
-    echo "ERROR: bb10mt not found at $BB10MT" >&2
-    echo "Download v3root.zip from https://bb10.root.sx/blog/pre-rooted-autoloaders-v3 into leap/v3root/." >&2
+    echo "ERROR: bb10mt not found in leap/v4root/ or leap/v3root/" >&2
+    echo "Unpack autoroot_v4.zip + v4.5.zip from https://bb10.root.sx/blog/ into leap/v4root/." >&2
     exit 1
 fi
 if ldd "$BB10MT" 2>&1 | grep -q "not found"; then
@@ -74,7 +78,7 @@ if [ ! -f "$IMAGE" ] && [ -z "$IMG_ARG" ]; then
     if [ -f "$EXE" ]; then
         echo "Splitting $EXE into $PB_ROOT/firmware/split/..."
         mkdir -p "$PB_ROOT/firmware/split"
-        (cd "$V3ROOT" && ./bb10mt split -i "$EXE" -o "$PB_ROOT/firmware/split")
+        (cd "$BB10MT_DIR" && ./bb10mt split -i "$EXE" -o "$PB_ROOT/firmware/split")
     fi
 fi
 if [ ! -f "$IMAGE" ]; then
@@ -110,7 +114,7 @@ echo ""
 echo "Waiting for PlayBook BootROM (green LED when flashing starts, ~7 minutes)..."
 echo "Note: 'Signature send error' at the end is harmless on PlayBook ROOT V1.4."
 
-cd "$V3ROOT"
+cd "$BB10MT_DIR"
 while true; do
     : > "$LOG"
     python3 "$PW_GUARD" "$LOG" ./bb10mt flash -i "$IMAGE" &

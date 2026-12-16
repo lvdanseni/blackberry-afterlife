@@ -33,7 +33,7 @@ STOCK_INIT="$APP/native/init.cfg"
 OVERLAY_INIT="$RD/init.cfg"
 
 CHANGED=0
-if [ -f "$LIB" ] && cmp -s "${LIB}.new" "$LIB" 2>/dev/null; then
+if [ -f "$LIB" ] && [ "$(cksum < "${LIB}.new" 2>/dev/null)" = "$(cksum < "$LIB" 2>/dev/null)" ]; then
     rm -f "${LIB}.new"
 else
     mv -f "${LIB}.new" "$LIB"
@@ -86,7 +86,7 @@ else
         sleep 2
         tries=$((tries + 1))
     done
-    print "msg::start\ndat::sys.android.gYABgKAOw1czN6neiAT72SGO.ns,ORIENTATION=0\nid::deploy_tls" > /pps/services/launcher/control
+    print "msg::start\ndat::sys.android.gYABgKAOw1czN6neiAT72SGO.ns,ORIENTATION=0\nid::deploy_tls" >> /pps/services/launcher/control
 
     w=0
     while [ "$w" -lt 45 ]; do
