@@ -489,8 +489,8 @@ flash_images() {
             echo "Flash succeeded ($label)."
             return 0
         fi
-        if grep -q "wrong password, aborting" "$log"; then
-            echo "ERROR: Wrong device password (aborted safely before burning attempts)." >&2
+        if grep -qE "wrong password, aborting|device requires a password.*aborting" "$log"; then
+            echo "ERROR: Missing or wrong device password (aborted safely before burning attempts)." >&2
             exit 1
         fi
         if grep -q "Failed to connect after maximum attempts" "$log"; then

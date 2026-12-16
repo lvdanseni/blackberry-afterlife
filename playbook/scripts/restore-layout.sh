@@ -8,6 +8,7 @@ set -euo pipefail
 
 HOST="${1:-playbook}"
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+[ -n "${BB10_SSH_CONTROL_PATH:-}" ] && SSH_OPTS+=(-o "ControlPath=${BB10_SSH_CONTROL_PATH}")
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 LAYOUT_ROOT="$(cd "$SCRIPT_DIR/../layout" && pwd)"

@@ -48,6 +48,17 @@ def main():
         m = re.search(rb"Enter password \((\d+)/(\d+)\)", buf)
         if m:
             left = int(m.group(1))
+            if not pw_str:
+                log.write(
+                    f"\n!!! device requires a password ({left} tries left) but none was provided, aborting\n".encode()
+                )
+                log.flush()
+                aborted = True
+                try:
+                    os.kill(pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                break
             if first is None:
                 first = left
             if left < first:

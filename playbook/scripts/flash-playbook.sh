@@ -127,8 +127,8 @@ while true; do
         echo "  PB_PASSWORD=<pw> playbook/scripts/setup-playbook.sh --wait --reset-known-host playbook"
         exit 0
     fi
-    if grep -q "wrong password, aborting" "$LOG"; then
-        echo "ERROR: Wrong device password (aborted safely before burning attempts)." >&2
+    if grep -qE "wrong password, aborting|device requires a password.*aborting" "$LOG"; then
+        echo "ERROR: Missing or wrong device password (aborted safely before burning attempts)." >&2
         exit 1
     fi
     if grep -q "Failed to connect after maximum attempts" "$LOG"; then

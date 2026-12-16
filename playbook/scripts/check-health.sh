@@ -4,8 +4,10 @@
 set -euo pipefail
 
 HOST="${1:-playbook}"
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+[ -n "${BB10_SSH_CONTROL_PATH:-}" ] && SSH_OPTS+=(-o "ControlPath=${BB10_SSH_CONTROL_PATH}")
 
-timeout 30 ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "$HOST" '
+timeout 30 ssh "${SSH_OPTS[@]}" "$HOST" '
 WARNS=0
 ok()   { echo "  [OK]   $1"; }
 skip() { echo "  [SKIP] $1"; }

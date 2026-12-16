@@ -128,6 +128,15 @@ if [ ! -f "$PUBKEY" ]; then
 fi
 
 SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+CTRL_DIR=""
+CTRL_SOCK=""
+TMPZ=""
+cleanup_all() {
+    [ -n "$CTRL_SOCK" ] && [ -S "$CTRL_SOCK" ] && ssh -S "$CTRL_SOCK" -O exit "$HOST" >/dev/null 2>&1 || true
+    [ -n "$CTRL_DIR" ] && rm -rf "$CTRL_DIR"
+    [ -n "$TMPZ" ] && rm -rf "$TMPZ"
+}
+trap cleanup_all EXIT
 
 if [ "$WAIT_SECS" -gt 0 ]; then
     echo "=== 0. Waiting up to ${WAIT_SECS}s for PlayBook Dev Mode on ${PB_IP}:443 ==="
@@ -324,6 +333,15 @@ cd / && on -d /bin/sh /accounts/devuser/sshd-watchdog.sh </dev/null >/dev/null 2
 timeout 15 ssh "${SSH_OPTS[@]}" "$HOST" 'cd / && on -d /bin/sh -c "sleep 1; slay -f sshd >/dev/null 2>&1 || true; /usr/sbin/sshd -D </dev/null >/dev/null 2>&1" </dev/null >/dev/null 2>&1' || true
 sleep 3
 
+# Open one reusable SSH ControlMaster socket for all subsequent steps & helper scripts
+CTRL_DIR="$(mktemp -d)"
+CTRL_SOCK="$CTRL_DIR/mux"
+if timeout 15 ssh "${SSH_OPTS[@]}" -fNM -S "$CTRL_SOCK" "$HOST" 2>/dev/null; then
+    export BB10_SSH_CONTROL_PATH="$CTRL_SOCK"
+    SSH_OPTS+=(-o "ControlPath=$CTRL_SOCK")
+    echo "SSH ControlMaster active (reusing single USB connection across steps)."
+fi
+
 echo "=== 4. Removing 20 dead BlackBerry cloud apps (keeping sys.bbbridge) ==="
 python3 - "$PB_ROOT/third-party/psyden/PlayBook-root-setup-V3.py" "$PB_IP" "$PB_PASSWORD" <<'PY'
 import http.client, importlib.util, ssl, sys
@@ -383,7 +401,6 @@ else
         python3 "$PB_ROOT/android-runtime/sync_cacerts.py"
     fi
     TMPZ="$(mktemp -d)"
-    trap 'rm -rf "$TMPZ"' EXIT
     mkdir -p "$TMPZ/tls102/certs"
     cp "$PB_ROOT/openssl/out/libssl.so.2" "$PB_ROOT/openssl/out/libcrypto.so.2" "$TMPZ/tls102/"
     cp "$PB_ROOT/android-runtime/out/cacerts/"*.0 "$TMPZ/tls102/certs/"

@@ -75,6 +75,7 @@ fi
 export PB_PASSWORD PB_IP
 
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
+[ -n "${BB10_SSH_CONTROL_PATH:-}" ] && SSH_OPTS+=(-o "ControlPath=${BB10_SSH_CONTROL_PATH}")
 
 echo "=== 1. Ensuring all shims, patched syslibs, BAR, PBLauncher, keymaps, and CAs are built ==="
 [ -f "$OUT/shims/libbb10_compat.so.1" ] && [ -f "$OUT/bin/android43_ctl" ] || python3 "$SCRIPT_DIR/build_shims.py"
@@ -205,16 +206,26 @@ grep -E "ro\.build\.id|Boot is finished" /var/bb10rt/logs/p2-logcat.txt | sed -n
 '
 
 echo "=== 6. Installing PBLauncher + extra APKs ==="
-timeout 60 ssh "${SSH_OPTS[@]}" "$HOST" '/var/bb10rt/a43 pm install -r /var/bb10rt/PBLauncher.apk'
+PB_RES=$(timeout 60 ssh "${SSH_OPTS[@]}" "$HOST" '/var/bb10rt/a43 pm install -r /var/bb10rt/PBLauncher.apk')
+echo "$PB_RES"
+if ! echo "$PB_RES" | grep -q "^Success"; then
+    echo "ERROR: PBLauncher.apk install did not report Success" >&2
+    exit 1
+fi
 for apk in "${EXTRA_APKS[@]}"; do
     if [ ! -f "$apk" ]; then
-        echo "  [SKIP] APK not found: $apk"
-        continue
+        echo "ERROR: APK not found: $apk" >&2
+        exit 1
     fi
     base="$(basename "$apk")"
     echo "  Installing $base..."
     timeout 60 scp -O "${SSH_OPTS[@]}" "$apk" "$HOST:/var/bb10rt/data/local/tmp/$base"
-    timeout 90 ssh "${SSH_OPTS[@]}" "$HOST" "chmod 644 '/var/bb10rt/data/local/tmp/$base' && /var/bb10rt/a43 pm install -r '/data/local/tmp/$base' && rm -f '/var/bb10rt/data/local/tmp/$base'"
+    APK_RES=$(timeout 90 ssh "${SSH_OPTS[@]}" "$HOST" "chmod 644 '/var/bb10rt/data/local/tmp/$base' && /var/bb10rt/a43 pm install -r '/data/local/tmp/$base'; rc=\$?; rm -f '/var/bb10rt/data/local/tmp/$base'; exit \$rc")
+    echo "    $APK_RES"
+    if ! echo "$APK_RES" | grep -q "Success"; then
+        echo "ERROR: $base install failed: $APK_RES" >&2
+        exit 1
+    fi
 done
 
 echo "=== 7. Configuring hide_backbar=1 (qnx_settings.db), screen_off_timeout, and VLC prefs ==="
@@ -240,6 +251,11 @@ for pkg in [
     "org.videolan.vlc",
     "org.koreader.launcher",
     "net.sourceforge.opencamera",
+    "net.pmarks.chromadoze",
+    "org.fdroid.fdroid",
+    "org.dsandler.apps.markers",
+    "org.catrobat.paintroid",
+    "eu.quelltext.coloring",
 ]:
     con.execute(
         "INSERT OR REPLACE INTO app_settings (application, hide_backbar, onm_warning_displayed, compat_tip_displayed) VALUES (?, 1, 1, 1)",
