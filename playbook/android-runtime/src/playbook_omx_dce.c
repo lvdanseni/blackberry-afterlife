@@ -121,6 +121,94 @@ typedef char    *OMX_STRING;
 #define OMX_IndexParamVideoProfileLevelCurrent      0x0600000eu
 #define OMX_IndexParamVideoProfileLevelQuerySupported 0x0600000fu
 #define OMX_IndexConfigCommonOutputCrop             0x0700000fu
+#define PB_OMX_IndexEnableAndroidNativeBuffers      0x7F000010u
+#define PB_OMX_IndexGetAndroidNativeBufferUsage     0x7F000011u
+#define PB_OMX_IndexUseAndroidNativeBuffer          0x7F000012u
+#define PB_HAL_PIXEL_FORMAT_RGBA_8888               1u
+#define PB_GRALLOC_USAGE_SW_WRITE_OFTEN             0x00000030u
+
+typedef struct {
+    OMX_U32 nSize;
+    OMX_U32 nVersion;
+    OMX_U32 nPortIndex;
+    OMX_U32 enable;
+} PB_EnableAndroidNativeBuffersParams;
+
+typedef struct {
+    OMX_U32 nSize;
+    OMX_U32 nVersion;
+    OMX_U32 nPortIndex;
+    OMX_U32 nUsage;
+} PB_GetAndroidNativeBufferUsageParams;
+
+typedef struct {
+    int magic;
+    int version;
+    int reserved[4];
+    void (*incRef)(void *);
+    void (*decRef)(void *);
+    int width;
+    int height;
+    int stride;
+    int format;
+    int usage;
+    void *reserved2[2];
+    const void *handle;
+} PB_ANativeWindowBuffer;
+
+struct OMX_BUFFERHEADERTYPE;
+
+typedef struct {
+    OMX_U32 nSize;
+    OMX_U32 nVersion;
+    OMX_U32 nPortIndex;
+    OMX_PTR pAppPrivate;
+    struct OMX_BUFFERHEADERTYPE **bufferHeader;
+    const PB_ANativeWindowBuffer *const *nativeBuffer;
+} PB_UseAndroidNativeBufferParams;
+
+typedef struct {
+    int32_t left, top, right, bottom;
+} PB_Rect;
+
+static int pb_gb_lock(const void *handle, int w, int h, void **vaddr) {
+    typedef void *(*get_inst_fn_t)(void);
+    typedef int (*lock_fn_t)(void *, const void *, int, const PB_Rect *, void **);
+    static get_inst_fn_t fn_inst = NULL;
+    static lock_fn_t fn_lock = NULL;
+    if (!fn_inst || !fn_lock) {
+        void *ui = dlopen("/system/lib/libui.so", RTLD_LAZY | RTLD_LOCAL);
+        if (!ui) ui = dlopen("libui.so", RTLD_LAZY | RTLD_LOCAL);
+        fn_inst = (get_inst_fn_t)dlsym(ui ? ui : RTLD_DEFAULT,
+                                       "_ZN7android9SingletonINS_19GraphicBufferMapperEE11getInstanceEv");
+        fn_lock = (lock_fn_t)dlsym(ui ? ui : RTLD_DEFAULT,
+                                   "_ZN7android19GraphicBufferMapper4lockEPK13native_handleiRKNS_4RectEPPv");
+    }
+    if (!fn_inst || !fn_lock || !handle || !vaddr) return -1;
+    void *mapper = fn_inst();
+    if (!mapper) return -1;
+    PB_Rect rect = {0, 0, w, h};
+    return fn_lock(mapper, handle, (int)PB_GRALLOC_USAGE_SW_WRITE_OFTEN, &rect, vaddr);
+}
+
+static int pb_gb_unlock(const void *handle) {
+    typedef void *(*get_inst_fn_t)(void);
+    typedef int (*unlock_fn_t)(void *, const void *);
+    static get_inst_fn_t fn_inst = NULL;
+    static unlock_fn_t fn_unlock = NULL;
+    if (!fn_inst || !fn_unlock) {
+        void *ui = dlopen("/system/lib/libui.so", RTLD_LAZY | RTLD_LOCAL);
+        if (!ui) ui = dlopen("libui.so", RTLD_LAZY | RTLD_LOCAL);
+        fn_inst = (get_inst_fn_t)dlsym(ui ? ui : RTLD_DEFAULT,
+                                       "_ZN7android9SingletonINS_19GraphicBufferMapperEE11getInstanceEv");
+        fn_unlock = (unlock_fn_t)dlsym(ui ? ui : RTLD_DEFAULT,
+                                       "_ZN7android19GraphicBufferMapper6unlockEPK13native_handle");
+    }
+    if (!fn_inst || !fn_unlock || !handle) return -1;
+    void *mapper = fn_inst();
+    if (!mapper) return -1;
+    return fn_unlock(mapper, handle);
+}
 
 #define OMX_VIDEO_AVCProfileBaseline     0x01u
 #define OMX_VIDEO_AVCProfileMain         0x02u
@@ -507,6 +595,114 @@ static void copy_tiler_nv12_to_i420_half_slice(
     }
 }
 
+static inline uint8_t pb_clamp_u8(int v) {
+    return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
+}
+
+static inline void neon_yuv8_to_bgra8(uint8x8_t y, uint8x8_t u, uint8x8_t v, uint8_t *dst) {
+    int16x8_t y16 = vreinterpretq_s16_u16(vmovl_u8(y));
+    int16x8_t u16 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(u)), vdupq_n_s16(128));
+    int16x8_t v16 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(v)), vdupq_n_s16(128));
+
+    int16x8_t r_off = vshrq_n_s16(vmulq_n_s16(v16, 90), 6);
+    int16x8_t g_off = vshrq_n_s16(vaddq_s16(vmulq_n_s16(u16, -22), vmulq_n_s16(v16, -46)), 6);
+    int16x8_t b_off = vshrq_n_s16(vmulq_n_s16(u16, 113), 6);
+
+    uint8x8x4_t bgra;
+    bgra.val[0] = vqmovun_s16(vaddq_s16(y16, b_off));
+    bgra.val[1] = vqmovun_s16(vaddq_s16(y16, g_off));
+    bgra.val[2] = vqmovun_s16(vaddq_s16(y16, r_off));
+    bgra.val[3] = vdup_n_u8(255);
+    vst4_u8(dst, bgra);
+}
+
+static void copy_tiler_nv12_to_bgra_slice(
+    const uint8_t *srcY, const uint8_t *srcUV,
+    int ox, int oy, int outW, int outH, int half,
+    uint8_t *dstBgra, int dstPixelStride,
+    int r0, int r1)
+{
+    (void)outH;
+    int dstRowBytes = dstPixelStride * 4;
+    for (int r = r0; r < r1; r++) {
+        int sy_row = half ? (oy + r * 2) : (oy + r);
+        int suv_row = half ? ((oy / 2) + (r & ~1)) : ((oy / 2) + (r / 2));
+        const uint8_t *yp = srcY + sy_row * 4096 + ox;
+        const uint8_t *uvp = srcUV + suv_row * 4096 + ox;
+        uint8_t *dp = dstBgra + r * dstRowBytes;
+        int x = 0;
+        if (!half) {
+            for (; x + 16 <= outW; x += 16) {
+                uint8x16_t y16 = vld1q_u8(yp + x);
+                uint8x8x2_t uv8 = vld2_u8(uvp + x);
+                uint8x8x2_t u_dup = vzip_u8(uv8.val[0], uv8.val[0]);
+                uint8x8x2_t v_dup = vzip_u8(uv8.val[1], uv8.val[1]);
+                neon_yuv8_to_bgra8(vget_low_u8(y16), u_dup.val[0], v_dup.val[0], dp);
+                neon_yuv8_to_bgra8(vget_high_u8(y16), u_dup.val[1], v_dup.val[1], dp + 32);
+                dp += 64;
+            }
+            for (; x < outW; x += 2) {
+                int u = (int)uvp[x] - 128;
+                int v = (int)uvp[x + 1] - 128;
+                int r_off = (359 * v) >> 8;
+                int g_off = (-88 * u - 183 * v) >> 8;
+                int b_off = (454 * u) >> 8;
+
+                int y0 = (int)yp[x];
+                dp[0] = pb_clamp_u8(y0 + b_off);
+                dp[1] = pb_clamp_u8(y0 + g_off);
+                dp[2] = pb_clamp_u8(y0 + r_off);
+                dp[3] = 255;
+
+                if (x + 1 < outW) {
+                    int y1 = (int)yp[x + 1];
+                    dp[4] = pb_clamp_u8(y1 + b_off);
+                    dp[5] = pb_clamp_u8(y1 + g_off);
+                    dp[6] = pb_clamp_u8(y1 + r_off);
+                    dp[7] = 255;
+                }
+                dp += 8;
+            }
+        } else {
+            for (; x + 16 <= outW; x += 16) {
+                uint8x16x2_t y_pair = vld2q_u8(yp + x * 2);
+                uint8x16_t y16 = vhaddq_u8(y_pair.val[0], y_pair.val[1]);
+                uint8x8x4_t uv_quad = vld4_u8(uvp + x * 2);
+                uint8x8_t u8 = vhadd_u8(uv_quad.val[0], uv_quad.val[2]);
+                uint8x8_t v8 = vhadd_u8(uv_quad.val[1], uv_quad.val[3]);
+                uint8x8x2_t u_dup = vzip_u8(u8, u8);
+                uint8x8x2_t v_dup = vzip_u8(v8, v8);
+                neon_yuv8_to_bgra8(vget_low_u8(y16), u_dup.val[0], v_dup.val[0], dp);
+                neon_yuv8_to_bgra8(vget_high_u8(y16), u_dup.val[1], v_dup.val[1], dp + 32);
+                dp += 64;
+            }
+            for (; x < outW; x += 2) {
+                int sx = x * 2;
+                int u = (int)uvp[sx] - 128;
+                int v = (int)uvp[sx + 1] - 128;
+                int r_off = (359 * v) >> 8;
+                int g_off = (-88 * u - 183 * v) >> 8;
+                int b_off = (454 * u) >> 8;
+
+                int y0 = ((int)yp[sx] + (int)yp[sx + 1]) >> 1;
+                dp[0] = pb_clamp_u8(y0 + b_off);
+                dp[1] = pb_clamp_u8(y0 + g_off);
+                dp[2] = pb_clamp_u8(y0 + r_off);
+                dp[3] = 255;
+
+                if (x + 1 < outW) {
+                    int y1 = ((int)yp[sx + 2] + (int)yp[sx + 3]) >> 1;
+                    dp[4] = pb_clamp_u8(y1 + b_off);
+                    dp[5] = pb_clamp_u8(y1 + g_off);
+                    dp[6] = pb_clamp_u8(y1 + r_off);
+                    dp[7] = 255;
+                }
+                dp += 8;
+            }
+        }
+    }
+}
+
 /* ---- Component state & queues ---- */
 
 #define MAX_OMX_BUFS   16
@@ -635,7 +831,8 @@ typedef struct {
     const uint8_t  *cjob_srcY;
     const uint8_t  *cjob_srcUV;
     uint8_t        *cjob_dst;
-    int             cjob_ox, cjob_oy, cjob_w, cjob_h, cjob_stride, cjob_sliceH, cjob_r0, cjob_r1, cjob_half;
+    int             cjob_ox, cjob_oy, cjob_w, cjob_h, cjob_stride, cjob_sliceH, cjob_r0, cjob_r1, cjob_half, cjob_bgra;
+    int             native_buffers;
 
     OMX_U32 state;
     OMX_U32 target_state;
@@ -1257,7 +1454,7 @@ static void update_port_geometry(PbAvcDec *d, OMX_U32 w, OMX_U32 h) {
     d->port[1].video.nFrameHeight = h;
     d->port[1].video.nStride      = (OMX_S32)w;
     d->port[1].video.nSliceHeight = h;
-    d->port[1].nBufferSize        = (w * h * 3u) / 2u;
+    d->port[1].nBufferSize        = d->native_buffers ? (w * h * 4u) : ((w * h * 3u) / 2u);
 }
 
 static void *copy_helper_main(void *arg) {
@@ -1273,10 +1470,13 @@ static void *copy_helper_main(void *arg) {
         uint8_t *dst = d->cjob_dst;
         int ox = d->cjob_ox, oy = d->cjob_oy, w = d->cjob_w, h = d->cjob_h;
         int st = d->cjob_stride, sh = d->cjob_sliceH, r0 = d->cjob_r0, r1 = d->cjob_r1, half = d->cjob_half;
+        int bgra = d->cjob_bgra;
         d->cjob_ready = 0;
         pthread_mutex_unlock(&d->cjob_lock);
 
-        if (half) {
+        if (bgra) {
+            copy_tiler_nv12_to_bgra_slice(sy, suv, ox, oy, w, h, half, dst, st, r0, r1);
+        } else if (half) {
             copy_tiler_nv12_to_i420_half_slice(sy, suv, ox, oy, w, h, dst, st, sh, r0, r1);
         } else {
             copy_tiler_nv12_to_i420_slice(sy, suv, ox, oy, w, h, dst, st, sh, r0, r1);
@@ -1288,6 +1488,39 @@ static void *copy_helper_main(void *arg) {
     }
     pthread_mutex_unlock(&d->cjob_lock);
     return NULL;
+}
+
+static void copy_tiler_nv12_to_bgra_parallel(
+    PbAvcDec *d,
+    const uint8_t *srcY, const uint8_t *srcUV,
+    int ox, int oy, int w, int h, int half,
+    uint8_t *dstBgra, int dstPixelStride)
+{
+    int mid = (h / 2) & ~1;
+    int use_2core = d->copy_helper_started && mid >= 16 && (h - mid) >= 16;
+    if (use_2core) {
+        pthread_mutex_lock(&d->cjob_lock);
+        d->cjob_srcY = srcY;
+        d->cjob_srcUV = srcUV;
+        d->cjob_dst = dstBgra;
+        d->cjob_ox = ox; d->cjob_oy = oy; d->cjob_w = w; d->cjob_h = h;
+        d->cjob_stride = dstPixelStride; d->cjob_sliceH = h;
+        d->cjob_r0 = mid; d->cjob_r1 = h; d->cjob_half = half; d->cjob_bgra = 1;
+        d->cjob_done = 0;
+        d->cjob_ready = 1;
+        pthread_cond_signal(&d->cjob_cond);
+        pthread_mutex_unlock(&d->cjob_lock);
+
+        copy_tiler_nv12_to_bgra_slice(srcY, srcUV, ox, oy, w, h, half, dstBgra, dstPixelStride, 0, mid);
+
+        pthread_mutex_lock(&d->cjob_lock);
+        while (!d->cjob_done && !d->cjob_stop) {
+            pthread_cond_wait(&d->cjob_cond, &d->cjob_lock);
+        }
+        pthread_mutex_unlock(&d->cjob_lock);
+    } else {
+        copy_tiler_nv12_to_bgra_slice(srcY, srcUV, ox, oy, w, h, half, dstBgra, dstPixelStride, 0, h);
+    }
 }
 
 static void copy_tiler_nv12_to_i420_parallel(
@@ -1305,7 +1538,7 @@ static void copy_tiler_nv12_to_i420_parallel(
         d->cjob_dst = dstI420;
         d->cjob_ox = ox; d->cjob_oy = oy; d->cjob_w = w; d->cjob_h = h;
         d->cjob_stride = dstStride; d->cjob_sliceH = dstSliceH;
-        d->cjob_r0 = mid; d->cjob_r1 = h; d->cjob_half = half;
+        d->cjob_r0 = mid; d->cjob_r1 = h; d->cjob_half = half; d->cjob_bgra = 0;
         d->cjob_done = 0;
         d->cjob_ready = 1;
         pthread_cond_signal(&d->cjob_cond);
@@ -1398,11 +1631,33 @@ static void *out_worker_main(void *arg) {
         int cw = (rf.cw > 0 && rf.cw <= w) ? rf.cw : w;
         int ch = (rf.ch > 0 && rf.ch <= h) ? rf.ch : h;
 
+        int use_native = d->native_buffers;
         d->copy_busy = 1;
         pthread_mutex_unlock(&d->lock);
 
         double tc0 = now_ms();
-        if (srcY && srcUV && out->pBuffer && out->nAllocLen >= need) {
+        if (use_native && srcY && srcUV && out->pPlatformPrivate) {
+            const PB_ANativeWindowBuffer *nb = (const PB_ANativeWindowBuffer *)out->pPlatformPrivate;
+            void *vaddr = NULL;
+            int lrc = (nb->handle && nb->width > 0 && nb->height > 0)
+                      ? pb_gb_lock(nb->handle, nb->width, nb->height, &vaddr) : -1;
+            if (lrc == 0 && vaddr) {
+                int copy_w = (cw < nb->width) ? cw : nb->width;
+                int copy_h = (ch < nb->height) ? ch : nb->height;
+                int dst_px_stride = (nb->stride >= copy_w) ? nb->stride : nb->width;
+                copy_tiler_nv12_to_bgra_parallel(d, srcY, srcUV, rf.ox, rf.oy, copy_w, copy_h,
+                                                 rf.half_scale, (uint8_t *)vaddr, dst_px_stride);
+                pb_gb_unlock(nb->handle);
+                out->nFilledLen = (OMX_U32)(dst_px_stride * nb->height * 4);
+            } else {
+                if (d->err_log_cnt < 5) {
+                    d->err_log_cnt++;
+                    omx_log("pb_gb_lock failed: rc=%d handle=%p %dx%d vaddr=%p",
+                            lrc, nb->handle, nb->width, nb->height, vaddr);
+                }
+                out->nFilledLen = 0;
+            }
+        } else if (srcY && srcUV && out->pBuffer && out->nAllocLen >= need) {
             copy_tiler_nv12_to_i420_parallel(d, srcY, srcUV, rf.ox, rf.oy, cw, ch, rf.half_scale, out->pBuffer, stride, sliceH);
             out->nFilledLen = need;
         } else {
@@ -1993,9 +2248,15 @@ static OMX_ERRORTYPE pb_get_parameter(OMX_HANDLETYPE h, OMX_U32 index, OMX_PTR p
         } else {
             if (f->nIndex > 0) { err = OMX_ErrorNoMore; break; }
             f->eCompressionFormat = OMX_VIDEO_CodingUnused;
-            f->eColorFormat = OMX_COLOR_FormatYUV420Planar;
+            f->eColorFormat = d->native_buffers ? PB_HAL_PIXEL_FORMAT_RGBA_8888 : OMX_COLOR_FormatYUV420Planar;
             f->xFramerate = 0;
         }
+        break;
+    }
+    case PB_OMX_IndexGetAndroidNativeBufferUsage: {
+        PB_GetAndroidNativeBufferUsageParams *u = (PB_GetAndroidNativeBufferUsageParams *)params;
+        if (u->nPortIndex != 1) { err = OMX_ErrorBadPortIndex; break; }
+        u->nUsage = PB_GRALLOC_USAGE_SW_WRITE_OFTEN;
         break;
     }
     case OMX_IndexParamVideoProfileLevelQuerySupported: {
@@ -2048,6 +2309,10 @@ static OMX_ERRORTYPE pb_get_parameter(OMX_HANDLETYPE h, OMX_U32 index, OMX_PTR p
     return err;
 }
 
+static OMX_ERRORTYPE pb_alloc_or_use_buf_locked(
+    PbAvcDec *d, OMX_BUFFERHEADERTYPE **ppBuf, OMX_U32 port,
+    OMX_PTR appPriv, OMX_U32 sizeBytes, OMX_U8 *extBuf, OMX_PTR platformPriv);
+
 static OMX_ERRORTYPE pb_set_parameter(OMX_HANDLETYPE h, OMX_U32 index, OMX_PTR params) {
     PbAvcDec *d = (PbAvcDec *)h;
     if (!params) return OMX_ErrorBadParameter;
@@ -2055,6 +2320,36 @@ static OMX_ERRORTYPE pb_set_parameter(OMX_HANDLETYPE h, OMX_U32 index, OMX_PTR p
     OMX_ERRORTYPE err = OMX_ErrorNone;
 
     switch (index) {
+    case PB_OMX_IndexEnableAndroidNativeBuffers: {
+        PB_EnableAndroidNativeBuffersParams *p = (PB_EnableAndroidNativeBuffersParams *)params;
+        if (p->nPortIndex != 1) { err = OMX_ErrorBadPortIndex; break; }
+        d->native_buffers = (p->enable != 0);
+        d->port[1].video.eColorFormat = d->native_buffers ? PB_HAL_PIXEL_FORMAT_RGBA_8888 : OMX_COLOR_FormatYUV420Planar;
+        update_port_geometry(d, d->port[1].video.nFrameWidth, d->port[1].video.nFrameHeight);
+        omx_log("enableAndroidNativeBuffers(port=%u, enable=%u) -> colorFmt=0x%x",
+                p->nPortIndex, p->enable, d->port[1].video.eColorFormat);
+        break;
+    }
+    case PB_OMX_IndexUseAndroidNativeBuffer: {
+        PB_UseAndroidNativeBufferParams *p = (PB_UseAndroidNativeBufferParams *)params;
+        if (p->nPortIndex != 1 || !p->bufferHeader || !p->nativeBuffer || !(*p->nativeBuffer)) {
+            err = OMX_ErrorBadParameter;
+            break;
+        }
+        const PB_ANativeWindowBuffer *nb = *p->nativeBuffer;
+        /* If passed directly instead of sp<ANativeWindowBuffer>&, detect via _bfr magic (0x5f626672) */
+        if (nb->magic != 0x5f626672 && ((const PB_ANativeWindowBuffer *)p->nativeBuffer)->magic == 0x5f626672) {
+            nb = (const PB_ANativeWindowBuffer *)p->nativeBuffer;
+        }
+        OMX_U32 alloc_len = (OMX_U32)((nb->stride > 0 ? nb->stride : nb->width) * nb->height * 4);
+        err = pb_alloc_or_use_buf_locked(d, p->bufferHeader, 1, p->pAppPrivate, alloc_len,
+                                         (OMX_U8 *)(uintptr_t)nb->handle, (OMX_PTR)nb);
+        if (err == OMX_ErrorNone && d->port_buf_count[1] == 1) {
+            omx_log("useAndroidNativeBuffer: magic=0x%x %dx%d stride=%d fmt=0x%x handle=%p",
+                    nb->magic, nb->width, nb->height, nb->stride, nb->format, nb->handle);
+        }
+        break;
+    }
     case OMX_IndexParamStandardComponentRole: {
         OMX_PARAM_COMPONENTROLETYPE *r = (OMX_PARAM_COMPONENTROLETYPE *)params;
         if (strcmp((const char *)r->cRole, d->ci->omx_role) != 0 &&
@@ -2083,7 +2378,9 @@ static OMX_ERRORTYPE pb_set_parameter(OMX_HANDLETYPE h, OMX_U32 index, OMX_PTR p
     case OMX_IndexParamVideoPortFormat: {
         OMX_VIDEO_PARAM_PORTFORMATTYPE *f = (OMX_VIDEO_PARAM_PORTFORMATTYPE *)params;
         if (f->nPortIndex >= 2) { err = OMX_ErrorBadPortIndex; break; }
-        if (f->nPortIndex == 1 && f->eColorFormat != OMX_COLOR_FormatYUV420Planar &&
+        if (f->nPortIndex == 1 &&
+            f->eColorFormat != OMX_COLOR_FormatYUV420Planar &&
+            f->eColorFormat != PB_HAL_PIXEL_FORMAT_RGBA_8888 &&
             f->eColorFormat != OMX_COLOR_FormatUnused) {
             err = OMX_ErrorUnsupportedSetting;
         }
@@ -2128,7 +2425,20 @@ static OMX_ERRORTYPE pb_set_config(OMX_HANDLETYPE h, OMX_U32 index, OMX_PTR cfg)
 }
 
 static OMX_ERRORTYPE pb_get_extension_index(OMX_HANDLETYPE h, OMX_STRING name, OMX_U32 *index) {
-    (void)h; (void)name; (void)index;
+    (void)h;
+    if (!name || !index) return OMX_ErrorBadParameter;
+    if (strcmp(name, "OMX.google.android.index.enableAndroidNativeBuffers") == 0) {
+        *index = PB_OMX_IndexEnableAndroidNativeBuffers;
+        return OMX_ErrorNone;
+    }
+    if (strcmp(name, "OMX.google.android.index.getAndroidNativeBufferUsage") == 0) {
+        *index = PB_OMX_IndexGetAndroidNativeBufferUsage;
+        return OMX_ErrorNone;
+    }
+    if (strcmp(name, "OMX.google.android.index.useAndroidNativeBuffer") == 0) {
+        *index = PB_OMX_IndexUseAndroidNativeBuffer;
+        return OMX_ErrorNone;
+    }
     return OMX_ErrorUnsupportedIndex;
 }
 
@@ -2146,20 +2456,16 @@ static OMX_ERRORTYPE pb_tunnel_request(OMX_HANDLETYPE h, OMX_U32 p, OMX_HANDLETY
     return OMX_ErrorNotImplemented;
 }
 
-static OMX_ERRORTYPE pb_alloc_or_use_buf(
-    OMX_HANDLETYPE h, OMX_BUFFERHEADERTYPE **ppBuf, OMX_U32 port,
-    OMX_PTR appPriv, OMX_U32 sizeBytes, OMX_U8 *extBuf)
+static OMX_ERRORTYPE pb_alloc_or_use_buf_locked(
+    PbAvcDec *d, OMX_BUFFERHEADERTYPE **ppBuf, OMX_U32 port,
+    OMX_PTR appPriv, OMX_U32 sizeBytes, OMX_U8 *extBuf, OMX_PTR platformPriv)
 {
-    PbAvcDec *d = (PbAvcDec *)h;
     if (port >= 2 || !ppBuf) return OMX_ErrorBadParameter;
-    pthread_mutex_lock(&d->lock);
     if (d->port_buf_count[port] >= MAX_OMX_BUFS) {
-        pthread_mutex_unlock(&d->lock);
         return OMX_ErrorInsufficientResources;
     }
     OMX_BUFFERHEADERTYPE *hdr = (OMX_BUFFERHEADERTYPE *)calloc(1, sizeof(OMX_BUFFERHEADERTYPE));
     if (!hdr) {
-        pthread_mutex_unlock(&d->lock);
         return OMX_ErrorInsufficientResources;
     }
     OMX_U8 *mem = extBuf;
@@ -2168,7 +2474,6 @@ static OMX_ERRORTYPE pb_alloc_or_use_buf(
         mem = (OMX_U8 *)malloc(sizeBytes > 0 ? sizeBytes : 16);
         if (!mem) {
             free(hdr);
-            pthread_mutex_unlock(&d->lock);
             return OMX_ErrorInsufficientResources;
         }
         owned = 1;
@@ -2178,6 +2483,7 @@ static OMX_ERRORTYPE pb_alloc_or_use_buf(
     hdr->pBuffer = mem;
     hdr->nAllocLen = sizeBytes;
     hdr->pAppPrivate = appPriv;
+    hdr->pPlatformPrivate = platformPriv;
     if (port == 0) hdr->nInputPortIndex = 0;
     else           hdr->nOutputPortIndex = 1;
 
@@ -2188,8 +2494,19 @@ static OMX_ERRORTYPE pb_alloc_or_use_buf(
         d->port[port].bPopulated = OMX_TRUE;
     *ppBuf = hdr;
     pthread_cond_broadcast(&d->cond);
-    pthread_mutex_unlock(&d->lock);
     return OMX_ErrorNone;
+}
+
+static OMX_ERRORTYPE pb_alloc_or_use_buf(
+    OMX_HANDLETYPE h, OMX_BUFFERHEADERTYPE **ppBuf, OMX_U32 port,
+    OMX_PTR appPriv, OMX_U32 sizeBytes, OMX_U8 *extBuf)
+{
+    PbAvcDec *d = (PbAvcDec *)h;
+    if (port >= 2 || !ppBuf) return OMX_ErrorBadParameter;
+    pthread_mutex_lock(&d->lock);
+    OMX_ERRORTYPE err = pb_alloc_or_use_buf_locked(d, ppBuf, port, appPriv, sizeBytes, extBuf, NULL);
+    pthread_mutex_unlock(&d->lock);
+    return err;
 }
 
 static OMX_ERRORTYPE pb_use_buffer(

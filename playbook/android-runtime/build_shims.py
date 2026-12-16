@@ -1031,6 +1031,33 @@ int snd_mixer_open_pcm(void **handle, void *pcm) {
 int snd_pcm_plugin_set_enable(void *handle, int plugin) { return 0; }
 
 /*
+ * PlayBook's omap4abe-wm8994 hardware PCM channel only accepts 48000 Hz in
+ * snd_pcm_channel_params(), rejecting 44100 Hz (YouTube/ExoPlayer AAC, music
+ * players) with -EINVAL / SND_PCM_PARAMS_BAD_RATE (5). BB10's audio.primary
+ * already uses snd_pcm_plugin_setup()/snd_pcm_plugin_write(), so falling back
+ * to snd_pcm_plugin_params() engages libasound's built-in rate converter.
+ */
+int snd_pcm_channel_params(void *handle, void *params) {
+    typedef int (*params_fn_t)(void *, void *);
+    static params_fn_t real_chan_params = NULL;
+    static params_fn_t real_plug_params = NULL;
+    if (!real_chan_params || !real_plug_params) {
+        void *h = get_libasound_handle();
+        if (h) {
+            if (!real_chan_params) real_chan_params = (params_fn_t)dlsym(h, "snd_pcm_channel_params");
+            if (!real_plug_params) real_plug_params = (params_fn_t)dlsym(h, "snd_pcm_plugin_params");
+        }
+    }
+    int r = real_chan_params ? real_chan_params(handle, params) : -ENOSYS;
+    if (r == -EINVAL && real_plug_params) {
+        int pr = real_plug_params(handle, params);
+        compat_log("bb10_compat: snd_pcm_channel_params -> -EINVAL, fallback snd_pcm_plugin_params -> %d", pr);
+        return pr;
+    }
+    return r;
+}
+
+/*
  * PlayBook's SGX540 libIMGegl.so stalls for 1 second on cross-context
  * eglClientWaitSyncKHR() calls (notably Android 4.3 WebView's GL tile queue:
  * "BufferQueue: dequeueBuffer: timeout waiting for fence"). Flush commands and
