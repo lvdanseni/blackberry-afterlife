@@ -148,16 +148,21 @@ Full step-by-step flashing and initial rooting background is in [notes/rooting-p
 | Optional: Android 4.3 + 4 APKs (`--with-android43`) | **~5 min** | Includes ~90 s first-boot `dalvik-cache` build + VLC/KOReader/Open Camera/Chroma Doze |
 | Optional: Home Screen layout + health check (`--apply-layout`) | **~20 s** | Restarts launcher cleanly and verifies 21 checks |
 | **Total: fresh flash -> full restore (all options + 4 APKs)** | **~16-18 min** | `~7 min` flash + `~1-2 min` Dev Mode + `~8.5 min` one-command `setup-playbook.sh` |
-| **Subsequent tethered re-root after reboot** | **~15-20 s** | Tap the **Dev Mode** Home Screen shortcut, then run `PlayBook-root-setup-V3.py` |
+| **Subsequent tethered re-root after reboot** | **~15-20 s** | Tap the **Dev Mode** Home Screen shortcut, then run `playbook/scripts/reroot-playbook.sh` |
 
 ### 2. Re-rooting after a reboot (tethered, ~15-20 seconds)
 Root on Tablet OS 2.1 is **tethered**: rebooting resets RAM overlays and turns Development Mode off. Stock `launcher-secure` verifies `sys.android`'s `MANIFEST.MF` on first launch after a cold boot and blocks all unsigned `.bar` apps, so neither a standalone "Root" app nor a persistent `start-android-core.sh` edit can run before tethered re-root. After a reboot:
 
 1. On the tablet, turn **Development Mode** back on (tap the **Dev Mode** shortcut or *Settings -> Security -> Development Mode*) and plug in USB.
-2. From Linux, run the root script once:
+2. From Linux, run the one-command non-interactive re-root wrapper (waits for USB Dev Mode, runs `PlayBook-root-setup-V3.py` with loud restoration checks, verifies `start-android-core.sh`, and syncs the clock):
    ```sh
-   python3 playbook/third-party/psyden/PlayBook-root-setup-V3.py --ip 169.254.0.1 --password <device-password>
+   ./playbook/scripts/reroot-playbook.sh
    ```
+   To skip the password prompt on future reboots, save your Dev Mode password once in an untracked, gitignored file (`chmod 600`):
+   ```sh
+   printf 'PB_DEV_PASSWORD="your-dev-password"\n' > playbook/.local-devmode.env && chmod 600 playbook/.local-devmode.env
+   ```
+   Pass `--start-android43` to also launch Android 4.3 automatically right after re-root.
 
 With [root-kit-hardening.diff](root-kit-hardening.diff) applied, that single command restores key-only root SSH, applies the OpenSSL 1.0.2u TLS 1.2 upgrade for the stock Browser, reloads patched `launcher-secure`, stops unused PlayBook daemons (`ema`, `printd`, `ebm`, `pim`), and starts `android43_ctl` (with one-tap Android 4.3 launch, single-app RAM reclaim, and clean power-off handling).
 

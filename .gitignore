@@ -1,9 +1,11 @@
 # Large files and other people's work stay out of the repo. Each README says where to get them.
 
-# Never commit: private keys, and the device host keys inside the AutoRoot toolkit
+# Never commit: private keys, device passwords, and the device host keys inside the AutoRoot toolkit
 leap/keys-orig/
 *_rsa_key
 id_rsa*
+*.local.env
+playbook/.local-devmode.env
 
 # Firmware, toolkits and downloaded apps (big, and not ours to redistribute)
 leap/firmware/
