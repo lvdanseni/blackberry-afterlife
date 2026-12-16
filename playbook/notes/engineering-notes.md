@@ -115,11 +115,41 @@ Inspection of PlayBook's `/base/lib/firmware/ducati/base_image_app_m3.xem3` (Jan
 | `ivahd_vc1vdec` | Wired (`OMX.playbook.video.decoder.vc1`) | WMV3/WMV9 (RCV v2) and VC-1 AP (Annex-E) via `ACodec` `video/x-ms-wmv` & `video/wvc1` bridge |
 | `ivahd_vp6dec`, `ivahd_vp7dec`, `ivahd_realvdec` | Not wired | Obsolete Flash/RealVideo formats not routed by Android Stagefright or VLC MediaCodec |
 | `ivahd_jpegvdec` | Not wired | Still-image MJPEG only |
-| VP8, VP9, HEVC, AV1 | Not possible on hardware | PlayBook's 2013 firmware omits TI's later `ivahd_vp8vdec` (and Linux `ipumm` blobs are incompatible with PlayBook's QNX SysLink/ISS camera/display services). VP9, HEVC, and AV1 are physically impossible on 2011 OMAP4430 IVA-HD fixed-function silicon; play them via CPU software decode in VLC at 360p |
+| VP8, VP9, HEVC, AV1 | VP9 via SW OMX; others CPU-only | PlayBook's 2013 firmware omits TI's later `ivahd_vp8vdec` (and Linux `ipumm` blobs are incompatible with PlayBook's QNX SysLink/ISS camera/display services). VP9, HEVC, and AV1 cannot run on 2011 OMAP4430 IVA-HD fixed-function silicon; VP9 is exposed system-wide through `OMX.playbook.video.decoder.vp9` (static 2-thread ARM NEON `libvpx`), while VP8/HEVC/AV1 play via CPU in VLC at 360p |
 
 ---
 
-## 6. Related Guides
+## 6. `MediaCodec` Surface, VP9, Opus, & 44.1 kHz Audio Research and Benchmarks
+
+Detailed binary findings verified on PlayBook OS 2.1 + BB10 Android 4.3 (`libstagefright.so`, `libui.so`, `libhwplatform.so`, `libstagefright_soft_{vpx,vorbis}dec.so`) so future maintainers do not have to re-reverse-engineer these ABIs:
+
+### Verified BB10 / PlayBook ABI constants and quirks
+- **44.1 kHz audio (`libasound`):** PlayBook's `omap4abe-wm8994` ALSA hardware driver supports 48 kHz natively and rejects 44.1 kHz in `snd_pcm_channel_params()` with `-EINVAL` (`SND_PCM_PARAMS_BAD_RATE = 5`), causing ExoPlayer/YouTube `AudioTrack init failed: 0, Config(44100, 12, 45152)`. Falling back to QNX's built-in `snd_pcm_plugin_params()` in `libbb10_compat.so.1` enables transparent software resampling to 48 kHz (`rc = 0`).
+- **OMX `ANativeWindow` / `GraphicBuffer` v1 extension:** Advertising `OMX.google.android.index.useAndroidNativeBuffer` (omitting v2) makes `OMXNodeInstance::useGraphicBuffer()` pass `PB_UseAndroidNativeBufferParams` with `const sp<ANativeWindowBuffer>&` (a pointer-to-pointer) at offset `+20`. The pointed `ANativeWindowBuffer` begins with magic `0x5f626672` (`_bfr`).
+- **`GraphicBufferMapper` mangled symbol:** In BB10's `libui.so`, the singleton getter is `_ZN7android9SingletonINS_19GraphicBufferMapperEE11getInstanceEv` (under `Singleton`, not `GraphicBufferMapper`), with `lock` = `_ZN7android19GraphicBufferMapper4lockEPK13native_handleiRKNS_4RectEPPv` and `unlock` = `_ZN7android19GraphicBufferMapper6unlockEPK13native_handle`.
+- **BGRA pixel order on PlayBook SGX 540:** Disassembly of `_Z31gralloc_format_to_native_formati` in `libhwplatform.so` confirmed both `HAL_PIXEL_FORMAT_RGBA_8888 (1)` and `HAL_PIXEL_FORMAT_BGRA_8888 (5)` map to `8` (`SCREEN_FORMAT_RGBA8888`), which is little-endian `[B, G, R, A]` in memory on QNX Screen (matching `android43_host.c` and the Camera preview hook).
+- **SGX 540 gralloc 32-pixel stride padding vs. `ABuffer` `CHECK_LE`:** For non-32-aligned widths (e.g., `854x480`), gralloc allocates `nb->stride = 864` (`864 * 480 * 4 = 1,658,880 B`), whereas `ACodec::allocateOutputBuffersFromNativeWindow()` sizes its `ABuffer` to `port[1].nBufferSize` (`854 * 480 * 4 = 1,639,680 B`). Setting `nAllocLen = port[1].nBufferSize` and clamping `nFilledLen <= nAllocLen` (while writing pixels using `nb->stride`) prevents `ABuffer.cpp:63 CHECK_LE` aborts in both `playbook_omx_dce.c` and `playbook_omx_sw.c`.
+- **BB10 Android 4.3 OMX enum values (verified via `objdump -d`):** `OMX_VIDEO_CodingVPX = 9`, `OMX_AUDIO_CodingPCM = 2`, `OMX_AUDIO_CodingVORBIS = 24`, `OMX_IndexParamAudioPcm = 0x04000002`, `OMX_IndexParamAudioVorbis = 0x0400001b`, and `sizeof(OMX_PARAM_PORTDEFINITIONTYPE) = 96`.
+- **Static SW codec footprint:** `build_sw_codecs.py` cross-compiles static ARMv7 NEON `libvpx.a` (`v1.13.1`, VP9 decoder only, `363,836 B`) and fixed-point `libopus.a` (`v1.5.2`, `469,308 B`) into git-ignored `out/sw-codecs/` in ~21 s; the combined `libstagefrighthw.so` (all 5 Ducati HW + VP9 + Opus decoders) is `445,408 B` with `NEEDED=['libm.so.2', 'libsocket.so.3', 'libc.so.3']`.
+
+### Measured PlayBook hardware benchmarks (`MediaCodec` via `app_process`)
+
+| Codec & Resolution | Output Path | Before / Baseline | After (`libstagefrighthw.so`) | Notes |
+| --- | --- | --- | --- | --- |
+| **Ducati H.264** `640x360` | Surface (`ANativeWindow`) | `15.6 fps` (scalar `64.65 ms`) | **118.8 fps** (NEON `7.22 ms`) | **7.6x speedup** from dual-core `vst4_u8` |
+| **Ducati H.264** `640x360` | ByteBuffer / I420 (VLC) | `112.3 fps` | **112.3 fps** | Zero regression on VLC path |
+| **Ducati H.264** `854x480` | ByteBuffer / Surface | Surface aborted (`stride=864`) | **64.4 fps** (I420) / **62.3 fps** (Surface) | Gralloc stride clamp verified |
+| **Ducati H.264** `1280x720` | ByteBuffer / Surface | Surface unsupported | **56.0 fps** (I420) / **38.5 fps** (Surface) | `dec 22.94 ms`, `neon 26.13 ms` |
+| **Ducati H.264** `1920x1080 -> 960x540` | ByteBuffer / Surface | Surface unsupported | **29.9 fps** (I420) / **29.3 fps** (Surface) | Dynamic Port 1 half-scale reconfig |
+| **SW VP9** `640x360` | ByteBuffer / Surface | Unsupported (`-1010`) | **103.3 fps** (I420) / **94.0 fps** (Surface) | 2-thread ARM NEON `libvpx` (`60/60`f) |
+| **SW VP9** `854x480` | Surface (`stride=864`) | Unsupported (`-1010`) | **51.6 fps** (`60/60`f in `1162 ms`) | Stride clamp + NEON BGRA |
+| **SW VP9** `1280x720` | ByteBuffer / Surface | Unsupported (`-1010`) | **27.9 fps** (I420) / **25.2 fps** (Surface) | Full 720p (`60/60`f) |
+| **SW VP9** `1920x1080 -> 960x540` | Surface (`ANativeWindow`) | Unsupported (`-1010`) | **15.4 fps** (`45/45`f in `2922 ms`) | Dynamic Port 1 half-scale reconfig |
+| **SW Opus** 48 kHz stereo | Audio PCM (16-bit LE) | Unsupported (`-1010`) | **5.5x realtime** (`362 ms` for 2 s) | Fixed-point `libopus`, `OpusHead` `pre_skip` trim, RMS `2045.2` |
+
+---
+
+## 7. Related Guides
 
 - [rooting-playbook-from-linux.md](rooting-playbook-from-linux.md): Step-by-step Linux flashing, rooting, security hardening, and key-format write-up.
 - [../PB-BROWSER-BUILD-GUIDE.md](../PB-BROWSER-BUILD-GUIDE.md): Full WPE WebKit 2.36.8 + OpenSSL 3.5.0 cross-compilation guide and QNX 6.5 pitfalls.
