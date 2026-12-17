@@ -443,7 +443,7 @@ if [ -d '$VLC_DIR' ] && [ ! -f '$VLC_DIR/shared_prefs/org.videolan.vlc_preferenc
     cat <<'EOF' > '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml'
 <?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\" ?>
 <map>
-    <boolean name=\"first_run\" value=\"false\" />
+    <int name=\"first_run\" value=\"13070105\" />
     <boolean name=\"onboarding_done\" value=\"true\" />
 </map>
 EOF
@@ -452,7 +452,15 @@ EOF
     chmod 660 '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' 2>/dev/null || true
     echo '  Seeded VLC onboarding_done preference.'
 elif [ -f '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' ]; then
-    echo '  [OK] VLC preferences already present.'
+    if grep -q '<boolean name=\"first_run\"' '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' 2>/dev/null; then
+        sed 's|<boolean name=\"first_run\"[^>]*/>|<int name=\"first_run\" value=\"13070105\" />|g' '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' > '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml.tmp' && mv '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml.tmp' '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml'
+        VLC_OWN=\$(ls -ldn '$VLC_DIR' | awk '{print \$3 \":\" \$4}')
+        chown \"\$VLC_OWN\" '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' 2>/dev/null || true
+        chmod 660 '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' 2>/dev/null || true
+        echo '  Repaired VLC first_run preference type (boolean -> int).'
+    else
+        echo '  [OK] VLC preferences already present.'
+    fi
 fi
 "
 

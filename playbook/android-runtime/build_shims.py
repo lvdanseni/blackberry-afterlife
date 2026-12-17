@@ -164,6 +164,7 @@ COMPAT_C = r"""
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <math.h>
 #include <pthread.h>
 #include <signal.h>
@@ -2511,6 +2512,136 @@ static double bb10_bionic_atof(const char *s) {
     return strtod(s ? s : "0", NULL);
 }
 
+static float bb10_bionic_strtof(const char *s, char **endptr) {
+    return strtof(s ? s : "", endptr);
+}
+
+static long double bb10_bionic_strtold(const char *s, char **endptr) {
+    return (long double)strtod(s ? s : "", endptr);
+}
+
+static double bb10_bionic_strtod_l(const char *s, char **endptr, void *loc) {
+    (void)loc;
+    return strtod(s ? s : "", endptr);
+}
+
+static float bb10_bionic_strtof_l(const char *s, char **endptr, void *loc) {
+    (void)loc;
+    return strtof(s ? s : "", endptr);
+}
+
+static long double bb10_bionic_strtold_l(const char *s, char **endptr, void *loc) {
+    (void)loc;
+    return (long double)strtod(s ? s : "", endptr);
+}
+
+static long long bb10_bionic_strtoll_l(const char *s, char **endptr, int base, void *loc) {
+    (void)loc;
+    return strtoll(s ? s : "", endptr, base);
+}
+
+static unsigned long long bb10_bionic_strtoull_l(const char *s, char **endptr, int base, void *loc) {
+    (void)loc;
+    return strtoull(s ? s : "", endptr, base);
+}
+
+static int bb10_bionic_abs(int x) { return x < 0 ? -x : x; }
+static long bb10_bionic_labs(long x) { return x < 0 ? -x : x; }
+static long long bb10_bionic_llabs(long long x) { return x < 0 ? -x : x; }
+static intmax_t bb10_bionic_imaxabs(intmax_t x) { return x < 0 ? -x : x; }
+
+static imaxdiv_t bb10_bionic_imaxdiv(intmax_t numer, intmax_t denom) {
+    imaxdiv_t r;
+    r.quot = numer / denom;
+    r.rem = numer % denom;
+    return r;
+}
+
+static int bb10_bionic_isfinite(double x) {
+    uint64_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    return ((bits >> 52) & 0x7ffULL) != 0x7ffULL ? 1 : 0;
+}
+
+static uint64_t g_bb10_rand_state = 1ULL;
+
+static void bb10_bionic_srand(unsigned int seed) {
+    g_bb10_rand_state = seed ? (uint64_t)seed : 1ULL;
+}
+
+static int bb10_bionic_rand(void) {
+    uint64_t s = g_bb10_rand_state * 6364136223846793005ULL + 1ULL;
+    g_bb10_rand_state = s;
+    return (int)((s >> 33) & 0x7fffffffULL);
+}
+
+static void bb10_bionic_srandom(unsigned int seed) {
+    bb10_bionic_srand(seed);
+}
+
+static long bb10_bionic_random(void) {
+    return (long)bb10_bionic_rand();
+}
+
+static char *bb10_bionic_stpcpy(char *dst, const char *src) {
+    while ((*dst = *src) != '\0') { dst++; src++; }
+    return dst;
+}
+
+static char *bb10_bionic_stpncpy(char *dst, const char *src, size_t n) {
+    while (n > 0 && *src != '\0') {
+        *dst++ = *src++;
+        n--;
+    }
+    char *ret = dst;
+    while (n > 0) {
+        *dst++ = '\0';
+        n--;
+    }
+    return ret;
+}
+
+static void *bb10_bionic_mempcpy(void *dst, const void *src, size_t n) {
+    memcpy(dst, src, n);
+    return (unsigned char *)dst + n;
+}
+
+static char *bb10_bionic_strchrnul(const char *s, int c) {
+    unsigned char ch = (unsigned char)c;
+    while (*s && (unsigned char)*s != ch) s++;
+    return (char *)s;
+}
+
+static void *bb10_bionic_rawmemchr(const void *s, int c) {
+    const unsigned char *p = (const unsigned char *)s;
+    unsigned char ch = (unsigned char)c;
+    while (*p != ch) p++;
+    return (void *)p;
+}
+
+static void bb10_bionic_explicit_bzero(void *buf, size_t n) {
+    volatile unsigned char *p = (volatile unsigned char *)buf;
+    while (n--) *p++ = 0;
+}
+
+static int bb10_bionic_fd_isset_chk(int fd, const void *set, size_t set_size) {
+    if (!set || fd < 0 || (size_t)(fd / 8) >= set_size) return 0;
+    const unsigned long *bits = (const unsigned long *)set;
+    return (int)((bits[(unsigned int)fd / 32u] >> ((unsigned int)fd % 32u)) & 1UL);
+}
+
+static void bb10_bionic_fd_set_chk(int fd, void *set, size_t set_size) {
+    if (!set || fd < 0 || (size_t)(fd / 8) >= set_size) return;
+    unsigned long *bits = (unsigned long *)set;
+    bits[(unsigned int)fd / 32u] |= (1UL << ((unsigned int)fd % 32u));
+}
+
+static void bb10_bionic_fd_clr_chk(int fd, void *set, size_t set_size) {
+    if (!set || fd < 0 || (size_t)(fd / 8) >= set_size) return;
+    unsigned long *bits = (unsigned long *)set;
+    bits[(unsigned int)fd / 32u] &= ~(1UL << ((unsigned int)fd % 32u));
+}
+
 static unsigned long bb10_bionic_getauxval(unsigned long type) {
     /* AT_HWCAP (16): VFP + NEON + VFPv3 on PlayBook OMAP4430 Cortex-A9 (no IDIV) */
     if (type == 16UL) return 0x3040UL; /* HWCAP_VFP | HWCAP_NEON | HWCAP_VFPv3 */
@@ -2518,15 +2649,46 @@ static unsigned long bb10_bionic_getauxval(unsigned long type) {
 }
 
 static void *bb10_ndk_extra_lookup(void *userdata, const char *name) {
+    static const struct { const char *name; void *fn; } syms[] = {
+        { "sigemptyset",    (void *)&bb10_bionic_sigemptyset },
+        { "sigfillset",     (void *)&bb10_bionic_sigfillset },
+        { "sigaddset",      (void *)&bb10_bionic_sigaddset },
+        { "sigdelset",      (void *)&bb10_bionic_sigdelset },
+        { "sigismember",    (void *)&bb10_bionic_sigismember },
+        { "atof",           (void *)&bb10_bionic_atof },
+        { "strtof",         (void *)&bb10_bionic_strtof },
+        { "strtold",        (void *)&bb10_bionic_strtold },
+        { "strtod_l",       (void *)&bb10_bionic_strtod_l },
+        { "strtof_l",       (void *)&bb10_bionic_strtof_l },
+        { "strtold_l",      (void *)&bb10_bionic_strtold_l },
+        { "strtoll_l",      (void *)&bb10_bionic_strtoll_l },
+        { "strtoull_l",     (void *)&bb10_bionic_strtoull_l },
+        { "abs",            (void *)&bb10_bionic_abs },
+        { "labs",           (void *)&bb10_bionic_labs },
+        { "llabs",          (void *)&bb10_bionic_llabs },
+        { "imaxabs",        (void *)&bb10_bionic_imaxabs },
+        { "imaxdiv",        (void *)&bb10_bionic_imaxdiv },
+        { "isfinite",       (void *)&bb10_bionic_isfinite },
+        { "rand",           (void *)&bb10_bionic_rand },
+        { "srand",          (void *)&bb10_bionic_srand },
+        { "random",         (void *)&bb10_bionic_random },
+        { "srandom",        (void *)&bb10_bionic_srandom },
+        { "stpcpy",         (void *)&bb10_bionic_stpcpy },
+        { "stpncpy",        (void *)&bb10_bionic_stpncpy },
+        { "mempcpy",        (void *)&bb10_bionic_mempcpy },
+        { "strchrnul",      (void *)&bb10_bionic_strchrnul },
+        { "rawmemchr",      (void *)&bb10_bionic_rawmemchr },
+        { "explicit_bzero", (void *)&bb10_bionic_explicit_bzero },
+        { "__FD_ISSET_chk", (void *)&bb10_bionic_fd_isset_chk },
+        { "__FD_SET_chk",   (void *)&bb10_bionic_fd_set_chk },
+        { "__FD_CLR_chk",   (void *)&bb10_bionic_fd_clr_chk },
+        { "getauxval",      (void *)&bb10_bionic_getauxval },
+    };
     (void)userdata;
     if (!name) return NULL;
-    if (strcmp(name, "sigemptyset") == 0) return (void *)&bb10_bionic_sigemptyset;
-    if (strcmp(name, "sigfillset") == 0)  return (void *)&bb10_bionic_sigfillset;
-    if (strcmp(name, "sigaddset") == 0)   return (void *)&bb10_bionic_sigaddset;
-    if (strcmp(name, "sigdelset") == 0)   return (void *)&bb10_bionic_sigdelset;
-    if (strcmp(name, "sigismember") == 0) return (void *)&bb10_bionic_sigismember;
-    if (strcmp(name, "atof") == 0)        return (void *)&bb10_bionic_atof;
-    if (strcmp(name, "getauxval") == 0)   return (void *)&bb10_bionic_getauxval;
+    for (size_t i = 0; i < sizeof(syms) / sizeof(syms[0]); i++) {
+        if (strcmp(name, syms[i].name) == 0) return syms[i].fn;
+    }
     return NULL;
 }
 

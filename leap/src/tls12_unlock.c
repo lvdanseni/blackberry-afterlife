@@ -22,10 +22,21 @@
  *    to fail with "Incorrect signature". Interposing EVP_DigestUpdate fixes the
  *    0xA0 -> 0x31 tag strictly for complete DER [0] blobs containing both PKCS#9
  *    contentType and messageDigest OIDs.
+ * 4. Modern ARMv7 Android NDK binaries (such as SmartTube's libj2v8.so) link
+ *    against Android 5.0+ (API 21) Bionic exports like sigemptyset/sigfillset/
+ *    sigaddset/sigdelset/sigismember, atof, and getauxval that were static
+ *    inlines in Android 4.3 NDK headers and omitted from BB10's Bionic libc.so.
+ *    Interposing linker_set_preload() registers a lazy preload library
+ *    (libbb10_ndk_extra.so) via libandroidloader.so's linker_add_lazy_external()
+ *    so those symbols resolve cleanly at dlopen() time.
  */
 #include <dlfcn.h>
+#include <errno.h>
+#include <inttypes.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define SSL_CTRL_OPTIONS       32
@@ -222,4 +233,262 @@ int EVP_DigestUpdate(void *ctx, const void *data, size_t cnt) {
         return real_fn(ctx, fixed, cnt);
     }
     return real_fn(ctx, data, cnt);
+}
+
+/* --- Android 5.0+ (API 21) Bionic symbol preload for ARMv7 NDK libraries --- */
+/*
+ * Every function below is strictly ABI-safe across Bionic ARM32 and QNX ARM32:
+ * pure scalar/pointer math, 32-bit Bionic sigset_t/fd_set bit ops, or self-contained
+ * state. Never forward heap allocators or OS struct syscalls (stat/termios/statvfs)
+ * across the Bionic/QNX boundary.
+ */
+
+static int bb10_bionic_sigemptyset(unsigned long *set) {
+    if (!set) { errno = EINVAL; return -1; }
+    *set = 0UL;
+    return 0;
+}
+
+static int bb10_bionic_sigfillset(unsigned long *set) {
+    if (!set) { errno = EINVAL; return -1; }
+    *set = ~0UL;
+    return 0;
+}
+
+static int bb10_bionic_sigaddset(unsigned long *set, int signum) {
+    if (!set || signum < 1 || signum > 32) { errno = EINVAL; return -1; }
+    *set |= (1UL << (signum - 1));
+    return 0;
+}
+
+static int bb10_bionic_sigdelset(unsigned long *set, int signum) {
+    if (!set || signum < 1 || signum > 32) { errno = EINVAL; return -1; }
+    *set &= ~(1UL << (signum - 1));
+    return 0;
+}
+
+static int bb10_bionic_sigismember(const unsigned long *set, int signum) {
+    if (!set || signum < 1 || signum > 32) { errno = EINVAL; return -1; }
+    return (int)((*set >> (signum - 1)) & 1UL);
+}
+
+static double bb10_bionic_atof(const char *s) {
+    return strtod(s ? s : "0", NULL);
+}
+
+static float bb10_bionic_strtof(const char *s, char **endptr) {
+    return strtof(s ? s : "", endptr);
+}
+
+static long double bb10_bionic_strtold(const char *s, char **endptr) {
+    return (long double)strtod(s ? s : "", endptr);
+}
+
+static double bb10_bionic_strtod_l(const char *s, char **endptr, void *loc) {
+    (void)loc;
+    return strtod(s ? s : "", endptr);
+}
+
+static float bb10_bionic_strtof_l(const char *s, char **endptr, void *loc) {
+    (void)loc;
+    return strtof(s ? s : "", endptr);
+}
+
+static long double bb10_bionic_strtold_l(const char *s, char **endptr, void *loc) {
+    (void)loc;
+    return (long double)strtod(s ? s : "", endptr);
+}
+
+static long long bb10_bionic_strtoll_l(const char *s, char **endptr, int base, void *loc) {
+    (void)loc;
+    return strtoll(s ? s : "", endptr, base);
+}
+
+static unsigned long long bb10_bionic_strtoull_l(const char *s, char **endptr, int base, void *loc) {
+    (void)loc;
+    return strtoull(s ? s : "", endptr, base);
+}
+
+static int bb10_bionic_abs(int x) { return x < 0 ? -x : x; }
+static long bb10_bionic_labs(long x) { return x < 0 ? -x : x; }
+static long long bb10_bionic_llabs(long long x) { return x < 0 ? -x : x; }
+static intmax_t bb10_bionic_imaxabs(intmax_t x) { return x < 0 ? -x : x; }
+
+static imaxdiv_t bb10_bionic_imaxdiv(intmax_t numer, intmax_t denom) {
+    imaxdiv_t r;
+    r.quot = numer / denom;
+    r.rem = numer % denom;
+    return r;
+}
+
+static int bb10_bionic_isfinite(double x) {
+    uint64_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    return ((bits >> 52) & 0x7ffULL) != 0x7ffULL ? 1 : 0;
+}
+
+static uint64_t g_bb10_rand_state = 1ULL;
+
+static void bb10_bionic_srand(unsigned int seed) {
+    g_bb10_rand_state = seed ? (uint64_t)seed : 1ULL;
+}
+
+static int bb10_bionic_rand(void) {
+    uint64_t s = g_bb10_rand_state * 6364136223846793005ULL + 1ULL;
+    g_bb10_rand_state = s;
+    return (int)((s >> 33) & 0x7fffffffULL);
+}
+
+static void bb10_bionic_srandom(unsigned int seed) {
+    bb10_bionic_srand(seed);
+}
+
+static long bb10_bionic_random(void) {
+    return (long)bb10_bionic_rand();
+}
+
+static char *bb10_bionic_stpcpy(char *dst, const char *src) {
+    while ((*dst = *src) != '\0') { dst++; src++; }
+    return dst;
+}
+
+static char *bb10_bionic_stpncpy(char *dst, const char *src, size_t n) {
+    while (n > 0 && *src != '\0') {
+        *dst++ = *src++;
+        n--;
+    }
+    char *ret = dst;
+    while (n > 0) {
+        *dst++ = '\0';
+        n--;
+    }
+    return ret;
+}
+
+static void *bb10_bionic_mempcpy(void *dst, const void *src, size_t n) {
+    memcpy(dst, src, n);
+    return (unsigned char *)dst + n;
+}
+
+static char *bb10_bionic_strchrnul(const char *s, int c) {
+    unsigned char ch = (unsigned char)c;
+    while (*s && (unsigned char)*s != ch) s++;
+    return (char *)s;
+}
+
+static void *bb10_bionic_rawmemchr(const void *s, int c) {
+    const unsigned char *p = (const unsigned char *)s;
+    unsigned char ch = (unsigned char)c;
+    while (*p != ch) p++;
+    return (void *)p;
+}
+
+static void bb10_bionic_explicit_bzero(void *buf, size_t n) {
+    volatile unsigned char *p = (volatile unsigned char *)buf;
+    while (n--) *p++ = 0;
+}
+
+static int bb10_bionic_fd_isset_chk(int fd, const void *set, size_t set_size) {
+    if (!set || fd < 0 || (size_t)(fd / 8) >= set_size) return 0;
+    const unsigned long *bits = (const unsigned long *)set;
+    return (int)((bits[(unsigned int)fd / 32u] >> ((unsigned int)fd % 32u)) & 1UL);
+}
+
+static void bb10_bionic_fd_set_chk(int fd, void *set, size_t set_size) {
+    if (!set || fd < 0 || (size_t)(fd / 8) >= set_size) return;
+    unsigned long *bits = (unsigned long *)set;
+    bits[(unsigned int)fd / 32u] |= (1UL << ((unsigned int)fd % 32u));
+}
+
+static void bb10_bionic_fd_clr_chk(int fd, void *set, size_t set_size) {
+    if (!set || fd < 0 || (size_t)(fd / 8) >= set_size) return;
+    unsigned long *bits = (unsigned long *)set;
+    bits[(unsigned int)fd / 32u] &= ~(1UL << ((unsigned int)fd % 32u));
+}
+
+static unsigned long bb10_bionic_getauxval(unsigned long type) {
+    /* AT_HWCAP (16): VFP | NEON | VFPv3 baseline across all BB10 ARMv7 devices */
+    if (type == 16UL) return 0x3040UL;
+    return 0UL;
+}
+
+static void *bb10_ndk_extra_lookup(void *userdata, const char *name) {
+    static const struct { const char *name; void *fn; } syms[] = {
+        { "sigemptyset",    (void *)&bb10_bionic_sigemptyset },
+        { "sigfillset",     (void *)&bb10_bionic_sigfillset },
+        { "sigaddset",      (void *)&bb10_bionic_sigaddset },
+        { "sigdelset",      (void *)&bb10_bionic_sigdelset },
+        { "sigismember",    (void *)&bb10_bionic_sigismember },
+        { "atof",           (void *)&bb10_bionic_atof },
+        { "strtof",         (void *)&bb10_bionic_strtof },
+        { "strtold",        (void *)&bb10_bionic_strtold },
+        { "strtod_l",       (void *)&bb10_bionic_strtod_l },
+        { "strtof_l",       (void *)&bb10_bionic_strtof_l },
+        { "strtold_l",      (void *)&bb10_bionic_strtold_l },
+        { "strtoll_l",      (void *)&bb10_bionic_strtoll_l },
+        { "strtoull_l",     (void *)&bb10_bionic_strtoull_l },
+        { "abs",            (void *)&bb10_bionic_abs },
+        { "labs",           (void *)&bb10_bionic_labs },
+        { "llabs",          (void *)&bb10_bionic_llabs },
+        { "imaxabs",        (void *)&bb10_bionic_imaxabs },
+        { "imaxdiv",        (void *)&bb10_bionic_imaxdiv },
+        { "isfinite",       (void *)&bb10_bionic_isfinite },
+        { "rand",           (void *)&bb10_bionic_rand },
+        { "srand",          (void *)&bb10_bionic_srand },
+        { "random",         (void *)&bb10_bionic_random },
+        { "srandom",        (void *)&bb10_bionic_srandom },
+        { "stpcpy",         (void *)&bb10_bionic_stpcpy },
+        { "stpncpy",        (void *)&bb10_bionic_stpncpy },
+        { "mempcpy",        (void *)&bb10_bionic_mempcpy },
+        { "strchrnul",      (void *)&bb10_bionic_strchrnul },
+        { "rawmemchr",      (void *)&bb10_bionic_rawmemchr },
+        { "explicit_bzero", (void *)&bb10_bionic_explicit_bzero },
+        { "__FD_ISSET_chk", (void *)&bb10_bionic_fd_isset_chk },
+        { "__FD_SET_chk",   (void *)&bb10_bionic_fd_set_chk },
+        { "__FD_CLR_chk",   (void *)&bb10_bionic_fd_clr_chk },
+        { "getauxval",      (void *)&bb10_bionic_getauxval },
+    };
+    (void)userdata;
+    if (!name) return NULL;
+    for (size_t i = 0; i < sizeof(syms) / sizeof(syms[0]); i++) {
+        if (strcmp(name, syms[i].name) == 0) return syms[i].fn;
+    }
+    return NULL;
+}
+
+void linker_set_preload(const char *preloads) {
+    typedef void (*set_preload_fn)(const char *);
+    typedef int (*add_lazy_fn)(const char *, void *, void *(*)(void *, const char *));
+    static set_preload_fn real_set = NULL;
+    static add_lazy_fn real_add_lazy = NULL;
+    static int added_extra = 0;
+
+    void *h = dlopen("/system/lib/libandroidloader.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!h) h = dlopen("libandroidloader.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!real_set) {
+        set_preload_fn f = (set_preload_fn)dlsym(RTLD_NEXT, "linker_set_preload");
+        if (f && f != &linker_set_preload) real_set = f;
+        else if (h) {
+            f = (set_preload_fn)dlsym(h, "linker_set_preload");
+            if (f && f != &linker_set_preload) real_set = f;
+        }
+    }
+    if (!real_add_lazy && h) {
+        real_add_lazy = (add_lazy_fn)dlsym(h, "linker_add_lazy_external");
+    }
+    if (!real_set) return;
+
+    if (!added_extra && real_add_lazy) {
+        added_extra = 1;
+        real_add_lazy("libbb10_ndk_extra.so", NULL, &bb10_ndk_extra_lookup);
+    }
+    char buf[512];
+    if (preloads && preloads[0] && strstr(preloads, "libbb10_ndk_extra.so") == NULL) {
+        snprintf(buf, sizeof(buf), "%s:libbb10_ndk_extra.so", preloads);
+        real_set(buf);
+    } else if (!preloads || !preloads[0]) {
+        real_set("libbb10_ndk_extra.so");
+    } else {
+        real_set(preloads);
+    }
 }
