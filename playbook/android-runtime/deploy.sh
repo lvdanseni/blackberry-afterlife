@@ -321,7 +321,7 @@ if [ -d /var/bb10rt/data/data/org.videolan.vlc ]; then
     <string name="opengl">0</string>
     <string name="hardware_acceleration">1</string>
     <string name="deblocking">-1</string>
-    <boolean name="first_run" value="false" />
+    <int name="first_run" value="13070105" />
     <boolean name="onboarding_done" value="true" />
 </map>
 EOF

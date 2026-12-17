@@ -421,6 +421,53 @@ static void sync_volume_file(void) {
     write_tmp_int(VOL_FILE, pct);
 }
 
+static int is_safe_tz(const char *s) {
+    if (!s || !s[0] || strlen(s) > 64) return 0;
+    for (const char *p = s; *p; p++) {
+        if (!(isalnum((unsigned char)*p) || *p == '/' || *p == '_' || *p == '-' || *p == '+')) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*
+ * BB10's QNXSettingsSync subscribes to /pps/services/clock/status and passes
+ * PlayBook's raw POSIX TZ string (e.g. EST5EDT,M3.2.0,M11.1.0) to Android's
+ * AlarmManager.setTimeZone(), which fails Java tzdata lookup and overwrites
+ * persist.sys.timezone with "GMT". Keep Android 4.3 locked to the canonical
+ * IANA timezone saved in /var/bb10rt/timezone by sync-time.sh.
+ */
+static void sync_android_timezone(void) {
+    if (access("/tmp/android43_ready", F_OK) != 0) return;
+    char want[80] = {0};
+    FILE *fw = fopen("/var/bb10rt/timezone", "r");
+    if (!fw) return;
+    if (!fgets(want, sizeof(want), fw)) { fclose(fw); return; }
+    fclose(fw);
+    size_t wl = strlen(want);
+    while (wl > 0 && (want[wl - 1] == '\n' || want[wl - 1] == '\r')) want[--wl] = '\0';
+    if (!is_safe_tz(want)) return;
+
+    char cur[80] = {0};
+    FILE *fc = fopen("/var/bb10rt/data/property/persist.sys.timezone", "r");
+    if (fc) {
+        size_t n = fread(cur, 1, sizeof(cur) - 1, fc);
+        fclose(fc);
+        cur[n] = '\0';
+        while (n > 0 && (cur[n - 1] == '\n' || cur[n - 1] == '\r')) cur[--n] = '\0';
+    }
+    if (strcmp(cur, want) == 0) return;
+
+    char *sp_argv[] = {"/var/bb10rt/a43", "/system/bin/setprop", "persist.sys.timezone", want, NULL};
+    run_cmd_wait("/var/bb10rt/a43", sp_argv, 10);
+    char *bc_argv[] = {
+        "/var/bb10rt/a43", "am", "broadcast", "-a",
+        "android.intent.action.TIMEZONE_CHANGED", "--es", "time-zone", want, NULL
+    };
+    run_cmd_wait("/var/bb10rt/a43", bc_argv, 15);
+}
+
 static void adjust_volume(int up) {
     int fd = open("/pps/services/audio/control", O_RDWR);
     if (fd >= 0) {
@@ -649,6 +696,7 @@ int main(void) {
         }
         if ((tick % 50) == 0) {
             sync_volume_file();
+            sync_android_timezone();
         }
 
         /* 1. One-tap auto-start when live Android 4.3 BAR is opened after reboot */

@@ -163,6 +163,16 @@ mode::stopped
 EOF
 fi
 
+# Refresh /pps/services/clock/status datechange to the current QNX epoch before Android
+# init starts so BB10's QNXSettingsSync never rewinds the system clock to an old
+# timestamp left behind by a previous sync-time.sh run.
+if [ -w /pps/services/clock/status ]; then
+    NOW_EPOCH=$(date -u +%s 2>/dev/null || true)
+    if [ -n "$NOW_EPOCH" ] && [ "$NOW_EPOCH" -gt 1700000000 ] 2>/dev/null; then
+        echo "datechange::$NOW_EPOCH" >> /pps/services/clock/status 2>/dev/null || true
+    fi
+fi
+
 # Auto-populate hide_backbar=1 in qnx_settings.db (app_settings table) for every
 # installed package before SystemUI starts, reclaiming 47 px and preventing
 # SGX 540 wsegl-screen.so NavigationBar resize crashes when switching apps.
@@ -217,9 +227,9 @@ if [ -x /var/bb10rt/android43_ctl ] && ! pidin -F "%n" | grep -q "android43_ctl"
 fi
 LD_PRELOAD=/var/bb10rt/shims/libbb10_compat.so.1 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/init </dev/null >/var/bb10rt/logs/init-p2.log 2>&1 &
 
-# 6. Wait for boot, then wake Android PowerManager if it booted asleep
+# 6. Wait for boot (up to 150s so dexopt + QNXSettingsSync finish before timezone sync)
 i=0
-while [ $i -lt 65 ]; do
+while [ $i -lt 150 ]; do
     if grep -q "Boot is finished" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null; then
         break
     fi
@@ -230,43 +240,48 @@ echo "85|SYNCING CLOCK & DISPLAY..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage
 sleep 3
 
-# 7. Map PlayBook's POSIX TZ string (e.g. EST05EDT04,M3.2.0/2,M11.1.0/2) to an
-# Android tzdata ID. BB10's QNXSettingsSync pushes the raw POSIX string from
+# 7. Map PlayBook's timezone to a canonical Android tzdata ID. BB10's QNXSettingsSync
+# pushes the raw POSIX string (e.g. EST05EDT04,M3.2.0/2,M11.1.0/2) from
 # /pps/services/clock/status, which Java TimeZone rejects and falls back to UTC.
-PB_TZ=""
-if [ -r /pps/services/clock/status ]; then
-    PB_TZ=$(sed -n 's/^timezonechange:[^:]*://p' /pps/services/clock/status | sed -n '1p')
-fi
 AND_TZ=""
-case "$PB_TZ" in
-    EST05EDT*|EST5EDT*) AND_TZ="EST5EDT" ;;
-    CST06CDT*|CST6CDT*) AND_TZ="CST6CDT" ;;
-    MST07MDT*|MST7MDT*) AND_TZ="MST7MDT" ;;
-    PST08PDT*|PST8PDT*) AND_TZ="PST8PDT" ;;
-    EST05|EST5)         AND_TZ="EST" ;;
-    MST07|MST7)         AND_TZ="MST" ;;
-    HST*)               AND_TZ="HST" ;;
-    CET*)               AND_TZ="CET" ;;
-    EET*)               AND_TZ="EET" ;;
-    WET*)               AND_TZ="WET" ;;
-    MET*)               AND_TZ="MET" ;;
-    UTC*|GMT*)          AND_TZ="UTC" ;;
-    *)
-        OFF=$(date +%z 2>/dev/null)
-        SIGN=$(echo "$OFF" | sed 's/^\([+-]\).*/\1/')
-        HRS=$(echo "$OFF" | sed 's/^[+-]0*\([0-9][0-9]*\)..$/\1/')
-        MINS=$(echo "$OFF" | sed 's/^[+-]..\([0-9][0-9]\)$/\1/')
-        if [ "$MINS" = "00" ] && [ -n "$HRS" ]; then
-            if [ "$HRS" = "0" ]; then
-                AND_TZ="UTC"
-            elif [ "$SIGN" = "-" ]; then
-                AND_TZ="Etc/GMT+$HRS"
-            elif [ "$SIGN" = "+" ]; then
-                AND_TZ="Etc/GMT-$HRS"
+if [ -r /var/bb10rt/timezone ]; then
+    AND_TZ=$(sed -n '1p' /var/bb10rt/timezone 2>/dev/null | tr -d '\r\n')
+fi
+if [ -z "$AND_TZ" ]; then
+    PB_TZ=""
+    if [ -r /pps/services/clock/status ]; then
+        PB_TZ=$(sed -n 's/^timezonechange:[^:]*://p' /pps/services/clock/status | sed -n '1p')
+    fi
+    case "$PB_TZ" in
+        EST05EDT*|EST5EDT*) AND_TZ="America/New_York" ;;
+        CST06CDT*|CST6CDT*) AND_TZ="America/Chicago" ;;
+        MST07MDT*|MST7MDT*) AND_TZ="America/Denver" ;;
+        PST08PDT*|PST8PDT*) AND_TZ="America/Los_Angeles" ;;
+        EST05|EST5)         AND_TZ="EST" ;;
+        MST07|MST7)         AND_TZ="MST" ;;
+        HST*)               AND_TZ="Pacific/Honolulu" ;;
+        CET*)               AND_TZ="Europe/Berlin" ;;
+        EET*)               AND_TZ="Europe/Athens" ;;
+        WET*)               AND_TZ="Europe/London" ;;
+        MET*)               AND_TZ="MET" ;;
+        UTC*|GMT*)          AND_TZ="UTC" ;;
+        *)
+            OFF=$(date +%z 2>/dev/null)
+            SIGN=$(echo "$OFF" | sed 's/^\([+-]\).*/\1/')
+            HRS=$(echo "$OFF" | sed 's/^[+-]0*\([0-9][0-9]*\)..$/\1/')
+            MINS=$(echo "$OFF" | sed 's/^[+-]..\([0-9][0-9]\)$/\1/')
+            if [ "$MINS" = "00" ] && [ -n "$HRS" ]; then
+                if [ "$HRS" = "0" ]; then
+                    AND_TZ="UTC"
+                elif [ "$SIGN" = "-" ]; then
+                    AND_TZ="Etc/GMT+$HRS"
+                elif [ "$SIGN" = "+" ]; then
+                    AND_TZ="Etc/GMT-$HRS"
+                fi
             fi
-        fi
-        ;;
-esac
+            ;;
+    esac
+fi
 # Wake display and open PBLauncher FIRST so no slow/hung broadcast receiver can ever
 # leave SurfaceFlinger asleep on a black screen. Never send keyevent 26 twice rapidly
 # (KEYCODE_POWER is a toggle and can put the screen back to sleep).

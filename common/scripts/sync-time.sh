@@ -70,12 +70,20 @@ else
     # BlackBerry PlayBook (Tablet OS 2.1): uses POSIX TZ strings
     setconf _CS_TIMEZONE '$POSIX_TZ'
     echo '_CS_TIMEZONE::$POSIX_TZ' >> /pps/services/confstr/_CS_TIMEZONE
-    echo 'tzDatabaseId::$IANA_TZ' >> /pps/system/settings
+    if [ -d /var/bb10rt ]; then
+        echo '$IANA_TZ' > /var/bb10rt/timezone
+        chmod 644 /var/bb10rt/timezone
+    fi
     {
         echo 'datechange::$EPOCH_NOW'
         echo 'timezonechange::$POSIX_TZ'
     } >> /pps/services/clock/status
     /sbin/rtc -s hw 2>/dev/null || true
+    if [ -f /tmp/android43_ready ] && [ -x /var/bb10rt/a43 ]; then
+        sleep 2
+        /var/bb10rt/a43 /system/bin/setprop persist.sys.timezone '$IANA_TZ' 2>/dev/null || true
+        /var/bb10rt/a43 am broadcast -a android.intent.action.TIMEZONE_CHANGED --es time-zone '$IANA_TZ' >/dev/null 2>&1 || true
+    fi
     echo 'PlayBook local time:' \$(date)
     echo 'PlayBook UTC time:  ' \$(date -u)
     echo 'PlayBook TIMEZONE:  ' \$(getconf TIMEZONE)
