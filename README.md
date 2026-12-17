@@ -58,8 +58,9 @@ We do not host or link directly to third-party APK binaries. Every app below is 
 
 ```text
 common/      Shared across BB10 phones and PlayBook:
-             - al-browser/    Shared AL Browser source, icon generator, build.sh & deploy.sh
-             - scripts/       Shared bb10mt_pw_guard.py, sync-time.sh, sync_cacerts.py, build_fdroid_static_db.py, seed_fdroid_defaults.py
+             - al-browser/     Shared AL Browser source, icon generator, build.sh & deploy.sh
+             - fdroid-catalog/ Local web catalog to browse, filter, and save Android 4.3 F-Droid APKs into apks/
+             - scripts/        Shared bb10mt_pw_guard.py, sync-time.sh, sync_cacerts.py, build_fdroid_static_db.py, sync-fdroid-db.sh, seed_fdroid_defaults.py
              - al_inspect.py, 51-blackberry.rules, root-methods.md
 
 leap/        BlackBerry 10 revival guide & scripts (tested on Leap STR100-2):

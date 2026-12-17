@@ -48,6 +48,7 @@ playbook/analysis/image-diff/
 # Upstream bb10mt clone (Leap ID 06002e0a merged upstream in commit d45b66b)
 common/bb10mt-src/
 common/al-browser/build/
+common/fdroid-catalog/data/
 
 # Scratch notes / unedited raw drafts / tidy review staging
 raw/

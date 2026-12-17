@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="catalog-token" content="__CATALOG_TOKEN__">
+  <title>F-Droid Catalog (Android 4.3)</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <button id="sidebarToggle" class="btn btn-icon mobile-only" type="button" aria-label="Toggle filters" title="Toggle filters">
+        <span class="hamburger"></span>
+      </button>
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">4.3</span>
+        <div class="brand-text">
+          <h1>F-Droid Catalog</h1>
+          <span id="headerStats" class="muted-text">Loading...</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="target-control" role="group" aria-label="Default download folder">
+        <span class="target-label">Save to:</span>
+        <div class="segmented" id="targetSegmented">
+          <button type="button" class="seg-btn active" data-target="common" title="Shared across BB10 and PlayBook">common/apks</button>
+          <button type="button" class="seg-btn" data-target="leap" title="BlackBerry 10 phones only">leap/apks</button>
+          <button type="button" class="seg-btn" data-target="playbook" title="BlackBerry PlayBook only">playbook/apks</button>
+        </div>
+      </div>
+
+      <button id="localDrawerBtn" class="btn btn-secondary" type="button" title="View APKs currently in your local apks folders">
+        Local APKs <span id="localCountBadge" class="pill-count">0</span>
+      </button>
+
+      <div class="rebuild-wrap">
+        <button id="rebuildBtn" class="btn btn-secondary" type="button" title="Re-download fresh F-Droid indexes and rebuild local database">
+          Refresh DB
+        </button>
+      </div>
+
+      <button id="themeToggle" class="btn btn-secondary btn-icon" type="button" title="Switch theme" aria-label="Switch theme">
+        <span id="themeIcon">Light</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside id="sidebar" class="sidebar" aria-label="Catalog filters">
+      <div class="sidebar-header">
+        <h2>Filters</h2>
+        <button id="resetAllBtn" class="btn-link" type="button">Reset all</button>
+      </div>
+
+      <details class="filter-group" open>
+        <summary>Local Folder</summary>
+        <div class="filter-body" id="localFilterList"></div>
+      </details>
+
+      <details class="filter-group" open>
+        <summary>Popularity (Stars &amp; F-Droid) <span id="starsSelectedHint" class="group-hint"></span></summary>
+        <div class="filter-body" id="starsFilterList"></div>
+      </details>
+
+      <details class="filter-group">
+        <summary>Source &amp; Maturity <span id="sourceSelectedHint" class="group-hint"></span></summary>
+        <div class="filter-body" id="sourceMaturityList"></div>
+      </details>
+
+      <details class="filter-group" open>
+        <summary>Repository</summary>
+        <div class="filter-body" id="repoFilterList"></div>
+      </details>
+
+      <details class="filter-group" open>
+        <summary>Categories <span id="catSelectedHint" class="group-hint"></span></summary>
+        <div class="filter-body">
+          <input id="catSearch" class="mini-input" type="search" placeholder="Filter categories..." autocomplete="off">
+          <div id="catFilterList" class="check-list"></div>
+          <button id="catShowMore" class="btn-link small-btn" type="button">Show all categories</button>
+        </div>
+      </details>
+
+      <details class="filter-group" open>
+        <summary>Dates (Updated &amp; Added)</summary>
+        <div class="filter-body">
+          <div class="range-block">
+            <label class="range-label">Last Updated Year</label>
+            <div class="range-row">
+              <select id="updMinYear" class="select-sm" aria-label="Updated minimum year"></select>
+              <span class="range-sep">to</span>
+              <select id="updMaxYear" class="select-sm" aria-label="Updated maximum year"></select>
+            </div>
+          </div>
+          <div class="range-block">
+            <label class="range-label">First Added Year</label>
+            <div class="range-row">
+              <select id="addMinYear" class="select-sm" aria-label="Added minimum year"></select>
+              <span class="range-sep">to</span>
+              <select id="addMaxYear" class="select-sm" aria-label="Added maximum year"></select>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <details class="filter-group" open>
+        <summary>APK Size</summary>
+        <div class="filter-body" id="sizeFilterList"></div>
+      </details>
+
+      <details class="filter-group">
+        <summary>Exclude Permissions <span id="permSelectedHint" class="group-hint"></span></summary>
+        <div class="filter-body" id="permFilterList"></div>
+      </details>
+
+      <details class="filter-group">
+        <summary>Anti-Features <span id="afSelectedHint" class="group-hint"></span></summary>
+        <div class="filter-body">
+          <select id="afMode" class="select-sm full-width" aria-label="Anti-feature filter mode">
+            <option value="any">Any (show all)</option>
+            <option value="clean">Clean only (zero anti-features)</option>
+            <option value="exclude">Exclude checked anti-features</option>
+            <option value="include">Only apps with checked anti-features</option>
+          </select>
+          <div id="afFilterList" class="check-list spaced-top"></div>
+        </div>
+      </details>
+
+      <details class="filter-group">
+        <summary>Runtime &amp; Compatibility</summary>
+        <div class="filter-body">
+          <div class="range-block">
+            <label class="range-label" for="runtimeFilter">Code Type</label>
+            <select id="runtimeFilter" class="select-sm full-width">
+              <option value="any">Any (Java + Native ARM)</option>
+              <option value="java">Pure Java / Dalvik only</option>
+              <option value="native">Includes Native ARM libs</option>
+            </select>
+          </div>
+          <div class="range-block">
+            <label class="range-label" for="targetSdkFilter">Target Android API</label>
+            <select id="targetSdkFilter" class="select-sm full-width">
+              <option value="any">Any targetSdk</option>
+              <option value="modern">Modern (API 26+ / Android 8+)</option>
+              <option value="mid">Mid (API 21-25 / Android 5-7)</option>
+              <option value="classic">Classic (API &lt;= 20 / Android 4.4-)</option>
+            </select>
+          </div>
+          <div class="range-block">
+            <label class="range-label">Minimum API (minSdk)</label>
+            <div class="range-row">
+              <select id="minSdkFrom" class="select-sm" aria-label="minSdk from"></select>
+              <span class="range-sep">to</span>
+              <select id="minSdkTo" class="select-sm" aria-label="minSdk to"></select>
+            </div>
+          </div>
+          <div class="range-block">
+            <label class="range-label">Exclude Features</label>
+            <div id="featExcludeList" class="check-list"></div>
+          </div>
+        </div>
+      </details>
+
+      <details class="filter-group">
+        <summary>License <span id="licSelectedHint" class="group-hint"></span></summary>
+        <div class="filter-body" id="licFilterList"></div>
+      </details>
+    </aside>
+
+    <main class="main">
+      <div class="toolbar">
+        <div class="search-wrap">
+          <input id="searchInput" class="search-input" type="search" placeholder="Search apps, packages, summaries, authors, categories... (press /)" autocomplete="off">
+          <button id="searchClear" class="search-clear hidden" type="button" aria-label="Clear search">&times;</button>
+        </div>
+        <div class="toolbar-controls">
+          <select id="sortSelect" class="select-main" aria-label="Sort apps">
+            <option value="updated_desc">Updated: Newest first</option>
+            <option value="pop_desc">Popularity: Combined</option>
+            <option value="stars_desc">Stars: Most first</option>
+            <option value="fdhits_desc">F-Droid Downloads: Most first</option>
+            <option value="stars_asc">Stars: Fewest first</option>
+            <option value="updated_asc">Updated: Oldest first</option>
+            <option value="added_desc">Added: Newest first</option>
+            <option value="added_asc">Added: Oldest first</option>
+            <option value="name_asc">Name: A to Z</option>
+            <option value="name_desc">Name: Z to A</option>
+            <option value="size_asc">Size: Smallest first</option>
+            <option value="size_desc">Size: Largest first</option>
+            <option value="perms_asc">Permissions: Fewest first</option>
+            <option value="versions_desc">Versions: Most first</option>
+          </select>
+          <div class="segmented" id="viewSegmented" role="group" aria-label="View mode">
+            <button type="button" class="seg-btn active" data-view="cards">Cards</button>
+            <button type="button" class="seg-btn" data-view="table">Table</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="presetsRow" class="presets-row" role="group" aria-label="Quick filter presets"></div>
+
+      <div class="results-bar">
+        <div id="resultsCount" class="results-count">Loading catalog...</div>
+        <div id="activePills" class="active-pills"></div>
+      </div>
+
+      <div id="resultsContainer" class="results-container"></div>
+
+      <div id="paginationBar" class="pagination-bar hidden">
+        <button id="prevPageBtn" class="btn btn-secondary" type="button">Previous</button>
+        <span id="pageInfo" class="muted-text"></span>
+        <button id="nextPageBtn" class="btn btn-secondary" type="button">Next</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- App Detail Slide-Over Drawer -->
+  <div id="drawerBackdrop" class="backdrop hidden"></div>
+  <section id="detailDrawer" class="drawer hidden" aria-label="App details" aria-modal="true" role="dialog">
+    <div id="detailContent" class="drawer-inner"></div>
+  </section>
+
+  <!-- Local APKs Inventory Drawer -->
+  <section id="localDrawer" class="drawer hidden" aria-label="Local APK inventory" aria-modal="true" role="dialog">
+    <div id="localDrawerContent" class="drawer-inner"></div>
+  </section>
+
+  <!-- Screenshot Lightbox -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Screenshot preview">
+    <button id="lightboxClose" class="lightbox-close" type="button" aria-label="Close">&times;</button>
+    <img id="lightboxImg" src="" alt="App screenshot">
+  </div>
+
+  <!-- Active Downloads Toast Queue -->
+  <div id="jobsDock" class="jobs-dock hidden" aria-live="polite">
+    <div class="jobs-header">
+      <span id="jobsTitle">Downloads</span>
+      <button id="jobsDismiss" class="btn-link small-btn" type="button">Hide</button>
+    </div>
+    <div id="jobsList" class="jobs-list"></div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
