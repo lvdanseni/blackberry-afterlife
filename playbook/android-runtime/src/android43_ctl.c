@@ -39,8 +39,11 @@ static const char *INSTALL_RES_TMP   = "/tmp/android43_install_res.tmp";
 static const char *STAGED_APK_HOST   = "/var/bb10rt/data/local/tmp/pb_install.apk";
 static const char *STAGED_APK_ANDR   = "/data/local/tmp/pb_install.apk";
 static const char *RUNLEVEL_FILE     = "/dev/shmem/runlevel";
+static const char *VOL_FILE          = "/tmp/android43_vol";
+static const char *ORIENT_FILE       = "/tmp/android43_orient";
 
 static volatile sig_atomic_t g_shutdown_req = 0;
+static int g_portrait_mode = 0;
 
 static void on_term_signal(int sig) {
     (void)sig;
@@ -391,18 +394,66 @@ static void get_foreground_pkgs(char *cur_focus, size_t cur_sz, char *focus_app,
     }
 }
 
-static void handle_kill_foreground(void) {
-    char pkg[128] = {0};
-    char focus_app[128] = {0};
-    get_foreground_pkgs(pkg, sizeof(pkg), focus_app, sizeof(focus_app));
+static void write_tmp_int(const char *path, int val) {
+    char buf[32];
+    int n = snprintf(buf, sizeof(buf), "%d\n", val);
+    if (n <= 0) return;
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) return;
+    (void)write(fd, buf, (size_t)n);
+    close(fd);
+    chmod(path, 0666);
+}
 
-    const char *target = (pkg[0] && is_safe_pkg(pkg)) ? pkg :
-                         (focus_app[0] && is_safe_pkg(focus_app)) ? focus_app : NULL;
-    if (target) {
-        char *stop_argv[] = {"/var/bb10rt/a43", "am", "force-stop", (char *)target, NULL};
-        run_cmd_wait("/var/bb10rt/a43", stop_argv, 15);
+static void sync_volume_file(void) {
+    int fd = open("/pps/services/audio/status", O_RDONLY);
+    if (fd < 0) return;
+    char buf[4096];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) return;
+    buf[n] = '\0';
+    char *p = strstr(buf, "output.speaker.volume:n:");
+    if (!p) return;
+    int pct = (int)(atof(p + 24) + 0.5);
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    write_tmp_int(VOL_FILE, pct);
+}
+
+static void adjust_volume(int up) {
+    int fd = open("/pps/services/audio/control", O_RDWR);
+    if (fd >= 0) {
+        const char *msg = up
+            ? "msg::increase_output_level\nid::1\ndat:json:{}\n"
+            : "msg::decrease_output_level\nid::1\ndat:json:{}\n";
+        (void)write(fd, msg, strlen(msg));
+        usleep(80000);
+        char resp[512];
+        (void)read(fd, resp, sizeof(resp));
+        close(fd);
     }
+    sync_volume_file();
+}
 
+static void handle_toggle_orient(void) {
+    g_portrait_mode = !g_portrait_mode;
+    write_tmp_int(ORIENT_FILE, g_portrait_mode);
+    /* True 90-degree display rotation lock via native /system/bin/service
+     * (requires ro.qnx.rotation_enabled=1 in init.cfg).
+     * Verified from framework.odex IWindowManager$Stub and PlayBook PhoneWindowManager:
+     *   65 = TRANSACTION_freezeRotation(int rotation)
+     *   0  = Surface.ROTATION_0 (Landscape 1024x600)
+     *   3  = Surface.ROTATION_270 (PlayBook mPortraitRotation, Portrait 600x1024) */
+    const char *rot = g_portrait_mode ? "3" : "0";
+    char *argv[] = {
+        "/var/bb10rt/a43", "service", "call", "window", "65",
+        "i32", (char *)rot, NULL
+    };
+    run_cmd_wait("/var/bb10rt/a43", argv, 8);
+}
+
+static void ensure_screen_on_and_home(void) {
     char *wake_argv[] = {
         "/bin/sh", "-c",
         "if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q 'mScreenOn=false'; then "
@@ -412,6 +463,39 @@ static void handle_kill_foreground(void) {
     run_cmd_wait("/bin/sh", wake_argv, 15);
     char *home_argv[] = {"/var/bb10rt/a43", "am", "start", "-n", "com.local.pblauncher/.LauncherActivity", NULL};
     run_cmd_wait("/var/bb10rt/a43", home_argv, 15);
+}
+
+static void handle_close_foreground(int force_immediately) {
+    char pkg[128] = {0};
+    char focus_app[128] = {0};
+    get_foreground_pkgs(pkg, sizeof(pkg), focus_app, sizeof(focus_app));
+
+    const char *target = (pkg[0] && is_safe_pkg(pkg)) ? pkg :
+                         (focus_app[0] && is_safe_pkg(focus_app)) ? focus_app : NULL;
+    if (target) {
+        int exited_gracefully = 0;
+        if (!force_immediately) {
+            /* Try graceful exit first by sending Back up to 3 times */
+            for (int attempt = 0; attempt < 3; attempt++) {
+                char *back_argv[] = {"/var/bb10rt/a43", "input", "keyevent", "4", NULL};
+                run_cmd_wait("/var/bb10rt/a43", back_argv, 8);
+                usleep(400000);
+                char cur[128] = {0};
+                char app[128] = {0};
+                get_foreground_pkgs(cur, sizeof(cur), app, sizeof(app));
+                if (strcmp(cur, target) != 0 && strcmp(app, target) != 0) {
+                    exited_gracefully = 1;
+                    break;
+                }
+            }
+        }
+        if (!exited_gracefully) {
+            char *stop_argv[] = {"/var/bb10rt/a43", "am", "force-stop", (char *)target, NULL};
+            run_cmd_wait("/var/bb10rt/a43", stop_argv, 15);
+        }
+    }
+
+    ensure_screen_on_and_home();
 }
 
 static void run_start_async(void) {
@@ -541,6 +625,9 @@ int main(void) {
     unlink(INSTALL_REQ_FILE);
     unlink(INSTALL_RES_FILE);
     unlink(INSTALL_RES_TMP);
+    g_portrait_mode = 0;
+    write_tmp_int(ORIENT_FILE, 0);
+    sync_volume_file();
     time_t last_boot_attempt = 0;
     int saw_active_runlevel = (read_runlevel() >= 2);
     unsigned int tick = 0;
@@ -559,6 +646,9 @@ int main(void) {
                 perform_clean_shutdown();
                 return 0;
             }
+        }
+        if ((tick % 50) == 0) {
+            sync_volume_file();
         }
 
         /* 1. One-tap auto-start when live Android 4.3 BAR is opened after reboot */
@@ -592,8 +682,16 @@ int main(void) {
             } else if (strncmp(line, "stop ", 5) == 0 && is_safe_pkg(line + 5)) {
                 char *argv[] = {"/var/bb10rt/a43", "am", "force-stop", line + 5, NULL};
                 run_cmd_wait("/var/bb10rt/a43", argv, 15);
+            } else if (strcmp(line, "close_fg") == 0) {
+                handle_close_foreground(0);
             } else if (strcmp(line, "kill_fg") == 0) {
-                handle_kill_foreground();
+                handle_close_foreground(1);
+            } else if (strcmp(line, "vol_up") == 0) {
+                adjust_volume(1);
+            } else if (strcmp(line, "vol_down") == 0) {
+                adjust_volume(0);
+            } else if (strcmp(line, "toggle_orient") == 0) {
+                handle_toggle_orient();
             }
         }
 

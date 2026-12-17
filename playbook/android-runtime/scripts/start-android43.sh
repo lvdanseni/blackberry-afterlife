@@ -163,6 +163,39 @@ mode::stopped
 EOF
 fi
 
+# Auto-populate hide_backbar=1 in qnx_settings.db (app_settings table) for every
+# installed package before SystemUI starts, reclaiming 47 px and preventing
+# SGX 540 wsegl-screen.so NavigationBar resize crashes when switching apps.
+QNX_DB=/var/bb10rt/data/data/com.android.systemui/databases/qnx_settings.db
+if [ -x /base/usr/bin/python2.7 ] && [ -d /var/bb10rt/data/data ]; then
+    mkdir -p /var/bb10rt/data/data/com.android.systemui/databases 2>/dev/null
+    rm -f "${QNX_DB}-journal" 2>/dev/null
+    /base/usr/bin/python2.7 - "$QNX_DB" <<'PY' 2>/dev/null || true
+import os, sqlite3, sys
+db = sys.argv[1]
+con = sqlite3.connect(db)
+con.execute("""CREATE TABLE IF NOT EXISTS app_settings (
+    _id INTEGER PRIMARY KEY,
+    application TEXT,
+    hide_backbar INTEGER,
+    onm_warning_displayed INTEGER,
+    compat_tip_displayed INTEGER,
+    UNIQUE (application) ON CONFLICT IGNORE)""")
+pkgs = set(["com.local.pblauncher", "com.android.settings"])
+for name in os.listdir("/var/bb10rt/data/data"):
+    if "." in name and os.path.isdir("/var/bb10rt/data/data/" + name):
+        pkgs.add(name)
+for pkg in sorted(pkgs):
+    con.execute(
+        "INSERT OR REPLACE INTO app_settings (application, hide_backbar, onm_warning_displayed, compat_tip_displayed) VALUES (?, 1, 1, 1)",
+        (pkg,),
+    )
+con.commit()
+con.close()
+PY
+    chmod 666 "$QNX_DB" 2>/dev/null || true
+fi
+
 rm -f /tmp/android43_ready
 echo "15|STARTING CORE DAEMONS..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage

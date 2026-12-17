@@ -101,17 +101,20 @@ cp "$SCRIPT_DIR/scripts/a43" "$SCRIPT_DIR/scripts/start-android43.sh" "$SCRIPT_D
 cp "$OUT/PBLauncher.apk" "$STAGE/bb10rt/"
 cp "$OUT/cacerts/"*.0 "$STAGE/bb10rt/data/misc/keychain/cacerts-added/"
 
-# Tune default.cfg and init.cfg for PlayBook's 1 GB non-overcommit QNX RAM (48m/64m heaps)
+# Tune default.cfg and init.cfg for PlayBook's 1 GB non-overcommit QNX RAM (48m/96m heaps)
+# and enable true 90-degree Android screen rotation (ro.qnx.rotation_enabled=1).
 cp "$STAGE/bb10rt/native/default.cfg" "$STAGE/bb10rt/phase2/default.cfg"
 cat <<'EOF' >> "$STAGE/bb10rt/phase2/default.cfg"
 dalvik.vm.heapgrowthlimit=48m
-dalvik.vm.heapsize=64m
+dalvik.vm.heapsize=96m
 ro.qnx.vm.heapgrowthlimit.low=48m
 ro.qnx.vm.heapgrowthlimit=48m
 ro.qnx.vm.heapgrowthlimit.high=48m
-ro.qnx.vm.heapsize.low=64m
-ro.qnx.vm.heapsize=64m
-ro.qnx.vm.heapsize.high=64m
+ro.qnx.vm.heapsize.low=96m
+ro.qnx.vm.heapsize=96m
+ro.qnx.vm.heapsize.high=96m
+ro.qnx.rotation_enabled=1
+ro.qnx.rotation.animation=none
 EOF
 
 python3 - "$STAGE/bb10rt/native/init.cfg" "$STAGE/bb10rt/phase2/init.cfg" <<'PY'
@@ -127,9 +130,10 @@ for old, new in [
     ("setprop ro.qnx.vm.heapgrowthlimit.low 128m", "setprop ro.qnx.vm.heapgrowthlimit.low 48m"),
     ("setprop ro.qnx.vm.heapgrowthlimit 256m", "setprop ro.qnx.vm.heapgrowthlimit 48m"),
     ("setprop ro.qnx.vm.heapgrowthlimit.high 384m", "setprop ro.qnx.vm.heapgrowthlimit.high 48m"),
-    ("setprop ro.qnx.vm.heapsize.low 128m", "setprop ro.qnx.vm.heapsize.low 64m"),
-    ("setprop ro.qnx.vm.heapsize 256m", "setprop ro.qnx.vm.heapsize 64m"),
-    ("setprop ro.qnx.vm.heapsize.high 384m", "setprop ro.qnx.vm.heapsize.high 64m"),
+    ("setprop ro.qnx.vm.heapsize.low 128m", "setprop ro.qnx.vm.heapsize.low 96m"),
+    ("setprop ro.qnx.vm.heapsize 256m", "setprop ro.qnx.vm.heapsize 96m"),
+    ("setprop ro.qnx.vm.heapsize.high 384m", "setprop ro.qnx.vm.heapsize.high 96m"),
+    ("setprop ro.qnx.rotation.animation navigator", "setprop ro.qnx.rotation.animation none\n    setprop ro.qnx.rotation_enabled 1"),
 ]:
     assert old in txt, f"Expected line missing in init.cfg: {old}"
     txt = txt.replace(old, new)

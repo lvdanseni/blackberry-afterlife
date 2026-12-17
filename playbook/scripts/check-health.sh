@@ -133,9 +133,9 @@ if [ -d /var/bb10rt ] || ls -d /apps/com.local.android43.* >/dev/null 2>&1; then
         *) warn "build.cfg permissions not 0644 (causes sdk=0): $BCFG" ;;
     esac
     if grep -q "ro.qnx.vm.heapgrowthlimit 48m" /var/bb10rt/phase2/init.cfg 2>/dev/null; then
-        ok "phase2/init.cfg tuned to 48m/64m heaps"
+        ok "phase2/init.cfg tuned to 48m/96m heaps"
     else
-        warn "phase2/init.cfg missing 48m/64m PlayBook heap tuning"
+        warn "phase2/init.cfg missing 48m/96m PlayBook heap tuning"
     fi
     A43_CAS=$(ls /var/bb10rt/data/misc/keychain/cacerts-added/*.0 2>/dev/null | awk "END{print NR+0}")
     if [ "$A43_CAS" -ge 100 ]; then

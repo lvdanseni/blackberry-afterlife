@@ -225,6 +225,57 @@ static void bb10_install_trap(void) {
     sigaction(SIGSEGV, &sa, NULL);
 }
 
+/* Opt-in SIGILL PC/instruction logger (active only when /tmp/a43_debug_sigill exists). */
+static void (*g_orig_sigill_action)(int, siginfo_t *, void *) = NULL;
+static void (*g_orig_sigill_handler)(int) = NULL;
+static int g_orig_sigill_is_info = 0;
+
+static void bb10_sigill_diag(int sig, siginfo_t *si, void *uctx) {
+    ucontext_t *uc = (ucontext_t *)uctx;
+    if (uc) {
+        unsigned int *g = uc->uc_mcontext.cpu.gpr;
+        unsigned int pc = g[15];
+        unsigned int cpsr = uc->uc_mcontext.cpu.spsr;
+        unsigned int w0 = 0, w1 = 0, w2 = 0;
+        if (pc >= 0x10000u) {
+            unsigned int *p = (unsigned int *)(uintptr_t)(pc & ~3u);
+            w0 = p[-1]; w1 = p[0]; w2 = p[1];
+        }
+        compat_log("bb10_compat SIGILL: code=%d addr=%p pc=%08x lr=%08x sp=%08x cpsr=%08x r0=%08x r1=%08x insn=%08x %08x %08x",
+                   si ? si->si_code : -1, si ? si->si_addr : NULL,
+                   pc, g[14], g[13], cpsr, g[0], g[1], w0, w1, w2);
+    }
+    if (g_orig_sigill_is_info && g_orig_sigill_action) {
+        g_orig_sigill_action(sig, si, uctx);
+    } else if (!g_orig_sigill_is_info && g_orig_sigill_handler &&
+               g_orig_sigill_handler != SIG_DFL && g_orig_sigill_handler != SIG_IGN) {
+        g_orig_sigill_handler(sig);
+    }
+}
+
+int sigaction(int sig, const struct sigaction *act, struct sigaction *oact) {
+    typedef int (*fn_t)(int, const struct sigaction *, struct sigaction *);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "sigaction");
+    if (!real_fn) return -1;
+    if (sig == SIGILL && act &&
+        act->sa_handler != SIG_DFL && act->sa_handler != SIG_IGN &&
+        access("/tmp/a43_debug_sigill", F_OK) == 0) {
+        struct sigaction wrapped = *act;
+        if (act->sa_flags & SA_SIGINFO) {
+            g_orig_sigill_action = act->sa_sigaction;
+            g_orig_sigill_is_info = 1;
+        } else {
+            g_orig_sigill_handler = act->sa_handler;
+            g_orig_sigill_is_info = 0;
+        }
+        wrapped.sa_sigaction = bb10_sigill_diag;
+        wrapped.sa_flags |= SA_SIGINFO;
+        return real_fn(sig, &wrapped, oact);
+    }
+    return real_fn(sig, act, oact);
+}
+
 /* --- ARM EABI & QNX libc/forensics gaps found by LD_BIND_NOW on PlayBook --- */
 
 int __aeabi_idiv0(int r) { return r; }
@@ -1228,6 +1279,8 @@ typedef ssize_t (*host_sendmsg_fn_t)(int, const void *, int);
 typedef ssize_t (*host_recvmsg_fn_t)(int, void *, int);
 typedef ssize_t (*host_sendto_fn_t)(int, const void *, size_t, int, const void *, unsigned int);
 typedef ssize_t (*host_recvfrom_fn_t)(int, void *, size_t, int, void *, unsigned int *);
+typedef void *(*host_mmap2_fn_t)(void *, size_t, int, int, int, unsigned long);
+typedef int (*host_mprotect_fn_t)(void *, size_t, int);
 typedef void *(*host_get_tls_fn_t)(void);
 
 static host_socket_fn_t g_real_host_socket = NULL;
@@ -1236,7 +1289,11 @@ static host_sendmsg_fn_t g_real_host_sendmsg = NULL;
 static host_recvmsg_fn_t g_real_host_recvmsg = NULL;
 static host_sendto_fn_t g_real_host_sendto = NULL;
 static host_recvfrom_fn_t g_real_host_recvfrom = NULL;
+static host_mmap2_fn_t g_real_host_mmap2 = NULL;
+static host_mprotect_fn_t g_real_host_mprotect = NULL;
 static host_get_tls_fn_t g_host_get_tls = NULL;
+static volatile int g_mozglue_loaded = 0;
+static int patch_thumb_inline_cacheflush_region(void *addr, size_t len, const char *tag);
 
 static void set_bionic_errno(int linux_err) {
     if (g_host_get_tls) {
@@ -1354,6 +1411,40 @@ ssize_t host_recvfrom(int fd, void *buf, size_t len, int flags, void *addr, unsi
     return g_real_host_recvfrom ? g_real_host_recvfrom(fd, buf, len, clean, addr, addrlen) : -1;
 }
 
+void *host___mmap2(void *addr, size_t len, int prot, int flags, int fd, unsigned long pgoff) {
+    void *p = g_real_host_mmap2 ? g_real_host_mmap2(addr, len, prot, flags, fd, pgoff) : MAP_FAILED;
+    /* Linux PROT_READ=1, PROT_WRITE=2, PROT_EXEC=4 (QNX headers use 0x100/0x200/0x400). */
+    if (g_mozglue_loaded && p != MAP_FAILED && (uintptr_t)p >= 0x10000u &&
+        len >= (1024u * 1024u) && (prot & 5) == 5 && !(prot & 2)) {
+        size_t scan_len = len;
+        if (fd >= 0) {
+            struct stat st;
+            if (fstat(fd, &st) == 0 && st.st_size > 0) {
+                uint64_t off = (uint64_t)pgoff * 4096ULL;
+                if (off < (uint64_t)st.st_size) {
+                    uint64_t avail = (uint64_t)st.st_size - off;
+                    if (avail < scan_len) scan_len = (size_t)avail;
+                } else {
+                    scan_len = 0;
+                }
+            }
+        }
+        if (scan_len >= 14u) {
+            patch_thumb_inline_cacheflush_region(p, scan_len, "GeckoLinker-mmap");
+        }
+    }
+    return p;
+}
+
+int host_mprotect(void *addr, size_t len, int prot) {
+    int r = g_real_host_mprotect ? g_real_host_mprotect(addr, len, prot) : -1;
+    if (g_mozglue_loaded && r == 0 && addr && (uintptr_t)addr >= 0x10000u &&
+        len >= (1024u * 1024u) && (prot & 5) == 5 && !(prot & 2)) {
+        patch_thumb_inline_cacheflush_region(addr, len, "GeckoLinker-mprotect");
+    }
+    return r;
+}
+
 static int patch_got_slot(void *base, size_t off, void *expected, void *replacement) {
     if (!base || !expected || expected == replacement) return 0;
     void **slot = (void **)((char *)base + off);
@@ -1373,6 +1464,8 @@ static void hook_libchost_got(void *h) {
     void *real_rm = dlsym(h, "host_recvmsg");
     void *real_st = dlsym(h, "host_sendto");
     void *real_rf = dlsym(h, "host_recvfrom");
+    void *real_mm = dlsym(h, "host___mmap2");
+    void *real_mp = dlsym(h, "host_mprotect");
     void *tls_fn = dlsym(h, "host___get_tls");
     if (!real_hs || real_hs == (void *)&host_socket) return;
     Dl_info di;
@@ -1385,6 +1478,8 @@ static void hook_libchost_got(void *h) {
     if (real_rm && real_rm != (void *)&host_recvmsg) g_real_host_recvmsg = (host_recvmsg_fn_t)real_rm;
     if (real_st && real_st != (void *)&host_sendto) g_real_host_sendto = (host_sendto_fn_t)real_st;
     if (real_rf && real_rf != (void *)&host_recvfrom) g_real_host_recvfrom = (host_recvfrom_fn_t)real_rf;
+    if (real_mm && real_mm != (void *)&host___mmap2) g_real_host_mmap2 = (host_mmap2_fn_t)real_mm;
+    if (real_mp && real_mp != (void *)&host_mprotect) g_real_host_mprotect = (host_mprotect_fn_t)real_mp;
     if (tls_fn) g_host_get_tls = (host_get_tls_fn_t)tls_fn;
 
     int patched = 0;
@@ -1394,6 +1489,8 @@ static void hook_libchost_got(void *h) {
     if (patch_got_slot(di.dli_fbase, 0x15b18, real_rm, (void *)&host_recvmsg)) patched |= 0x08;
     if (patch_got_slot(di.dli_fbase, 0x15928, real_st, (void *)&host_sendto)) patched |= 0x10;
     if (patch_got_slot(di.dli_fbase, 0x15a34, real_rf, (void *)&host_recvfrom)) patched |= 0x20;
+    if (patch_got_slot(di.dli_fbase, 0x159ec, real_mm, (void *)&host___mmap2)) patched |= 0x40;
+    if (patch_got_slot(di.dli_fbase, 0x15a8c, real_mp, (void *)&host_mprotect)) patched |= 0x80;
     if (patched) {
         hooked = 1;
         compat_log("bb10_compat: hooked libchost.so GOT (mask=0x%x base=%p)", patched, di.dli_fbase);
@@ -2175,6 +2272,8 @@ void _ZN7android10copy_frameEPhS0_jjjxxi(
  * bb10_arm_cacheflush(), which calls QNX msync(..., MS_INVALIDATE_ICACHE |
  * MS_INVALIDATE) using the exact 0x01000002 flags from BB10's libchost.so.
  */
+static int bb10_arm_cacheflush(void *start, void *end, int flags) __asm__("bb10_arm_cacheflush_impl");
+__attribute__((used, noinline))
 static int bb10_arm_cacheflush(void *start, void *end, int flags) {
     (void)flags;
     uintptr_t s = (uintptr_t)start;
@@ -2185,12 +2284,106 @@ static int bb10_arm_cacheflush(void *start, void *end, int flags) {
     return 0;
 }
 
+__attribute__((used, naked, target("arm")))
+static void bb10_inline_cacheflush_tramp(void) {
+    __asm__ volatile(
+        "push {r1, r2, r3, r4, r12, lr}\n"
+        "mov r2, #0\n"
+        "bl bb10_arm_cacheflush_impl\n"
+        "ldr r7, [sp, #20]\n"
+        "pop {r1, r2, r3, r4, r12}\n"
+        "add sp, sp, #4\n"
+        "pop {lr}\n"
+        "bx r7\n"
+    );
+}
+
+static int (*g_real_mprotect)(void *, size_t, int) = NULL;
+static int call_real_mprotect(void *addr, size_t len, int prot) {
+    if (!g_real_mprotect) g_real_mprotect = (int (*)(void *, size_t, int))dlsym(RTLD_NEXT, "mprotect");
+    return g_real_mprotect ? g_real_mprotect(addr, len, prot) : -1;
+}
+
+static int bb10_arm_cacheflush_len(void *start, size_t size) {
+    if (start && size > 0) {
+        msync(start, size, 0x01000002);
+    }
+    return 0;
+}
+
+static int patch_thumb_jump(uint16_t *h, uintptr_t target) {
+    uintptr_t p0 = (uintptr_t)h & ~(uintptr_t)4095u;
+    uintptr_t p1 = ((uintptr_t)(h + 5) + 4095u) & ~(uintptr_t)4095u;
+    if (call_real_mprotect((void *)p0, p1 - p0, PROT_READ | PROT_WRITE | PROT_EXEC) != 0) return -1;
+    uint16_t *dst = h;
+    if (((uintptr_t)dst & 2u) != 0) {
+        *dst++ = 0xbf00u; /* Thumb nop so ldr.w pc, [pc, #0] is 4-byte aligned */
+    }
+    dst[0] = 0xf8dfu; /* ldr.w pc, [pc, #0] */
+    dst[1] = 0xf000u;
+    dst[2] = (uint16_t)(target & 0xffffu);
+    dst[3] = (uint16_t)(target >> 16);
+    msync((void *)p0, p1 - p0, 0x01000002);
+    call_real_mprotect((void *)p0, p1 - p0, PROT_READ | PROT_EXEC);
+    return 0;
+}
+
+static void encode_thumb_mov16_r7(uint16_t *out, uint16_t base_op, uint16_t imm16) {
+    uint16_t imm4 = (uint16_t)((imm16 >> 12) & 0xfu);
+    uint16_t i    = (uint16_t)((imm16 >> 11) & 0x1u);
+    uint16_t imm3 = (uint16_t)((imm16 >> 8)  & 0x7u);
+    uint16_t imm8 = (uint16_t)(imm16 & 0xffu);
+    out[0] = (uint16_t)(base_op | (i << 10) | imm4);
+    out[1] = (uint16_t)((imm3 << 12) | (7u << 8) | imm8);
+}
+
+/* Patch inline Thumb-2 SpiderMonkey/clang cacheflush svc #0 sites:
+ *   mov.w r7, #0xf0000 (f44f 2770)
+ *   add.w r7, r7, #2   (f107 0702)
+ *   mov.w r2, #0       (f04f 0200)
+ *   svc   #0           (df00)
+ * Exact 14 bytes replaced in-place with push {lr}; movw/movt r7, &tramp; blx r7; nop.
+ */
+static int patch_thumb_inline_cacheflush_region(void *addr, size_t len, const char *tag) {
+    if (!addr || len < 14u) return 0;
+    uint16_t *h = (uint16_t *)addr;
+    uint16_t *hend = (uint16_t *)((uint8_t *)addr + len - 14u);
+    uintptr_t tramp = (uintptr_t)&bb10_inline_cacheflush_tramp;
+    int patched = 0;
+    for (; h <= hend; h++) {
+        if (h[6] == 0xdf00u && h[0] == 0xf44fu && h[1] == 0x2770u &&
+            h[2] == 0xf107u && h[3] == 0x0702u && h[4] == 0xf04fu && h[5] == 0x0200u) {
+            uintptr_t p0 = (uintptr_t)h & ~(uintptr_t)4095u;
+            uintptr_t p1 = ((uintptr_t)(h + 7) + 4095u) & ~(uintptr_t)4095u;
+            if (call_real_mprotect((void *)p0, p1 - p0, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
+                h[0] = 0xb500u; /* push {lr} */
+                encode_thumb_mov16_r7(&h[1], 0xf240u, (uint16_t)(tramp & 0xffffu));
+                encode_thumb_mov16_r7(&h[3], 0xf2c0u, (uint16_t)(tramp >> 16));
+                h[5] = 0x47b8u; /* blx r7 */
+                h[6] = 0xbf00u; /* nop */
+                msync((void *)p0, p1 - p0, 0x01000002);
+                call_real_mprotect((void *)p0, p1 - p0, PROT_READ | PROT_EXEC);
+                patched++;
+                h += 6;
+            }
+        }
+    }
+    if (patched > 0) {
+        compat_log("bb10_compat: patched %d inline Thumb cacheflush svc #0 site(s) in %.48s (%p+%u)",
+                   patched, tag ? tag : "exec", addr, (unsigned)len);
+    }
+    return patched;
+}
+
 static pthread_mutex_t g_cf_mtx = PTHREAD_MUTEX_INITIALIZER;
 static uintptr_t g_cf_seen[128];
 static int g_cf_seen_cnt = 0;
 
 static void patch_soinfo_cacheflush(void *si) {
     if (!si) return;
+    if (strstr((const char *)si, "libmozglue") != NULL) {
+        g_mozglue_loaded = 1;
+    }
     const uint8_t *p = (const uint8_t *)si;
     uintptr_t base = *(const uintptr_t *)(p + 0x8c);
     uintptr_t load_start = *(const uintptr_t *)(p + 0x124);
@@ -2242,16 +2435,135 @@ static void patch_soinfo_cacheflush(void *si) {
                 w[3] == 0xe340700fu && w[4] == 0xef000000u && w[5] == 0xe8bd8080u) {
                 uintptr_t p0 = (uintptr_t)w & ~(uintptr_t)4095u;
                 uintptr_t p1 = ((uintptr_t)(w + 2) + 4095u) & ~(uintptr_t)4095u;
-                if (mprotect((void *)p0, p1 - p0, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
+                if (call_real_mprotect((void *)p0, p1 - p0, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
                     w[0] = 0xe51ff004u; /* ldr pc, [pc, #-4] */
                     w[1] = (uint32_t)(uintptr_t)&bb10_arm_cacheflush;
                     msync((void *)p0, p1 - p0, 0x01000002);
-                    mprotect((void *)p0, p1 - p0, PROT_READ | PROT_EXEC);
+                    call_real_mprotect((void *)p0, p1 - p0, PROT_READ | PROT_EXEC);
                     compat_log("bb10_compat: patched ARM cacheflush svc #0 in %.64s at %p",
                                (const char *)si, (void *)w);
                 }
             }
         }
+
+        /* Thumb-2 cacheflush svc #0 patterns (r7 = 0x000f0002, __ARM_NR_cacheflush):
+         *   T1 (libgcc / libmozglue __clear_cache(start, end)):
+         *     push {r7}; movw r7,#2; movt r7,#15; mov.w r2,#0; svc #0; pop {r7}; bx lr
+         *   T2 (V8 / libj2v8 CpuFeatures::FlushICache(start, size)):
+         *     add r1, r0; movs r2,#0; push {r7}; ldr r7,[pc,#8]; svc #0; pop {r7}; bx lr; [nop;] .word 0x000f0002
+         */
+        uint16_t *h = (uint16_t *)seg_s;
+        uint16_t *hend = (uint16_t *)(seg_e - 20u);
+        for (; h <= hend; h++) {
+            if (h[0] == 0xb480u && h[1] == 0xf240u && h[2] == 0x0702u &&
+                h[3] == 0xf2c0u && h[4] == 0x070fu && h[5] == 0xf04fu &&
+                h[6] == 0x0200u && h[7] == 0xdf00u && h[8] == 0xbc80u && h[9] == 0x4770u) {
+                if (patch_thumb_jump(h, (uintptr_t)&bb10_arm_cacheflush) == 0) {
+                    compat_log("bb10_compat: patched Thumb __clear_cache svc #0 in %.64s at %p",
+                               (const char *)si, (void *)h);
+                    h += 9;
+                }
+            } else if (h[0] == 0x4401u && h[1] == 0x2200u && h[2] == 0xb480u &&
+                       h[3] == 0x4f02u && h[4] == 0xdf00u && h[5] == 0xbc80u &&
+                       h[6] == 0x4770u &&
+                       ((h[7] == 0xbf00u && h[8] == 0x0002u && h[9] == 0x000fu) ||
+                        (h[7] == 0x0002u && h[8] == 0x000fu))) {
+                if (patch_thumb_jump(h, (uintptr_t)&bb10_arm_cacheflush_len) == 0) {
+                    compat_log("bb10_compat: patched Thumb V8 FlushICache svc #0 in %.64s at %p",
+                               (const char *)si, (void *)h);
+                    h += 8;
+                }
+            }
+        }
+    }
+}
+
+static int bb10_bionic_sigemptyset(unsigned long *set) {
+    if (!set) { errno = EINVAL; return -1; }
+    *set = 0UL;
+    return 0;
+}
+
+static int bb10_bionic_sigfillset(unsigned long *set) {
+    if (!set) { errno = EINVAL; return -1; }
+    *set = ~0UL;
+    return 0;
+}
+
+static int bb10_bionic_sigaddset(unsigned long *set, int signum) {
+    if (!set || signum < 1 || signum > 32) { errno = EINVAL; return -1; }
+    *set |= (1UL << (signum - 1));
+    return 0;
+}
+
+static int bb10_bionic_sigdelset(unsigned long *set, int signum) {
+    if (!set || signum < 1 || signum > 32) { errno = EINVAL; return -1; }
+    *set &= ~(1UL << (signum - 1));
+    return 0;
+}
+
+static int bb10_bionic_sigismember(const unsigned long *set, int signum) {
+    if (!set || signum < 1 || signum > 32) { errno = EINVAL; return -1; }
+    return (int)((*set >> (signum - 1)) & 1UL);
+}
+
+static double bb10_bionic_atof(const char *s) {
+    return strtod(s ? s : "0", NULL);
+}
+
+static unsigned long bb10_bionic_getauxval(unsigned long type) {
+    /* AT_HWCAP (16): VFP + NEON + VFPv3 on PlayBook OMAP4430 Cortex-A9 (no IDIV) */
+    if (type == 16UL) return 0x3040UL; /* HWCAP_VFP | HWCAP_NEON | HWCAP_VFPv3 */
+    return 0UL;
+}
+
+static void *bb10_ndk_extra_lookup(void *userdata, const char *name) {
+    (void)userdata;
+    if (!name) return NULL;
+    if (strcmp(name, "sigemptyset") == 0) return (void *)&bb10_bionic_sigemptyset;
+    if (strcmp(name, "sigfillset") == 0)  return (void *)&bb10_bionic_sigfillset;
+    if (strcmp(name, "sigaddset") == 0)   return (void *)&bb10_bionic_sigaddset;
+    if (strcmp(name, "sigdelset") == 0)   return (void *)&bb10_bionic_sigdelset;
+    if (strcmp(name, "sigismember") == 0) return (void *)&bb10_bionic_sigismember;
+    if (strcmp(name, "atof") == 0)        return (void *)&bb10_bionic_atof;
+    if (strcmp(name, "getauxval") == 0)   return (void *)&bb10_bionic_getauxval;
+    return NULL;
+}
+
+void linker_set_preload(const char *preloads) {
+    typedef void (*set_preload_fn)(const char *);
+    typedef int (*add_lazy_fn)(const char *, void *, void *(*)(void *, const char *));
+    static set_preload_fn real_set = NULL;
+    static add_lazy_fn real_add_lazy = NULL;
+    static int added_extra = 0;
+
+    void *h = dlopen("/var/bb10rt/native/system/lib/libandroidloader.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!h) h = dlopen("libandroidloader.so", RTLD_LAZY | RTLD_LOCAL);
+    if (!real_set) {
+        set_preload_fn f = (set_preload_fn)dlsym(RTLD_NEXT, "linker_set_preload");
+        if (f && f != &linker_set_preload) real_set = f;
+        else if (h) {
+            f = (set_preload_fn)dlsym(h, "linker_set_preload");
+            if (f && f != &linker_set_preload) real_set = f;
+        }
+    }
+    if (!real_add_lazy && h) {
+        real_add_lazy = (add_lazy_fn)dlsym(h, "linker_add_lazy_external");
+    }
+    if (!real_set) return;
+
+    if (!added_extra && real_add_lazy) {
+        added_extra = 1;
+        real_add_lazy("libbb10_ndk_extra.so", NULL, &bb10_ndk_extra_lookup);
+    }
+    char buf[512];
+    if (preloads && preloads[0] && strstr(preloads, "libbb10_ndk_extra.so") == NULL) {
+        snprintf(buf, sizeof(buf), "%s:libbb10_ndk_extra.so", preloads);
+        real_set(buf);
+    } else if (!preloads || !preloads[0]) {
+        real_set("libbb10_ndk_extra.so");
+    } else {
+        real_set(preloads);
     }
 }
 
