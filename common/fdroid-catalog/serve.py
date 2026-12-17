@@ -35,6 +35,9 @@ import urllib.request
 import webbrowser
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
+if APP_DIR not in sys.path:
+    sys.path.insert(0, APP_DIR)
+import apk_check  # noqa: E402
 REPO_ROOT = os.path.abspath(os.path.join(APP_DIR, "..", ".."))
 BUILDER_SCRIPT = os.path.join(REPO_ROOT, "common", "scripts", "build_fdroid_static_db.py")
 METRICS_SCRIPT = os.path.join(APP_DIR, "fetch_fdroid_metrics.py")
@@ -307,6 +310,7 @@ class CatalogState:
         self._rebuild_lock = threading.Lock()
         self._metrics_lock = threading.Lock()
         self._hash_cache: dict[tuple[str, int, int], str] = {}
+        self._compat_cache = apk_check.ApkCompatCache()
         self._jobs: dict[str, dict] = {}
         self._jobs_order: list[str] = []
         self._apps: list[dict] = []
@@ -752,6 +756,7 @@ class CatalogState:
     def scan_local_apks(self) -> dict:
         by_pkg: dict[str, list[dict]] = {}
         folders: dict[str, list[dict]] = {k: [] for k in APK_TARGETS}
+        compat_counts = {"ok": 0, "warn": 0, "fail": 0}
         with self._lock:
             hash_to_pkg = self._hash_to_pkg
             apkname_to_pkg = self._apkname_to_pkg
@@ -782,6 +787,15 @@ class CatalogState:
                         match = {"pkg": prefix, "apkName": fn, "version": "", "vercode": 0}
                         match_kind = "package"
 
+                app_summary = apps_by_pkg[match["pkg"]]["summary"] if (match and match["pkg"] in apps_by_pkg) else None
+                compat = None
+                if fn.endswith(".apk"):
+                    target_sdk = app_summary.get("targetSdk") if app_summary else None
+                    compat = self._compat_cache.inspect(full, st=st, target_sdk=target_sdk)
+                    cstatus = compat.get("status")
+                    if cstatus in compat_counts:
+                        compat_counts[cstatus] += 1
+
                 entry = {
                     "target": target_name,
                     "filename": fn,
@@ -789,10 +803,11 @@ class CatalogState:
                     "mtime": int(st.st_mtime),
                     "sha256": digest,
                     "pkg": match["pkg"] if match else None,
-                    "appName": apps_by_pkg[match["pkg"]]["summary"]["name"] if (match and match["pkg"] in apps_by_pkg) else None,
+                    "appName": app_summary["name"] if app_summary else None,
                     "version": match["version"] if match else None,
                     "vercode": match["vercode"] if match else None,
                     "matchKind": match_kind,
+                    "compat": compat,
                 }
                 folders[target_name].append(entry)
                 if match:
@@ -802,6 +817,7 @@ class CatalogState:
             "folders": folders,
             "byPkg": by_pkg,
             "counts": {k: len(v) for k, v in folders.items()},
+            "compatCounts": compat_counts,
             "totalFiles": sum(len(v) for v in folders.values()),
             "matchedPackages": len(by_pkg),
         }
@@ -888,6 +904,7 @@ class CatalogState:
             st = os.stat(dest_path)
             existing_hash = self._file_sha256(dest_path, st)
             if apk["hash"] and apk["hashType"] == "sha256" and existing_hash == apk["hash"]:
+                compat = self._compat_cache.inspect(dest_path, st=st, target_sdk=apk.get("targetSdk"))
                 job_id = secrets.token_hex(6)
                 job = {
                     "id": job_id,
@@ -902,6 +919,7 @@ class CatalogState:
                     "totalBytes": st.st_size,
                     "sha256": existing_hash,
                     "verified": True,
+                    "compat": compat,
                     "error": None,
                     "startedAt": time.time(),
                     "finishedAt": time.time(),
@@ -985,6 +1003,7 @@ class CatalogState:
 
             os.replace(part_path, dest_path)
             st = os.stat(dest_path)
+            compat = self._compat_cache.inspect(dest_path, st=st, target_sdk=apk.get("targetSdk"))
             with self._lock:
                 self._hash_cache[(dest_path, st.st_mtime_ns, st.st_size)] = digest
                 self._jobs[job_id].update(
@@ -994,6 +1013,7 @@ class CatalogState:
                         "totalBytes": downloaded,
                         "sha256": digest,
                         "verified": verified,
+                        "compat": compat,
                         "finishedAt": time.time(),
                     }
                 )

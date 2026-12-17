@@ -871,6 +871,9 @@
           return `<button type="button" class="badge badge-btn${act}" data-filter-cat="${esc(c)}" title="Filter by ${esc(c)}">${esc(c)}</button>`;
         }).join("");
         const offlineBadge = app.offline ? `<span class="badge">Offline</span>` : "";
+        const highApiBadge = app.targetSdk >= 31
+          ? `<span class="badge badge-orange" title="Targets Android 12+ (API ${app.targetSdk}) - test on Android 4.3 after downloading">API ${app.targetSdk}</span>`
+          : "";
         const afBadge = app.afs.length ? `<span class="badge badge-orange" title="${esc(app.afs.join(", "))}">${app.afs.length} flag${app.afs.length > 1 ? "s" : ""}</span>` : "";
         const starPill = app.stars != null
           ? `<span class="star-pill${app.stars >= 500 ? " high" : ""}" title="${app.stars.toLocaleString()} stars${app.forks != null ? `, ${app.forks.toLocaleString()} forks` : ""} (${esc(app.forge || "repo")})">&#9733; ${fmtStars(app.stars)}</span>`
@@ -904,6 +907,7 @@
               ${repoBadge}
               ${catBadges}
               ${offlineBadge}
+              ${highApiBadge}
               ${afBadge}
               ${srcBadge}
             </div>
@@ -939,6 +943,7 @@
                   savedFolders.length ? `<span class="badge badge-blue">${esc(savedFolders.join(","))}</span>` : "",
                   app.active ? `<span class="badge badge-blue">Active</span>` : `<span class="badge">Archive</span>`,
                   app.offline ? `<span class="badge">Offline</span>` : "",
+                  app.targetSdk >= 31 ? `<span class="badge badge-orange" title="Targets Android 12+ (API ${app.targetSdk}) - test on 4.3">API ${app.targetSdk}</span>` : "",
                   app.afs.length ? `<span class="badge badge-orange">${app.afs.length} flag</span>` : ""
                 ].filter(Boolean).join(" ");
                 return `
@@ -1023,14 +1028,53 @@
     }
   }
 
+  function renderCompatBadge(compat) {
+    if (!compat) return "";
+    if (compat.status === "fail") {
+      return `<span class="badge badge-alert" title="${esc((compat.issues || []).map((i) => i.message).join(" "))}">${esc(compat.label || "Incompatible")}</span>`;
+    }
+    if (compat.status === "warn") {
+      return `<span class="badge badge-orange" title="${esc((compat.issues || []).map((i) => i.message).join(" "))}">${esc(compat.label || "Check")}</span>`;
+    }
+    return `<span class="badge badge-blue" title="Static ELF/ABI/symbol checks passed">${esc(compat.label || "Compatible")}</span>`;
+  }
+
+  function renderCompatIssues(compat, showInfo = true) {
+    if (!compat || !Array.isArray(compat.issues) || compat.issues.length === 0) return "";
+    const list = showInfo ? compat.issues : compat.issues.filter((i) => i.severity !== "info");
+    if (list.length === 0) return "";
+    return `<ul class="compat-issues">${list.map((i) => `
+      <li class="compat-issue compat-${esc(i.severity)}">${esc(i.message)}</li>
+    `).join("")}</ul>`;
+  }
+
   function renderDetail(d) {
     const app = d.app;
     const latest = d.apks[0];
     const afDescs = state.meta?.antiFeatureDescriptions || {};
 
     const savedBadges = d.localMatches.length
-      ? d.localMatches.map((m) => `<span class="badge badge-blue">Saved in ${esc(m.target)}/apks (${esc(m.filename)})</span>`).join(" ")
+      ? d.localMatches.map((m) => `<span class="badge badge-blue">Saved in ${esc(m.target)}/apks (${esc(m.filename)})</span> ${renderCompatBadge(m.compat)}`).join(" ")
       : `<span class="badge">Not saved locally</span>`;
+
+    const compatNotes = [];
+    for (const m of d.localMatches) {
+      if (m.compat && m.compat.issues && m.compat.issues.length) {
+        compatNotes.push(`
+          <div class="compat-callout ${m.compat.status === "fail" ? "is-fail" : m.compat.status === "warn" ? "is-warn" : "is-ok"}">
+            <div class="compat-callout-title">APK Binary Check (${esc(m.filename)}): ${esc(m.compat.label)}</div>
+            ${renderCompatIssues(m.compat, true)}
+          </div>`);
+      }
+    }
+    if (compatNotes.length === 0 && app.targetSdk >= 31) {
+      compatNotes.push(`
+        <div class="compat-callout is-warn">
+          <div class="compat-callout-title">High Target API (targetSdk ${app.targetSdk})</div>
+          <div class="muted-text" style="color:var(--text)">Targets Android 12+ while declaring minSdk ${app.minSdk}. Saving locally runs an automatic ELF/ABI/symbol check; still verify UI and runtime behavior on Android 4.3.</div>
+        </div>`);
+    }
+    const compatBlock = compatNotes.join("");
 
     const linkEntries = [
       ["F-Droid Page", d.links.fdroid],
@@ -1165,6 +1209,7 @@
           }).join("")}</div>
         </div>` : ""}
 
+      ${compatBlock}
       ${afBlock}
       ${shotsBlock}
 
@@ -1256,6 +1301,12 @@
 
   function renderLocalDrawer() {
     const folders = state.local.folders || {};
+    const cc = state.local.compatCounts || { ok: 0, warn: 0, fail: 0 };
+    const compatParts = [];
+    if (cc.ok) compatParts.push(`${cc.ok} compatible`);
+    if (cc.warn) compatParts.push(`${cc.warn} check`);
+    if (cc.fail) compatParts.push(`${cc.fail} incompatible`);
+    const compatSummary = compatParts.length ? ` | ${compatParts.join(", ")}` : "";
     const sections = [
       ["common", "common/apks (Both BB10 & PlayBook)"],
       ["leap", "leap/apks (BlackBerry 10 only)"],
@@ -1265,7 +1316,7 @@
       <div class="drawer-top">
         <div>
           <h2 style="margin:0 0 3px">Local APKs Inventory</h2>
-          <div class="muted-text">${state.local.totalFiles || 0} files across 3 folders (${state.local.matchedPackages || 0} matched in F-Droid catalog)</div>
+          <div class="muted-text">${state.local.totalFiles || 0} files across 3 folders (${state.local.matchedPackages || 0} matched in F-Droid catalog${esc(compatSummary)})</div>
         </div>
         <div style="display:flex;gap:6px;align-items:center">
           <button class="btn btn-secondary btn-sm" type="button" id="rescanLocalBtn">Rescan</button>
@@ -1280,24 +1331,32 @@
             <h3 style="margin:0 0 8px;font-size:12.5px;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted)">
               ${esc(title)} &middot; ${files.length} file${files.length === 1 ? "" : "s"} (${fmtSize(totalBytes)})
             </h3>
-            ${files.length === 0 ? `<div class="muted-text">Empty</div>` : files.map((file) => `
-              <div class="folder-file">
-                <div class="folder-file-main">
-                  <div class="folder-file-name" title="${esc(file.filename)}">
-                    ${file.appName ? `${esc(file.appName)} <span class="muted-text">(${esc(file.filename)})</span>` : esc(file.filename)}
+            ${files.length === 0 ? `<div class="muted-text">Empty</div>` : files.map((file) => {
+              const c = file.compat;
+              const archInfo = c ? (c.pureJava ? " &middot; pure Java" : ` &middot; ${esc(c.selectedAbi || "no ARMv7")} (${c.soCount} .so, ${c.nativeMb} MB)`) : "";
+              const issuesHtml = renderCompatIssues(c, true);
+              return `
+              <div class="folder-file${c?.status === "fail" ? " compat-row-fail" : c?.status === "warn" ? " compat-row-warn" : ""}">
+                <div class="folder-file-row">
+                  <div class="folder-file-main">
+                    <div class="folder-file-name" title="${esc(file.filename)}">
+                      ${file.appName ? `${esc(file.appName)} <span class="muted-text">(${esc(file.filename)})</span>` : esc(file.filename)}
+                    </div>
+                    <div class="muted-text">
+                      ${fmtSize(file.size)}
+                      ${file.version ? ` &middot; v${esc(file.version)}` : ""}
+                      ${archInfo}
+                      ${file.matchKind ? ` &middot; matched by ${esc(file.matchKind)}` : " &middot; custom / outside F-Droid"}
+                    </div>
                   </div>
-                  <div class="muted-text">
-                    ${fmtSize(file.size)}
-                    ${file.version ? ` &middot; v${esc(file.version)}` : ""}
-                    ${file.matchKind ? ` &middot; matched by ${esc(file.matchKind)}` : " &middot; custom / outside F-Droid"}
+                  <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+                    ${c ? renderCompatBadge(c) : `<span class="badge badge-blue">Saved</span>`}
+                    ${file.pkg ? `<button type="button" class="btn btn-secondary btn-sm" data-open-pkg="${esc(file.pkg)}">Details</button>` : `<span class="badge">Custom</span>`}
                   </div>
                 </div>
-                <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
-                  <span class="badge badge-blue">Saved</span>
-                  ${file.pkg ? `<button type="button" class="btn btn-secondary btn-sm" data-open-pkg="${esc(file.pkg)}">Details</button>` : `<span class="badge">Custom</span>`}
-                </div>
-              </div>
-            `).join("")}
+                ${issuesHtml}
+              </div>`;
+            }).join("")}
           </div>`;
       }).join("")}
     `;
@@ -1407,23 +1466,40 @@
         ? 100
         : (j.totalBytes ? Math.min(99, Math.round((j.downloadedBytes / j.totalBytes) * 100)) : 10);
       let sub = "";
+      let badgeCls = j.status === "error" ? "badge-orange" : "badge-blue";
+      let badgeTxt = j.status === "done" ? "OK" : j.status === "error" ? "Error" : `${pct}%`;
       if (j.status === "downloading") {
         sub = `${fmtSize(j.downloadedBytes)} / ${fmtSize(j.totalBytes)} -> ${j.target}/apks`;
       } else if (j.status === "done") {
-        sub = j.alreadyExists
+        const baseMsg = j.alreadyExists
           ? `Already in ${j.target}/apks (SHA-256 verified)`
           : `Saved to ${j.target}/apks (${j.verified ? "SHA-256 verified" : "saved"})`;
+        if (j.compat?.status === "fail") {
+          badgeCls = "badge-alert";
+          badgeTxt = "Incompatible";
+          const firstIss = (j.compat.issues || []).find((i) => i.severity === "fail")?.message || "Failed Android 4.3 binary check";
+          sub = `${baseMsg} | ${firstIss}`;
+        } else if (j.compat?.status === "warn") {
+          badgeCls = "badge-orange";
+          badgeTxt = "Check";
+          const firstIss = (j.compat.issues || []).find((i) => i.severity === "warn")?.message || "Check compatibility on device";
+          sub = `${baseMsg} | ${firstIss}`;
+        } else {
+          badgeTxt = "Compatible";
+          sub = `${baseMsg} | Binary OK`;
+        }
       } else {
         sub = `Failed: ${j.error || "Unknown error"}`;
       }
+      const isWarnBar = j.status === "error" || j.compat?.status === "fail" || j.compat?.status === "warn";
       return `
         <div class="job-item">
           <div class="job-top">
             <span class="job-name" title="${esc(j.apkName)}">${esc(j.appName)} v${esc(j.version)}</span>
-            <span class="badge ${j.status === "error" ? "badge-orange" : "badge-blue"}">${j.status === "done" ? "OK" : j.status === "error" ? "Error" : `${pct}%`}</span>
+            <span class="badge ${badgeCls}">${badgeTxt}</span>
           </div>
-          <div class="job-bar"><div class="job-bar-fill${j.status === "error" ? " err" : ""}" style="width:${j.status === "error" ? 100 : pct}%"></div></div>
-          <div class="job-sub${j.status === "error" ? " err" : ""}">${esc(sub)}</div>
+          <div class="job-bar"><div class="job-bar-fill${isWarnBar ? " err" : ""}" style="width:${j.status === "error" ? 100 : pct}%"></div></div>
+          <div class="job-sub${isWarnBar ? " err" : ""}">${esc(sub)}</div>
         </div>`;
     }).join("");
   }
@@ -1783,6 +1859,7 @@
     bindEvents();
     try {
       await loadCatalog();
+      if (window.location.hash === "#local") openLocalDrawer();
     } catch (err) {
       $("resultsContainer").innerHTML = `<div class="empty-state"><p>Failed to load catalog: ${esc(err.message)}</p></div>`;
     }

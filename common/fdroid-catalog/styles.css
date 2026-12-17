@@ -754,6 +754,13 @@ a:hover {
   color: var(--warn-text);
 }
 
+.badge-alert {
+  background: var(--warn);
+  border-color: var(--warn);
+  color: #11161f;
+  font-weight: 700;
+}
+
 .badge-btn {
   font-family: inherit;
   cursor: pointer;
@@ -1007,6 +1014,66 @@ a:hover {
   font-size: 12.5px;
 }
 
+.compat-callout {
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+}
+
+.compat-callout.is-ok {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.compat-callout.is-warn,
+.compat-callout.is-fail {
+  background: var(--warn-soft);
+  border-color: var(--warn-border);
+}
+
+.compat-callout.is-fail {
+  border-width: 1.5px;
+}
+
+.compat-callout-title {
+  font-size: 12px;
+  font-weight: 700;
+  margin-bottom: 4px;
+  color: var(--text);
+}
+
+.compat-callout.is-ok .compat-callout-title {
+  color: var(--accent-hover);
+}
+
+.compat-callout.is-warn .compat-callout-title,
+.compat-callout.is-fail .compat-callout-title {
+  color: var(--warn-text);
+}
+
+.compat-issues {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.compat-issue {
+  margin-bottom: 2px;
+  color: var(--text-muted);
+}
+
+.compat-issue.compat-warn,
+.compat-issue.compat-fail {
+  color: var(--warn-text);
+}
+
+.compat-issue.compat-info {
+  color: var(--accent-hover);
+}
+
 .shots-strip {
   display: flex;
   gap: 8px;
@@ -1128,14 +1195,29 @@ a:hover {
 
 .folder-file {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  flex-direction: column;
+  gap: 4px;
   padding: 8px 10px;
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   margin-bottom: 6px;
+}
+
+.folder-file.compat-row-warn {
+  border-color: var(--warn-border);
+}
+
+.folder-file.compat-row-fail {
+  border-color: var(--warn);
+  background: var(--warn-soft);
+}
+
+.folder-file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
 }
 
 .folder-file-main {
