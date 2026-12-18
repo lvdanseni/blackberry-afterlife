@@ -326,6 +326,7 @@ if [ -d /var/bb10rt/data/data/org.videolan.vlc ]; then
     <string name="opengl">0</string>
     <string name="hardware_acceleration">1</string>
     <string name="deblocking">-1</string>
+    <string name="custom_libvlc_options">--gnutls-priorities=NORMAL:-CHACHA20-POLY1305</string>
     <int name="first_run" value="13070105" />
     <int name="video_hud_timeout_in_s" value="8" />
     <boolean name="onboarding_done" value="true" />

@@ -103,6 +103,7 @@ if [ ! -f \"\$VLC_XML\" ]; then
 <map>
     <string name=\"opengl\">0</string>
     <string name=\"hardware_acceleration\">1</string>
+    <string name=\"custom_libvlc_options\">--gnutls-priorities=NORMAL:-CHACHA20-POLY1305</string>
     <int name=\"first_run\" value=\"13070105\" />
     <int name=\"video_hud_timeout_in_s\" value=\"8\" />
     <boolean name=\"onboarding_done\" value=\"true\" />
@@ -127,7 +128,7 @@ else
             awk -v k=\"\$k\" -v v=\"\$v\" '/<\\/map>/ { printf \"    <int name=\\\"%s\\\" value=\\\"%s\\\" />\\n\", k, v } { print }' \"\$VLC_XML\" > \"\${VLC_XML}.tmp\" && mv \"\${VLC_XML}.tmp\" \"\$VLC_XML\"
         fi
     done
-    for skv in opengl=0 hardware_acceleration=1; do
+    for skv in opengl=0 hardware_acceleration=1 custom_libvlc_options=--gnutls-priorities=NORMAL:-CHACHA20-POLY1305; do
         k=\${skv%%=*}
         v=\${skv#*=}
         if grep -q \"name=\\\"\${k}\\\"\" \"\$VLC_XML\" 2>/dev/null; then
