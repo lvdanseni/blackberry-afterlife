@@ -451,7 +451,7 @@ if [ -d '$VLC_DIR' ] && [ ! -f '$VLC_DIR/shared_prefs/org.videolan.vlc_preferenc
 <?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\" ?>
 <map>
     <string name=\"opengl\">0</string>
-    <string name=\"hardware_acceleration\">1</string>
+    <string name=\"hardware_acceleration\">2</string>
     <string name=\"custom_libvlc_options\">--gnutls-priorities=NORMAL:-CHACHA20-POLY1305</string>
     <int name=\"first_run\" value=\"13070105\" />
     <int name=\"video_hud_timeout_in_s\" value=\"8\" />
@@ -488,6 +488,10 @@ elif [ -f '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' ]; then
     fi
     if ! grep -q 'name=\"custom_libvlc_options\"' \"\$VLC_XML\" 2>/dev/null; then
         awk '/<\/map>/ { print \"    <string name=\\\"custom_libvlc_options\\\">--gnutls-priorities=NORMAL:-CHACHA20-POLY1305</string>\" } { print }' \"\$VLC_XML\" > \"\${VLC_XML}.tmp\" && mv \"\${VLC_XML}.tmp\" \"\$VLC_XML\"
+        VLC_MOD=1
+    fi
+    if grep -q '<string name=\"hardware_acceleration\">1</string>' \"\$VLC_XML\" 2>/dev/null; then
+        sed 's|<string name=\"hardware_acceleration\">1</string>|<string name=\"hardware_acceleration\">2</string>|g' \"\$VLC_XML\" > \"\${VLC_XML}.tmp\" && mv \"\${VLC_XML}.tmp\" \"\$VLC_XML\"
         VLC_MOD=1
     fi
     for kv in auto_rescan=false video_player_tips_shown=true audioplayer_tips_shown=true playlist_tips_shown=true widgets_tips_shown=true pref_show_video_settings_disclaimer=false app_onboarding_done=true; do

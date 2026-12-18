@@ -77,24 +77,24 @@ fi
 
 echo "=== HARDENING, USB SSH & DEAD DAEMONS ==="
 LISTEN22=$(netstat -an 2>/dev/null | grep "\.22 " || true)
-if echo "$LISTEN22" | grep -q "169\.254\.0\.1\.22 "; then
+if echo "$LISTEN22" | grep -qE "169\.254\.[01]\.1\.22 "; then
     if echo "$LISTEN22" | grep -qE "(\*|0\.0\.0\.0)\.22 "; then
         warn "sshd also listening on wildcard *:22 (Wi-Fi exposed!)"
     else
-        ok "sshd bound to USB-only 169.254.0.1:22"
+        ok "sshd bound to USB-only 169.254.x.1:22"
     fi
 else
-    warn "sshd NOT listening on 169.254.0.1:22"
+    warn "sshd NOT listening on 169.254.x.1:22"
 fi
 if pidin -F "%a %A" | grep -q "ifwatchd.*sshd-usb"; then
     ok "ifwatchd watching USB sshd interfaces"
 else
     warn "ifwatchd sshd-usb watcher not running"
 fi
-if grep -q "^ListenAddress 169\.254\.0\.1" /var/etc/ssh/sshd_config 2>/dev/null && grep -q "^PasswordAuthentication no" /var/etc/ssh/sshd_config 2>/dev/null; then
+if grep -qE "^ListenAddress 169\.254\.[01]\.1" /var/etc/ssh/sshd_config 2>/dev/null && grep -q "^PasswordAuthentication no" /var/etc/ssh/sshd_config 2>/dev/null; then
     ok "sshd_config hardened (USB-only, key-only)"
 else
-    warn "sshd_config missing ListenAddress 169.254.0.1 or PasswordAuthentication no"
+    warn "sshd_config missing ListenAddress 169.254.x.1 or PasswordAuthentication no"
 fi
 RD_MODE=$(ls -ld /var/rootdata 2>/dev/null | awk "{print \$1}")
 case "$RD_MODE" in

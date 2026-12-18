@@ -236,10 +236,10 @@ if [ "$NEED_ANDROID_RESTART" -eq 1 ] && [ "$NO_RESTART" -eq 0 ]; then
         log "restarting Android runtime so zygote loads TLS 1.2 shim + CAs"
         tries=0
         while [ "$tries" -lt 8 ] && [ "$(ls -ld /proc/[0-9]*/as 2>/dev/null | grep -c ' android_')" -gt 0 ]; do
-            # If BB10 auto-respawned zygote with our shim already loaded, do not kill it again
+            # Only skip killing if BB10 already finished auto-respawning a healthy runtime
             zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
-            if [ -n "$zpid" ] && pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so"; then
-                log "Android runtime auto-respawned with libtls12_unlock.so (zygote=$zpid)"
+            if [ -n "$zpid" ] && pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so" && grep -q "state::running" /pps/services/android/status 2>/dev/null; then
+                log "Android runtime auto-respawned cleanly with libtls12_unlock.so (zygote=$zpid)"
                 break
             fi
             [ -e /dev/android/lowmemorykiller ] && echo shrink:-20 > /dev/android/lowmemorykiller 2>/dev/null || true

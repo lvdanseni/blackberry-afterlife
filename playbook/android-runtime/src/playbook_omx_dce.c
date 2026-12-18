@@ -454,6 +454,7 @@ static int g_dce_loaded = 0;
 static void *g_dce_engine = NULL;
 
 static void   *(*p_Engine_open)(char *, void *, int *) = NULL;
+static void    (*p_Engine_close)(void *) = NULL;
 static void   *(*p_dce_alloc)(int) = NULL;
 static void    (*p_dce_free)(void *) = NULL;
 static void   *(*p_VIDDEC3_create)(void *, char *, void *) = NULL;
@@ -476,6 +477,7 @@ static int ensure_dce_engine(void) {
             return -1;
         }
         p_Engine_open     = dlsym(hdce, "Engine_open");
+        p_Engine_close    = dlsym(hdce, "Engine_close");
         p_dce_alloc       = dlsym(hdce, "dce_alloc");
         p_dce_free        = dlsym(hdce, "dce_free");
         p_VIDDEC3_create  = dlsym(hdce, "VIDDEC3_create");
@@ -497,6 +499,24 @@ static int ensure_dce_engine(void) {
         omx_log("Engine_open(ivahd_vidsvr) -> %p ec=%d", g_dce_engine, ec);
     }
     int ok = (g_dce_loaded == 1 && g_dce_engine != NULL) ? 0 : -1;
+    pthread_mutex_unlock(&g_dce_lock);
+    return ok;
+}
+
+static int reopen_dce_engine(void) {
+    pthread_mutex_lock(&g_dce_lock);
+    if (g_dce_loaded != 1) {
+        pthread_mutex_unlock(&g_dce_lock);
+        return -1;
+    }
+    if (g_dce_engine && p_Engine_close) {
+        p_Engine_close(g_dce_engine);
+    }
+    g_dce_engine = NULL;
+    int ec = 0;
+    g_dce_engine = p_Engine_open("ivahd_vidsvr", NULL, &ec);
+    omx_log("Engine_open(ivahd_vidsvr, reopen) -> %p ec=%d", g_dce_engine, ec);
+    int ok = (g_dce_engine != NULL) ? 0 : -1;
     pthread_mutex_unlock(&g_dce_lock);
     return ok;
 }
@@ -599,21 +619,34 @@ static inline uint8_t pb_clamp_u8(int v) {
     return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
 }
 
-static inline void neon_yuv8_to_bgra8(uint8x8_t y, uint8x8_t u, uint8x8_t v, uint8_t *dst) {
-    int16x8_t y16 = vreinterpretq_s16_u16(vmovl_u8(y));
+static inline void neon_uv8_offsets(
+    uint8x8_t u, uint8x8_t v,
+    int16x8_t *r_off, int16x8_t *g_off, int16x8_t *b_off)
+{
     int16x8_t u16 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(u)), vdupq_n_s16(128));
     int16x8_t v16 = vsubq_s16(vreinterpretq_s16_u16(vmovl_u8(v)), vdupq_n_s16(128));
+    *r_off = vshrq_n_s16(vmulq_n_s16(v16, 90), 6);
+    *g_off = vshrq_n_s16(vaddq_s16(vmulq_n_s16(u16, -22), vmulq_n_s16(v16, -46)), 6);
+    *b_off = vshrq_n_s16(vmulq_n_s16(u16, 113), 6);
+}
 
-    int16x8_t r_off = vshrq_n_s16(vmulq_n_s16(v16, 90), 6);
-    int16x8_t g_off = vshrq_n_s16(vaddq_s16(vmulq_n_s16(u16, -22), vmulq_n_s16(v16, -46)), 6);
-    int16x8_t b_off = vshrq_n_s16(vmulq_n_s16(u16, 113), 6);
-
+static inline void neon_y8_add_store_bgra8(
+    uint8x8_t y, int16x8_t r_off, int16x8_t g_off, int16x8_t b_off,
+    uint8x8_t alpha, uint8_t *dst)
+{
+    int16x8_t y16 = vreinterpretq_s16_u16(vmovl_u8(y));
     uint8x8x4_t rgba;
     rgba.val[0] = vqmovun_s16(vaddq_s16(y16, r_off));
     rgba.val[1] = vqmovun_s16(vaddq_s16(y16, g_off));
     rgba.val[2] = vqmovun_s16(vaddq_s16(y16, b_off));
-    rgba.val[3] = vdup_n_u8(255);
+    rgba.val[3] = alpha;
     vst4_u8(dst, rgba);
+}
+
+static inline void neon_yuv8_to_bgra8(uint8x8_t y, uint8x8_t u, uint8x8_t v, uint8_t *dst) {
+    int16x8_t r_off, g_off, b_off;
+    neon_uv8_offsets(u, v, &r_off, &g_off, &b_off);
+    neon_y8_add_store_bgra8(y, r_off, g_off, b_off, vdup_n_u8(255), dst);
 }
 
 static void copy_tiler_nv12_to_bgra_slice(
@@ -624,7 +657,105 @@ static void copy_tiler_nv12_to_bgra_slice(
 {
     (void)outH;
     int dstRowBytes = dstPixelStride * 4;
-    for (int r = r0; r < r1; r++) {
+    const uint8x8_t alpha = vdup_n_u8(255);
+    int r = r0;
+
+    /* Fast paired-row loop: reads each uncached 2D TILER UV row once for two output rows */
+    if ((r & 1) == 0) {
+        for (; r + 1 < r1; r += 2) {
+            int sy0 = half ? (oy + r * 2) : (oy + r);
+            int sy1 = half ? (oy + (r + 1) * 2) : (oy + r + 1);
+            int suv = half ? ((oy / 2) + r) : ((oy / 2) + (r / 2));
+            const uint8_t *yp0 = srcY + sy0 * 4096 + ox;
+            const uint8_t *yp1 = srcY + sy1 * 4096 + ox;
+            const uint8_t *uvp = srcUV + suv * 4096 + ox;
+            uint8_t *dp0 = dstBgra + r * dstRowBytes;
+            uint8_t *dp1 = dp0 + dstRowBytes;
+            int x = 0;
+            if (!half) {
+                for (; x + 16 <= outW; x += 16) {
+                    uint8x8x2_t uv8 = vld2_u8(uvp + x);
+                    uint8x8x2_t u_dup = vzip_u8(uv8.val[0], uv8.val[0]);
+                    uint8x8x2_t v_dup = vzip_u8(uv8.val[1], uv8.val[1]);
+                    int16x8_t r0o, g0o, b0o, r1o, g1o, b1o;
+                    neon_uv8_offsets(u_dup.val[0], v_dup.val[0], &r0o, &g0o, &b0o);
+                    neon_uv8_offsets(u_dup.val[1], v_dup.val[1], &r1o, &g1o, &b1o);
+
+                    uint8x16_t y0 = vld1q_u8(yp0 + x);
+                    neon_y8_add_store_bgra8(vget_low_u8(y0),  r0o, g0o, b0o, alpha, dp0);
+                    neon_y8_add_store_bgra8(vget_high_u8(y0), r1o, g1o, b1o, alpha, dp0 + 32);
+
+                    uint8x16_t y1 = vld1q_u8(yp1 + x);
+                    neon_y8_add_store_bgra8(vget_low_u8(y1),  r0o, g0o, b0o, alpha, dp1);
+                    neon_y8_add_store_bgra8(vget_high_u8(y1), r1o, g1o, b1o, alpha, dp1 + 32);
+
+                    dp0 += 64;
+                    dp1 += 64;
+                }
+                for (; x < outW; x += 2) {
+                    int u = (int)uvp[x] - 128;
+                    int v = (int)uvp[x + 1] - 128;
+                    int ro = (359 * v) >> 8;
+                    int go = (-88 * u - 183 * v) >> 8;
+                    int bo = (454 * u) >> 8;
+                    int y0a = (int)yp0[x], y1a = (int)yp1[x];
+                    dp0[0] = pb_clamp_u8(y0a + ro); dp0[1] = pb_clamp_u8(y0a + go); dp0[2] = pb_clamp_u8(y0a + bo); dp0[3] = 255;
+                    dp1[0] = pb_clamp_u8(y1a + ro); dp1[1] = pb_clamp_u8(y1a + go); dp1[2] = pb_clamp_u8(y1a + bo); dp1[3] = 255;
+                    if (x + 1 < outW) {
+                        int y0b = (int)yp0[x + 1], y1b = (int)yp1[x + 1];
+                        dp0[4] = pb_clamp_u8(y0b + ro); dp0[5] = pb_clamp_u8(y0b + go); dp0[6] = pb_clamp_u8(y0b + bo); dp0[7] = 255;
+                        dp1[4] = pb_clamp_u8(y1b + ro); dp1[5] = pb_clamp_u8(y1b + go); dp1[6] = pb_clamp_u8(y1b + bo); dp1[7] = 255;
+                    }
+                    dp0 += 8; dp1 += 8;
+                }
+            } else {
+                for (; x + 16 <= outW; x += 16) {
+                    uint8x8x4_t uv_quad = vld4_u8(uvp + x * 2);
+                    uint8x8_t u8 = vhadd_u8(uv_quad.val[0], uv_quad.val[2]);
+                    uint8x8_t v8 = vhadd_u8(uv_quad.val[1], uv_quad.val[3]);
+                    uint8x8x2_t u_dup = vzip_u8(u8, u8);
+                    uint8x8x2_t v_dup = vzip_u8(v8, v8);
+                    int16x8_t r0o, g0o, b0o, r1o, g1o, b1o;
+                    neon_uv8_offsets(u_dup.val[0], v_dup.val[0], &r0o, &g0o, &b0o);
+                    neon_uv8_offsets(u_dup.val[1], v_dup.val[1], &r1o, &g1o, &b1o);
+
+                    uint8x16x2_t y0p = vld2q_u8(yp0 + x * 2);
+                    uint8x16_t y0 = vhaddq_u8(y0p.val[0], y0p.val[1]);
+                    neon_y8_add_store_bgra8(vget_low_u8(y0),  r0o, g0o, b0o, alpha, dp0);
+                    neon_y8_add_store_bgra8(vget_high_u8(y0), r1o, g1o, b1o, alpha, dp0 + 32);
+
+                    uint8x16x2_t y1p = vld2q_u8(yp1 + x * 2);
+                    uint8x16_t y1 = vhaddq_u8(y1p.val[0], y1p.val[1]);
+                    neon_y8_add_store_bgra8(vget_low_u8(y1),  r0o, g0o, b0o, alpha, dp1);
+                    neon_y8_add_store_bgra8(vget_high_u8(y1), r1o, g1o, b1o, alpha, dp1 + 32);
+
+                    dp0 += 64;
+                    dp1 += 64;
+                }
+                for (; x < outW; x += 2) {
+                    int sx = x * 2;
+                    int u = (int)uvp[sx] - 128;
+                    int v = (int)uvp[sx + 1] - 128;
+                    int ro = (359 * v) >> 8;
+                    int go = (-88 * u - 183 * v) >> 8;
+                    int bo = (454 * u) >> 8;
+                    int y0a = ((int)yp0[sx] + (int)yp0[sx + 1]) >> 1;
+                    int y1a = ((int)yp1[sx] + (int)yp1[sx + 1]) >> 1;
+                    dp0[0] = pb_clamp_u8(y0a + ro); dp0[1] = pb_clamp_u8(y0a + go); dp0[2] = pb_clamp_u8(y0a + bo); dp0[3] = 255;
+                    dp1[0] = pb_clamp_u8(y1a + ro); dp1[1] = pb_clamp_u8(y1a + go); dp1[2] = pb_clamp_u8(y1a + bo); dp1[3] = 255;
+                    if (x + 1 < outW) {
+                        int y0b = ((int)yp0[sx + 2] + (int)yp0[sx + 3]) >> 1;
+                        int y1b = ((int)yp1[sx + 2] + (int)yp1[sx + 3]) >> 1;
+                        dp0[4] = pb_clamp_u8(y0b + ro); dp0[5] = pb_clamp_u8(y0b + go); dp0[6] = pb_clamp_u8(y0b + bo); dp0[7] = 255;
+                        dp1[4] = pb_clamp_u8(y1b + ro); dp1[5] = pb_clamp_u8(y1b + go); dp1[6] = pb_clamp_u8(y1b + bo); dp1[7] = 255;
+                    }
+                    dp0 += 8; dp1 += 8;
+                }
+            }
+        }
+    }
+
+    for (; r < r1; r++) {
         int sy_row = half ? (oy + r * 2) : (oy + r);
         int suv_row = half ? ((oy / 2) + (r & ~1)) : ((oy / 2) + (r / 2));
         const uint8_t *yp = srcY + sy_row * 4096 + ox;
@@ -1325,6 +1456,18 @@ static int dce_setup_codec(PbAvcDec *d, int w, int h, const H264SpsInfo *sps) {
         }
     } else {
         d->codec = p_VIDDEC3_create(g_dce_engine, (char *)ci->dce_name, d->dce_params);
+    }
+    if (!d->codec && reopen_dce_engine() == 0) {
+        if (ci->kind == PB_CODEC_AVC) {
+            d->dce_params->presetLevelIdc = 13;
+            d->codec = p_VIDDEC3_create(g_dce_engine, (char *)ci->dce_name, d->dce_params);
+            if (!d->codec) {
+                d->dce_params->presetLevelIdc = 12;
+                d->codec = p_VIDDEC3_create(g_dce_engine, (char *)ci->dce_name, d->dce_params);
+            }
+        } else {
+            d->codec = p_VIDDEC3_create(g_dce_engine, (char *)ci->dce_name, d->dce_params);
+        }
     }
     if (!d->codec) {
         omx_log("VIDDEC3_create(%s, %dx%d) failed", ci->dce_name, w, h);

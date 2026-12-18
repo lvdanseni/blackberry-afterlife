@@ -324,7 +324,7 @@ if [ -d /var/bb10rt/data/data/org.videolan.vlc ]; then
 <?xml version="1.0" encoding="utf-8" standalone="yes" ?>
 <map>
     <string name="opengl">0</string>
-    <string name="hardware_acceleration">1</string>
+    <string name="hardware_acceleration">2</string>
     <string name="deblocking">-1</string>
     <string name="custom_libvlc_options">--gnutls-priorities=NORMAL:-CHACHA20-POLY1305</string>
     <int name="first_run" value="13070105" />

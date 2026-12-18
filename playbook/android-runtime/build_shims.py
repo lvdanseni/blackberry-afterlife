@@ -2771,8 +2771,8 @@ AUDIO_MANAGER_C = r"""
  * while reading/writing real speaker volume through PlayBook's audioman PPS
  * interface (/pps/services/audio/status and /pps/services/audio/control).
  */
-static double g_output_level = 55.0;
-static double g_voice_level = 80.0;
+static double g_output_level = 0.0;
+static double g_voice_level = 0.0;
 static int g_input_mute = 0;
 static int g_btsco_status = 0;
 static unsigned int g_next_handle = 1;

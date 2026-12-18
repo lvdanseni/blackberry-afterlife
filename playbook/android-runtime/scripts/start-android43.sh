@@ -155,6 +155,9 @@ mkdir -p /var/bb10rt/logs
 : > /var/bb10rt/logs/p2-logcat.txt
 chmod 666 /var/bb10rt/logs/slog2.log /var/bb10rt/logs/p2-logcat.txt
 
+# Preserve PlayBook's current speaker volume across Android AudioService startup
+SAVED_SPK_VOL=$(sed -n 's/^output\.speaker\.volume:n://p' /pps/services/audio/status 2>/dev/null | sed -n '1p')
+
 # Clear stale PPS android status so Zygote does not think system_server is already running
 if [ -e /pps/services/android/status ]; then
     cat <<EOF > /pps/services/android/status
@@ -245,7 +248,7 @@ sleep 3
 # /pps/services/clock/status, which Java TimeZone rejects and falls back to UTC.
 AND_TZ=""
 if [ -r /var/bb10rt/timezone ]; then
-    AND_TZ=$(sed -n '1p' /var/bb10rt/timezone 2>/dev/null | tr -d '\r\n')
+    AND_TZ=$(sed -n '1s/\r//g;1p' /var/bb10rt/timezone 2>/dev/null)
 fi
 if [ -z "$AND_TZ" ]; then
     PB_TZ=""
@@ -302,6 +305,13 @@ fi
 echo "100|READY" > /tmp/android43_stage
 echo "1" > /tmp/android43_ready
 chmod 666 /tmp/android43_stage /tmp/android43_ready
+if [ -n "$SAVED_SPK_VOL" ] && [ -w /pps/services/audio/control ]; then
+    cat <<EOF >> /pps/services/audio/control
+msg::set_output_level
+id::restore_vol
+dat:json:{"name":"speaker","level":$SAVED_SPK_VOL}
+EOF
+fi
 
 # Run non-critical post-boot broadcasts/cleanup asynchronously with hard 15s caps so
 # a slow receiver (e.g. F-Droid BOOT_COMPLETED scan) can never block Android 4.3 startup.
