@@ -195,10 +195,15 @@ if [ -f /var/rootdata/libtls12_unlock.so ] && [ ! -f /var/rootdata/init.cfg ] &&
     log "bootstrapped /var/rootdata/init.cfg for baked libtls12_unlock.so"
 fi
 
+ANDROID_WAS_ACTIVE=0
+if [ "$(ls -ld /proc/[0-9]*/as 2>/dev/null | grep -c ' android_')" -gt 0 ] || grep -qE "state::(initializing|running)" /pps/services/android/status 2>/dev/null; then
+    ANDROID_WAS_ACTIVE=1
+fi
+
 if [ -d /var/rootdata/cacerts ] && ls /var/rootdata/cacerts/*.0 >/dev/null 2>&1; then
     if [ ! -L "$APP/native/system/etc/security/cacerts" ]; then
         ln -sPf /var/rootdata/cacerts "$APP/native/system/etc/security/cacerts"
-        NEED_ANDROID_RESTART=1
+        [ "$ANDROID_WAS_ACTIVE" -eq 1 ] && NEED_ANDROID_RESTART=1
         log "applied Android system cacerts RAM overlay"
     fi
 fi
@@ -206,7 +211,7 @@ fi
 if [ -f /var/rootdata/init.cfg ] && [ -f /var/rootdata/libtls12_unlock.so ]; then
     if [ ! -L "$APP/native/init.cfg" ]; then
         ln -sPf /var/rootdata/init.cfg "$APP/native/init.cfg"
-        NEED_ANDROID_RESTART=1
+        [ "$ANDROID_WAS_ACTIVE" -eq 1 ] && NEED_ANDROID_RESTART=1
         log "applied Android init.cfg TLS 1.2 RAM overlay"
     fi
     zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
@@ -216,38 +221,69 @@ if [ -f /var/rootdata/init.cfg ] && [ -f /var/rootdata/libtls12_unlock.so ]; the
 fi
 
 if [ "$NEED_ANDROID_RESTART" -eq 1 ] && [ "$NO_RESTART" -eq 0 ]; then
-    # Wait briefly for Android runtime to finish initializing before restarting it cleanly
+    # Wait for Android runtime to finish initializing before restarting it cleanly
     w=0
     while [ "$w" -lt 45 ]; do
         grep -q "state::running" /pps/services/android/status 2>/dev/null && break
         sleep 2
         w=$((w + 2))
     done
-    log "restarting Android runtime so zygote loads TLS 1.2 shim + CAs"
-    tries=0
-    while [ "$tries" -lt 8 ] && [ "$(ls -ld /proc/[0-9]*/as 2>/dev/null | grep -c ' android_')" -gt 0 ]; do
-        [ -e /dev/android/lowmemorykiller ] && echo shrink:-20 > /dev/android/lowmemorykiller 2>/dev/null || true
-        sleep 1
-        slay -f init 2>/dev/null || true
-        slay -f shrimp 2>/dev/null || true
-        for p in $(pidin -F "%a %A" 2>/dev/null | awk '/sys\.android|zygote|system_server|servicemanager|mediaserver|surfaceflinger|epolld|installd/ && !/awk/ {print $1}'); do
-            kill -9 "$p" 2>/dev/null || true
+    # Re-check: if zygote already booted with our shim after symlinks were placed, skip restart
+    zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
+    if [ -n "$zpid" ] && pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so" && grep -q "state::running" /pps/services/android/status 2>/dev/null; then
+        log "Android runtime already running with libtls12_unlock.so (zygote=$zpid); skipping restart"
+    else
+        log "restarting Android runtime so zygote loads TLS 1.2 shim + CAs"
+        tries=0
+        while [ "$tries" -lt 8 ] && [ "$(ls -ld /proc/[0-9]*/as 2>/dev/null | grep -c ' android_')" -gt 0 ]; do
+            # If BB10 auto-respawned zygote with our shim already loaded, do not kill it again
+            zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
+            if [ -n "$zpid" ] && pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so"; then
+                log "Android runtime auto-respawned with libtls12_unlock.so (zygote=$zpid)"
+                break
+            fi
+            [ -e /dev/android/lowmemorykiller ] && echo shrink:-20 > /dev/android/lowmemorykiller 2>/dev/null || true
+            sleep 1
+            slay -f init 2>/dev/null || true
+            slay -f shrimp 2>/dev/null || true
+            for p in $(pidin -F "%a %A" 2>/dev/null | awk '/zygote|system_server|servicemanager|mediaserver|surfaceflinger|epolld|installd/ && !/awk/ {print $1}'); do
+                kill -9 "$p" 2>/dev/null || true
+            done
+            sleep 2
+            tries=$((tries + 1))
         done
-        sleep 2
-        tries=$((tries + 1))
-    done
-    print "msg::start\ndat::sys.android.gYABgKAOw1czN6neiAT72SGO.ns,ORIENTATION=0\nid::afterlife_tls" >> /pps/services/launcher/control 2>/dev/null || true
-    # Wait for restarted Android runtime to reach state::running before marking init done
-    w=0
-    while [ "$w" -lt 45 ]; do
+
+        # If no zygote is running and PPS status is wedged in state::initializing, reset to stopped
+        # so BB10's launcher actually honors msg::start instead of hanging Android apps forever.
         zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
-        if [ -n "$zpid" ] && grep -q "state::running" /pps/services/android/status 2>/dev/null; then
-            log "Android runtime back up in ${w}s (zygote=$zpid)"
-            break
+        if [ -z "$zpid" ]; then
+            if grep -q "state::initializing" /pps/services/android/status 2>/dev/null; then
+                print "state::stopped" >> /pps/services/android/status 2>/dev/null || true
+                sleep 1
+            fi
+            print "msg::start\ndat::sys.android.gYABgKAOw1czN6neiAT72SGO.ns,ORIENTATION=0\nid::afterlife_tls" >> /pps/services/launcher/control 2>/dev/null || true
         fi
-        sleep 1
-        w=$((w + 1))
-    done
+
+        # Wait for restarted Android runtime to reach state::running; retry once if wedged
+        w=0
+        retried=0
+        while [ "$w" -lt 45 ]; do
+            zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
+            if [ -n "$zpid" ] && grep -q "state::running" /pps/services/android/status 2>/dev/null; then
+                log "Android runtime back up in ${w}s (zygote=$zpid)"
+                break
+            fi
+            if [ "$w" -eq 25 ] && [ "$retried" -eq 0 ] && [ -z "$zpid" ]; then
+                retried=1
+                log "WARN: Android runtime did not start after 25s; resetting PPS status and retrying"
+                print "state::stopped" >> /pps/services/android/status 2>/dev/null || true
+                sleep 1
+                print "msg::start\ndat::sys.android.gYABgKAOw1czN6neiAT72SGO.ns,ORIENTATION=0\nid::afterlife_tls_retry" >> /pps/services/launcher/control 2>/dev/null || true
+            fi
+            sleep 1
+            w=$((w + 1))
+        done
+    fi
 fi
 
 touch "$DONE"
