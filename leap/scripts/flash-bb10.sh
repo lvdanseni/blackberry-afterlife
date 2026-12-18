@@ -240,12 +240,12 @@ prepare_autoroot_v4() {
         chmod 755 "$rd_dir/libtls12_unlock.so"
     fi
 
-    # Stage 236 Mozilla 2026 CAs for instant first-boot bootstrap (native + Android 4.3)
+    # Stage clean SHA-1 Mozilla 2026 CAs for instant first-boot bootstrap (native + Android 4.3)
     local sync_py="$REPO_ROOT/common/scripts/sync_cacerts.py"
     if [ -f "$sync_py" ]; then
         rm -rf "$rd_dir/mozilla-cacerts"
         mkdir -p "$rd_dir/mozilla-cacerts"
-        if python3 "$sync_py" "" "$rd_dir/mozilla-cacerts" >/dev/null; then
+        if python3 "$sync_py" --sha1-only "" "$rd_dir/mozilla-cacerts" >/dev/null; then
             chmod 755 "$rd_dir/mozilla-cacerts"
             chmod 644 "$rd_dir/mozilla-cacerts"/*.0
         else

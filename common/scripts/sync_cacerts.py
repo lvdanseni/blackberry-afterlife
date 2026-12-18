@@ -49,8 +49,10 @@ def resolve_bundle(arg):
 
 
 def main():
-    bundle = resolve_bundle(sys.argv[1] if len(sys.argv) > 1 else "")
-    out_dir = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_OUT
+    args = [a for a in sys.argv[1:] if a != "--sha1-only"]
+    sha1_only = "--sha1-only" in sys.argv[1:]
+    bundle = resolve_bundle(args[0] if len(args) > 0 else "")
+    out_dir = args[1] if len(args) > 1 else DEFAULT_OUT
     if not os.path.isfile(bundle):
         print(
             f"CA bundle not found: {bundle} (pass a PEM bundle path or set AFTERLIFE_CA_BUNDLE)",
@@ -77,8 +79,9 @@ def main():
     written = 0
     failed = 0
     for pem in certs:
+        hash_flags = ["-subject_hash"] if sha1_only else ["-subject_hash", "-subject_hash_old"]
         p = subprocess.run(
-            ["openssl", "x509", "-inform", "PEM", "-subject_hash", "-subject_hash_old", "-noout"],
+            ["openssl", "x509", "-inform", "PEM", *hash_flags, "-noout"],
             input=pem,
             text=True,
             capture_output=True,

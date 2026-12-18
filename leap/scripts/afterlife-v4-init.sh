@@ -141,7 +141,6 @@ if [ -d "$MOZ_CA" ] && ls "$MOZ_CA"/*.0 >/dev/null 2>&1; then
         mkdir -p /var/rootdata/orig-backup/native-cacerts /var/rootdata/native-cacerts
         for f in /etc/openssl/certs/*; do
             [ -f "$f" ] && cp -f "$f" /var/rootdata/orig-backup/native-cacerts/ 2>/dev/null || true
-            [ -f "$f" ] && cp -f "$f" /var/rootdata/native-cacerts/ 2>/dev/null || true
         done
         cp -f "$MOZ_CA"/*.0 /var/rootdata/native-cacerts/ 2>/dev/null || true
         chown -R 0:0 /var/rootdata/native-cacerts 2>/dev/null || true
@@ -155,7 +154,7 @@ if [ -d /var/rootdata/native-cacerts ] && ls /var/rootdata/native-cacerts/*.0 >/
     log "applied native BB10 OpenSSL CA RAM overlay"
 fi
 
-# 7. Bootstrap + apply Android 4.3 RAM overlays (428 CAs + TLS 1.2/JarUtils init.cfg) without touching /apps on disk
+# 7. Bootstrap + apply Android 4.3 RAM overlays (clean SHA-1 2026 Mozilla CAs + TLS 1.2/JarUtils init.cfg) without touching /apps on disk
 APP=/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns
 USER_CA=/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/misc/keychain/cacerts-added
 NEED_ANDROID_RESTART=0
@@ -164,7 +163,6 @@ if [ -d "$MOZ_CA" ] && ls "$MOZ_CA"/*.0 >/dev/null 2>&1; then
     if [ ! -d /var/rootdata/cacerts ] && [ -d "$APP/native/system/etc/security/cacerts" ] && [ ! -L "$APP/native/system/etc/security/cacerts" ]; then
         mkdir -p /var/rootdata/orig-backup /var/rootdata/cacerts
         [ ! -f /var/rootdata/orig-backup/android-cacerts.tar ] && tar -cf /var/rootdata/orig-backup/android-cacerts.tar -C "$APP/native/system/etc/security/cacerts" . 2>/dev/null || true
-        cp -f "$APP/native/system/etc/security/cacerts"/*.0 /var/rootdata/cacerts/ 2>/dev/null || true
         cp -f "$MOZ_CA"/*.0 /var/rootdata/cacerts/ 2>/dev/null || true
         chown -R 89:10011 /var/rootdata/cacerts 2>/dev/null || true
         chmod 755 /var/rootdata/cacerts 2>/dev/null || true

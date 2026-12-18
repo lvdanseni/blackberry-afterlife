@@ -401,16 +401,23 @@ if {"application", "compat_tip_displayed", "onm_warning_displayed"}.issubset(col
         if p:
             pkgs.add(p)
     for pkg in sorted(pkgs):
+        want_hide = 1 if pkg == "org.videolan.vlc" else 0
         row = con.execute("SELECT hide_backbar FROM app_settings WHERE application=?", (pkg,)).fetchone()
         if row is not None:
-            con.execute(
-                "UPDATE app_settings SET onm_warning_displayed=1, compat_tip_displayed=1 WHERE application=?",
-                (pkg,),
-            )
+            if pkg == "org.videolan.vlc":
+                con.execute(
+                    "UPDATE app_settings SET hide_backbar=1, onm_warning_displayed=1, compat_tip_displayed=1 WHERE application=?",
+                    (pkg,),
+                )
+            else:
+                con.execute(
+                    "UPDATE app_settings SET onm_warning_displayed=1, compat_tip_displayed=1 WHERE application=?",
+                    (pkg,),
+                )
         else:
             con.execute(
-                "INSERT INTO app_settings (application, hide_backbar, onm_warning_displayed, compat_tip_displayed) VALUES (?, 0, 1, 1)",
-                (pkg,),
+                "INSERT INTO app_settings (application, hide_backbar, onm_warning_displayed, compat_tip_displayed) VALUES (?, ?, 1, 1)",
+                (pkg, want_hide),
             )
 con.commit()
 con.close()
@@ -443,21 +450,54 @@ if [ -d '$VLC_DIR' ] && [ ! -f '$VLC_DIR/shared_prefs/org.videolan.vlc_preferenc
     cat <<'EOF' > '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml'
 <?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\" ?>
 <map>
+    <string name=\"opengl\">0</string>
+    <string name=\"hardware_acceleration\">1</string>
     <int name=\"first_run\" value=\"13070105\" />
+    <int name=\"video_hud_timeout_in_s\" value=\"8\" />
     <boolean name=\"onboarding_done\" value=\"true\" />
+    <boolean name=\"app_onboarding_done\" value=\"true\" />
+    <boolean name=\"auto_rescan\" value=\"false\" />
+    <boolean name=\"enable_seek_buttons\" value=\"true\" />
+    <boolean name=\"video_player_tips_shown\" value=\"true\" />
+    <boolean name=\"audioplayer_tips_shown\" value=\"true\" />
+    <boolean name=\"playlist_tips_shown\" value=\"true\" />
+    <int name=\"pref_restore_video_tips_shown\" value=\"99\" />
+    <boolean name=\"widgets_tips_shown\" value=\"true\" />
+    <boolean name=\"pref_show_video_settings_disclaimer\" value=\"false\" />
 </map>
 EOF
     chown -R \"\$VLC_OWN\" '$VLC_DIR/shared_prefs' 2>/dev/null || true
     chmod 771 '$VLC_DIR/shared_prefs' 2>/dev/null || true
     chmod 660 '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' 2>/dev/null || true
-    echo '  Seeded VLC onboarding_done preference.'
+    echo '  Seeded VLC onboarding/tips/auto_rescan preferences.'
 elif [ -f '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' ]; then
-    if grep -q '<boolean name=\"first_run\"' '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' 2>/dev/null; then
-        sed 's|<boolean name=\"first_run\"[^>]*/>|<int name=\"first_run\" value=\"13070105\" />|g' '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' > '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml.tmp' && mv '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml.tmp' '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml'
-        VLC_OWN=\$(ls -ldn '$VLC_DIR' | awk '{print \$3 \":\" \$4}')
-        chown \"\$VLC_OWN\" '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' 2>/dev/null || true
-        chmod 660 '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' 2>/dev/null || true
+    VLC_XML='$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml'
+    VLC_MOD=0
+    if grep -q '<boolean name=\"first_run\"' \"\$VLC_XML\" 2>/dev/null; then
+        sed 's|<boolean name=\"first_run\"[^>]*/>|<int name=\"first_run\" value=\"13070105\" />|g' \"\$VLC_XML\" > \"\${VLC_XML}.tmp\" && mv \"\${VLC_XML}.tmp\" \"\$VLC_XML\"
+        VLC_MOD=1
         echo '  Repaired VLC first_run preference type (boolean -> int).'
+    fi
+    if grep -q '<boolean name=\"pref_restore_video_tips_shown\"' \"\$VLC_XML\" 2>/dev/null; then
+        sed 's|<boolean name=\"pref_restore_video_tips_shown\"[^>]*/>|<int name=\"pref_restore_video_tips_shown\" value=\"99\" />|g' \"\$VLC_XML\" > \"\${VLC_XML}.tmp\" && mv \"\${VLC_XML}.tmp\" \"\$VLC_XML\"
+        VLC_MOD=1
+    elif ! grep -q 'name=\"pref_restore_video_tips_shown\"' \"\$VLC_XML\" 2>/dev/null; then
+        awk '/<\/map>/ { print \"    <int name=\\\"pref_restore_video_tips_shown\\\" value=\\\"99\\\" />\" } { print }' \"\$VLC_XML\" > \"\${VLC_XML}.tmp\" && mv \"\${VLC_XML}.tmp\" \"\$VLC_XML\"
+        VLC_MOD=1
+    fi
+    for kv in auto_rescan=false video_player_tips_shown=true audioplayer_tips_shown=true playlist_tips_shown=true widgets_tips_shown=true pref_show_video_settings_disclaimer=false app_onboarding_done=true; do
+        k=\${kv%%=*}
+        v=\${kv#*=}
+        if ! grep -q \"name=\\\"\${k}\\\"\" \"\$VLC_XML\" 2>/dev/null; then
+            awk -v k=\"\$k\" -v v=\"\$v\" '/<\\/map>/ { printf \"    <boolean name=\\\"%s\\\" value=\\\"%s\\\" />\\n\", k, v } { print }' \"\$VLC_XML\" > \"\${VLC_XML}.tmp\" && mv \"\${VLC_XML}.tmp\" \"\$VLC_XML\"
+            VLC_MOD=1
+        fi
+    done
+    if [ \"\$VLC_MOD\" -eq 1 ]; then
+        VLC_OWN=\$(ls -ldn '$VLC_DIR' | awk '{print \$3 \":\" \$4}')
+        chown \"\$VLC_OWN\" \"\$VLC_XML\" 2>/dev/null || true
+        chmod 660 \"\$VLC_XML\" 2>/dev/null || true
+        echo '  Updated VLC preferences (auto_rescan=false, tips suppressed).'
     else
         echo '  [OK] VLC preferences already present.'
     fi

@@ -1,0 +1,30 @@
+#EXTM3U
+# Curated free, open 720p H.264 (25-30 fps) live streams for VLC 3.7.1
+# Tuned for BlackBerry PlayBook (OMAP4430 IVA-HD) and BlackBerry Leap (MSM8960, native 1280x720)
+
+#EXTINF:-1 group-title="Scenic & Cams",3Cat Cameres del temps (Spain, 720p25)
+https://directes-tv-int.3catdirectes.cat/live-content/beauties-hls/bitrate_2.m3u8
+#EXTINF:-1 group-title="Scenic & Cams",WildEarth Live Safari (720p30)
+https://dqga3jatxofgx.cloudfront.net/WildEarth720.m3u8
+#EXTINF:-1 group-title="Scenic & Cams",Stingray Cityscapes (720p30)
+https://aka-live1050.delivery.roku.com/7572d640-7373-4137-8b14-a3afff395349/t2-origin/out/v1/live_720.m3u8
+#EXTINF:-1 group-title="Scenic & Cams",Beach TV Key West & Florida Keys (720p30)
+https://5ed325193d4e1.streamlock.net:444/LiveTV/KTVHD/playlist.m3u8
+#EXTINF:-1 group-title="Scenic & Cams",Norway Public Cam - Akershus (720p25, silent)
+https://kamera.vegvesen.no/public/0229018_1/manifest.m3u8
+
+#EXTINF:-1 group-title="Public TV & News",NHK WORLD-JAPAN (English, 720p30)
+https://media-osa.hls.nhkworld.jp/hls/w/live/master.m3u8
+#EXTINF:-1 group-title="Public TV & News",Al Jazeera English (720p25)
+https://live-hls-apps-aje-fa.getaj.net/AJE/02.m3u8
+#EXTINF:-1 group-title="Public TV & News",Arirang TV (South Korea, 720p30)
+http://amdlive-ch01.ctnd.com.edgesuite.net/arirang_1ch/smil:arirang_1ch.smil/chunklist_b2256000_sleng.m3u8
+#EXTINF:-1 group-title="Public TV & News",CNA Originals (Singapore, 720p30)
+https://amg01082-cna-amg01082c1-rlaxx-us-11304.playouts.now.amagi.tv/playlist720p.m3u8
+#EXTINF:-1 group-title="Public TV & News",Bloomberg TV (US, 720p30)
+https://bloomberg.com/media-manifest/streams/us.m3u8
+#EXTINF:-1 group-title="Public TV & News",Fox Weather (720p30)
+https://247wlive.foxweather.com/stream/index.m3u8
+
+#EXTINF:-1 group-title="Arts & Music",Classic Arts Showcase (720p30)
+https://classicarts.akamaized.net/hls/live/1024257/CAS/master.m3u8

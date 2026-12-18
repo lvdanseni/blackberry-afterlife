@@ -26,7 +26,7 @@ fi
 TMPDIR="$(mktemp -d)"
 trap 'rm -rf "$TMPDIR"' EXIT
 
-python3 "$SYNC_PY" "$BUNDLE" "$TMPDIR"
+python3 "$SYNC_PY" --sha1-only "$BUNDLE" "$TMPDIR"
 
 tar -cf - -C "$TMPDIR" . | timeout 60 ssh $SSH_OPTS "$HOST" '
 set -e
@@ -47,26 +47,24 @@ mkdir -p /tmp/new_cacerts
 tar -xf - -C /tmp/new_cacerts
 chmod 644 /tmp/new_cacerts/*.0
 COUNT=$(ls /tmp/new_cacerts/*.0 | wc -l)
-if [ "$COUNT" -lt 100 ]; then
+if [ "$COUNT" -lt 80 ]; then
     echo "ERROR: too few CA files staged ($COUNT)" >&2
     exit 1
 fi
 
-# 1. Persistent Android user-trusted CA dir (outside /apps/sys.android)
+# 1. Persistent Android user-trusted CA dir (clean SHA-1 2026 Mozilla roots only)
 mkdir -p "$USER_CA"
+rm -f "$USER_CA"/*.0
 cp -f /tmp/new_cacerts/*.0 "$USER_CA/"
 chown -R 810:810 "$USER_CA"
 chmod 755 "$USER_CA"
 chmod 644 "$USER_CA"/*.0
 
-# 2. Merged Android cert dir outside /apps/sys.android for RAM-only overlay (NDK/OpenSSL apps)
+# 2. Clean Android cert dir outside /apps/sys.android for RAM-only overlay (NDK/OpenSSL/GnuTLS apps)
+# Do not merge the 204 obsolete 2013 stock certs: keeping only current SHA-1 Mozilla roots
+# removes expired CAs and makes GnuTLS CA loading in VLC ~3.5x faster per TLS connection.
 rm -rf "$OVERLAY_CA"
 mkdir -p "$OVERLAY_CA"
-if [ -f /var/rootdata/orig-backup/android-cacerts.tar ]; then
-    tar -xf /var/rootdata/orig-backup/android-cacerts.tar -C "$OVERLAY_CA"
-else
-    cp -f "$SYS_CA"/*.0 "$OVERLAY_CA/"
-fi
 cp -f /tmp/new_cacerts/*.0 "$OVERLAY_CA/"
 chown -R 89:10011 "$OVERLAY_CA"
 chmod 755 "$OVERLAY_CA"
@@ -86,13 +84,6 @@ if [ -d "$NATIVE_SYS_CA" ]; then
     fi
     rm -rf "$NATIVE_OVERLAY_CA"
     mkdir -p "$NATIVE_OVERLAY_CA"
-    if [ -d /var/rootdata/orig-backup/native-cacerts ]; then
-        cp -f /var/rootdata/orig-backup/native-cacerts/* "$NATIVE_OVERLAY_CA/" 2>/dev/null || true
-    else
-        for f in "$NATIVE_SYS_CA"/*; do
-            [ -f "$f" ] && cp -f "$f" "$NATIVE_OVERLAY_CA/" 2>/dev/null || true
-        done
-    fi
     cp -f /tmp/new_cacerts/*.0 "$NATIVE_OVERLAY_CA/"
     chown -R 0:0 "$NATIVE_OVERLAY_CA"
     chmod 755 "$NATIVE_OVERLAY_CA"

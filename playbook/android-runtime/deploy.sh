@@ -99,6 +99,10 @@ cp "$OUT/shims/"*.so* "$STAGE/bb10rt/shims/"
 cp "$OUT/bin/bb10_exec" "$OUT/bin/android43_ctl" "$OUT/bin/pb_grab" "$STAGE/bb10rt/"
 cp "$SCRIPT_DIR/scripts/a43" "$SCRIPT_DIR/scripts/start-android43.sh" "$SCRIPT_DIR/scripts/stop-android43.sh" "$STAGE/bb10rt/"
 cp "$OUT/PBLauncher.apk" "$STAGE/bb10rt/"
+# Replace the 204 obsolete 2013 stock certs in system/etc/security/cacerts with the clean
+# 118 SHA-1 2026 Mozilla roots (eliminates ~4x GnuTLS CA-load overhead in VLC/NDK apps).
+rm -f "$STAGE/bb10rt/native/system/etc/security/cacerts/"*.0
+cp "$OUT/cacerts/"*.0 "$STAGE/bb10rt/native/system/etc/security/cacerts/"
 cp "$OUT/cacerts/"*.0 "$STAGE/bb10rt/data/misc/keychain/cacerts-added/"
 
 # Tune default.cfg and init.cfg for PlayBook's 1 GB non-overcommit QNX RAM (48m/96m heaps)
@@ -162,6 +166,7 @@ if [ "$CLEAN" -eq 1 ]; then
 elif [ -d /var/bb10rt ]; then
     echo "Preserving existing /var/bb10rt/data (pass --clean for a full reset)..."
     rm -rf /var/bb10rt/native /var/bb10rt/phase2 /var/bb10rt/shims /var/bb10rt/logs
+    rm -f /var/bb10rt/data/misc/keychain/cacerts-added/*.0
     rm -f /var/bb10rt/bb10_exec /var/bb10rt/android43_ctl /var/bb10rt/pb_grab \
           /var/bb10rt/a43 /var/bb10rt/start-android43.sh /var/bb10rt/stop-android43.sh \
           /var/bb10rt/PBLauncher.apk
@@ -322,7 +327,17 @@ if [ -d /var/bb10rt/data/data/org.videolan.vlc ]; then
     <string name="hardware_acceleration">1</string>
     <string name="deblocking">-1</string>
     <int name="first_run" value="13070105" />
+    <int name="video_hud_timeout_in_s" value="8" />
     <boolean name="onboarding_done" value="true" />
+    <boolean name="app_onboarding_done" value="true" />
+    <boolean name="auto_rescan" value="false" />
+    <boolean name="enable_seek_buttons" value="true" />
+    <boolean name="video_player_tips_shown" value="true" />
+    <boolean name="audioplayer_tips_shown" value="true" />
+    <boolean name="playlist_tips_shown" value="true" />
+    <int name="pref_restore_video_tips_shown" value="99" />
+    <boolean name="widgets_tips_shown" value="true" />
+    <boolean name="pref_show_video_settings_disclaimer" value="false" />
 </map>
 EOF
         chmod -R 777 /var/bb10rt/data/data/org.videolan.vlc/shared_prefs

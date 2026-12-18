@@ -1,0 +1,34 @@
+#EXTM3U
+# Curated free, open 1080p H.264 (25-30 fps) live streams for VLC 3.7.1
+# Tuned for BlackBerry Leap (MSM8960, 34.5 fps @ 1080p30) and PlayBook 1080p showcase
+
+#EXTINF:-1 group-title="Scenic & Cams",3Cat Cameres del temps (Spain, 1080p25)
+https://directes-tv-int.3catdirectes.cat/live-content/beauties-hls/master.m3u8
+#EXTINF:-1 group-title="Scenic & Cams",WildEarth Live Safari (1080p30)
+https://dqga3jatxofgx.cloudfront.net/WildEarth.m3u8
+#EXTINF:-1 group-title="Scenic & Cams",Stingray Naturescape (1080p30)
+https://lotus.stingray.com/manifest/naturescape-a003-montreal/samsungtvplus/master.m3u8
+#EXTINF:-1 group-title="Scenic & Cams",Stingray Cityscapes (1080p30)
+https://aka-live1050.delivery.roku.com/7572d640-7373-4137-8b14-a3afff395349/t2-origin/out/v1/live.m3u8
+#EXTINF:-1 group-title="Scenic & Cams",Adventure Earth (1080p30)
+https://a57e9c69976649b582a8d7604c00e69a.mediatailor.us-east-1.amazonaws.com/v1/master/44f73ba4d03e9607dcd9bebdcb8494d86964f1d8/RlaxxTV-eu_AdventureEarth/playlist.m3u8
+#EXTINF:-1 group-title="Scenic & Cams",Alun-Alun Cianjur Town Square (Indonesia, 1080p25, silent)
+https://atcs.cianjurkab.go.id:5443/LieApp/streams/alun2.m3u8
+
+#EXTINF:-1 group-title="Public TV & News",France 24 English (1080p25)
+https://live.france24.com/hls/live/2037218/F24_EN_HI_HLS/master_5000.m3u8
+#EXTINF:-1 group-title="Public TV & News",Al Jazeera English (1080p25)
+https://live-hls-apps-aje-fa.getaj.net/AJE/index.m3u8
+#EXTINF:-1 group-title="Public TV & News",Arirang TV (South Korea, 1080p30)
+http://amdlive-ch01.ctnd.com.edgesuite.net/arirang_1ch/smil:arirang_1ch.smil/playlist.m3u8
+#EXTINF:-1 group-title="Public TV & News",CNA Originals (Singapore, 1080p30)
+https://amg01082-cna-amg01082c1-rlaxx-us-11304.playouts.now.amagi.tv/playlist.m3u8
+#EXTINF:-1 group-title="Public TV & News",UN Web TV (1080p30)
+https://cdnapi.kaltura.com/p/2503451/sp/250345100/playManifest/entryId/1_gb6tjmle/protocol/https/format/applehttp/a.m3u8
+
+#EXTINF:-1 group-title="Arts, Music & Sports",Stingray Classica (1080p30)
+https://lotus.stingray.com/manifest/classica-cla008-montreal/samsungtvplus/master.m3u8
+#EXTINF:-1 group-title="Arts, Music & Sports",Stingray DJAZZ (1080p30)
+https://lotus.stingray.com/manifest/djazz-djaads-montreal/samsungtvplus/master.m3u8
+#EXTINF:-1 group-title="Arts, Music & Sports",Red Bull TV (1080p30)
+https://3ea22335.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWdiX1JlZEJ1bGxUVl9ITFM/playlist.m3u8

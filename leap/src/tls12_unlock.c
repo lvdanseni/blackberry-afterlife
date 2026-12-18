@@ -29,15 +29,25 @@
  *    Interposing linker_set_preload() registers a lazy preload library
  *    (libbb10_ndk_extra.so) via libandroidloader.so's linker_add_lazy_external()
  *    so those symbols resolve cleanly at dlopen() time.
+ *
+ * 5. BB10's libchost.so rejects Linux/Android SOCK_CLOEXEC (0x80000) and
+ *    SOCK_NONBLOCK (0x800) in host_socket()/host_socketpair() with
+ *    EPROTONOSUPPORT, and returns EINVAL instead of Linux EOPNOTSUPP (95) on
+ *    MSG_FASTOPEN (0x20000000) in host_sendmsg()/host_sendto(), breaking all
+ *    HTTP/HTTPS network streaming in VLC 3.7.1 / GnuTLS. Interposing dlopen()
+ *    patches libchost.so's 6 verified GOT slots to emulate SOCK_CLOEXEC/
+ *    SOCK_NONBLOCK via fcntl() and return Linux EOPNOTSUPP on MSG_FASTOPEN.
  */
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/types.h>
 
 #define SSL_CTRL_OPTIONS       32
 #define SSL_CTRL_CLEAR_OPTIONS 77
@@ -491,4 +501,165 @@ void linker_set_preload(const char *preloads) {
     } else {
         real_set(preloads);
     }
+}
+
+/* --- BB10 libchost.so SOCK_CLOEXEC / SOCK_NONBLOCK / MSG_FASTOPEN fix --- */
+typedef int (*host_socket_fn_t)(int, int, int);
+typedef int (*host_socketpair_fn_t)(int, int, int, int[2]);
+typedef ssize_t (*host_sendmsg_fn_t)(int, const void *, int);
+typedef ssize_t (*host_recvmsg_fn_t)(int, void *, int);
+typedef ssize_t (*host_sendto_fn_t)(int, const void *, size_t, int, const void *, unsigned int);
+typedef ssize_t (*host_recvfrom_fn_t)(int, void *, size_t, int, void *, unsigned int *);
+typedef void *(*host_get_tls_fn_t)(void);
+
+static host_socket_fn_t g_real_host_socket = NULL;
+static host_socketpair_fn_t g_real_host_socketpair = NULL;
+static host_sendmsg_fn_t g_real_host_sendmsg = NULL;
+static host_recvmsg_fn_t g_real_host_recvmsg = NULL;
+static host_sendto_fn_t g_real_host_sendto = NULL;
+static host_recvfrom_fn_t g_real_host_recvfrom = NULL;
+static host_get_tls_fn_t g_host_get_tls = NULL;
+
+static void set_bionic_errno(int linux_err) {
+    if (g_host_get_tls) {
+        int *tls = (int *)g_host_get_tls();
+        if (tls) tls[2] = linux_err;
+    }
+    errno = linux_err;
+}
+
+static void apply_android_sock_flags(int fd, int android_type) {
+    if (fd < 0) return;
+    if (android_type & 0x00080000 /* Android SOCK_CLOEXEC */) {
+        int fdfl = fcntl(fd, F_GETFD, 0);
+        if (fdfl >= 0) fcntl(fd, F_SETFD, fdfl | FD_CLOEXEC);
+    }
+    if (android_type & 0x00000800 /* Android SOCK_NONBLOCK */) {
+        int fl = fcntl(fd, F_GETFL, 0);
+        if (fl >= 0) fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+    }
+}
+
+int host_socket(int domain, int type, int protocol) {
+    host_socket_fn_t real_fn = g_real_host_socket;
+    if (!real_fn) {
+        host_socket_fn_t f = (host_socket_fn_t)dlsym(RTLD_NEXT, "host_socket");
+        if (f && f != &host_socket) real_fn = g_real_host_socket = f;
+    }
+    if (!real_fn) {
+        errno = ENOSYS;
+        return -1;
+    }
+    int flags = type & (0x00080000 | 0x00000800);
+    int clean_type = type & ~(0x00080000 | 0x00000800);
+    int fd = real_fn(domain, clean_type, protocol);
+    if (fd >= 0 && flags) {
+        apply_android_sock_flags(fd, flags);
+    }
+    return fd;
+}
+
+int host_socketpair(int domain, int type, int protocol, int sv[2]) {
+    host_socketpair_fn_t real_fn = g_real_host_socketpair;
+    if (!real_fn) {
+        host_socketpair_fn_t f = (host_socketpair_fn_t)dlsym(RTLD_NEXT, "host_socketpair");
+        if (f && f != &host_socketpair) real_fn = g_real_host_socketpair = f;
+    }
+    if (!real_fn) {
+        errno = ENOSYS;
+        return -1;
+    }
+    int flags = type & (0x00080000 | 0x00000800);
+    int clean_type = type & ~(0x00080000 | 0x00000800);
+    int r = real_fn(domain, clean_type, protocol, sv);
+    if (r == 0 && sv && flags) {
+        apply_android_sock_flags(sv[0], flags);
+        apply_android_sock_flags(sv[1], flags);
+    }
+    return r;
+}
+
+ssize_t host_sendmsg(int fd, const void *msg, int flags) {
+    if (flags & 0x20000000 /* Linux MSG_FASTOPEN */) {
+        set_bionic_errno(95 /* Linux EOPNOTSUPP */);
+        return -1;
+    }
+    int clean = flags & ~(0x00008000 | 0x40000000);
+    return g_real_host_sendmsg ? g_real_host_sendmsg(fd, msg, clean) : -1;
+}
+
+ssize_t host_recvmsg(int fd, void *msg, int flags) {
+    int clean = flags & ~(0x00004000 | 0x00008000 | 0x40000000);
+    return g_real_host_recvmsg ? g_real_host_recvmsg(fd, msg, clean) : -1;
+}
+
+ssize_t host_sendto(int fd, const void *buf, size_t len, int flags, const void *addr, unsigned int addrlen) {
+    if (flags & 0x20000000 /* Linux MSG_FASTOPEN */) {
+        set_bionic_errno(95 /* Linux EOPNOTSUPP */);
+        return -1;
+    }
+    int clean = flags & ~(0x00008000 | 0x40000000);
+    return g_real_host_sendto ? g_real_host_sendto(fd, buf, len, clean, addr, addrlen) : -1;
+}
+
+ssize_t host_recvfrom(int fd, void *buf, size_t len, int flags, void *addr, unsigned int *addrlen) {
+    int clean = flags & ~(0x00004000 | 0x00008000 | 0x40000000);
+    return g_real_host_recvfrom ? g_real_host_recvfrom(fd, buf, len, clean, addr, addrlen) : -1;
+}
+
+static int patch_got_slot(void *base, size_t off, void *expected, void *replacement) {
+    if (!base || !expected || expected == replacement) return 0;
+    void **slot = (void **)((char *)base + off);
+    if (*slot == expected) {
+        *slot = replacement;
+        return 1;
+    }
+    return 0;
+}
+
+static void hook_libchost_got(void *h) {
+    static int hooked = 0;
+    if (!h || hooked) return;
+    void *real_hs = dlsym(h, "host_socket");
+    void *real_hsp = dlsym(h, "host_socketpair");
+    void *real_sm = dlsym(h, "host_sendmsg");
+    void *real_rm = dlsym(h, "host_recvmsg");
+    void *real_st = dlsym(h, "host_sendto");
+    void *real_rf = dlsym(h, "host_recvfrom");
+    void *tls_fn = dlsym(h, "host___get_tls");
+    if (!real_hs || real_hs == (void *)&host_socket) return;
+    Dl_info di;
+    memset(&di, 0, sizeof(di));
+    if (!dladdr(real_hs, &di) || !di.dli_fbase) return;
+
+    g_real_host_socket = (host_socket_fn_t)real_hs;
+    if (real_hsp && real_hsp != (void *)&host_socketpair) g_real_host_socketpair = (host_socketpair_fn_t)real_hsp;
+    if (real_sm && real_sm != (void *)&host_sendmsg) g_real_host_sendmsg = (host_sendmsg_fn_t)real_sm;
+    if (real_rm && real_rm != (void *)&host_recvmsg) g_real_host_recvmsg = (host_recvmsg_fn_t)real_rm;
+    if (real_st && real_st != (void *)&host_sendto) g_real_host_sendto = (host_sendto_fn_t)real_st;
+    if (real_rf && real_rf != (void *)&host_recvfrom) g_real_host_recvfrom = (host_recvfrom_fn_t)real_rf;
+    if (tls_fn) g_host_get_tls = (host_get_tls_fn_t)tls_fn;
+
+    int patched = 0;
+    if (patch_got_slot(di.dli_fbase, 0x15870, real_hs, (void *)&host_socket)) patched |= 0x01;
+    if (patch_got_slot(di.dli_fbase, 0x15a50, real_hsp, (void *)&host_socketpair)) patched |= 0x02;
+    if (patch_got_slot(di.dli_fbase, 0x15b24, real_sm, (void *)&host_sendmsg)) patched |= 0x04;
+    if (patch_got_slot(di.dli_fbase, 0x15b18, real_rm, (void *)&host_recvmsg)) patched |= 0x08;
+    if (patch_got_slot(di.dli_fbase, 0x15928, real_st, (void *)&host_sendto)) patched |= 0x10;
+    if (patch_got_slot(di.dli_fbase, 0x15a34, real_rf, (void *)&host_recvfrom)) patched |= 0x20;
+    if (patched) {
+        hooked = 1;
+    }
+}
+
+void *dlopen(const char *path, int mode) {
+    typedef void *(*fn_t)(const char *, int);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "dlopen");
+    if (!real_fn) return NULL;
+    void *h = real_fn(path, mode);
+    if (h && path && strstr(path, "libchost.so") != NULL) {
+        hook_libchost_got(h);
+    }
+    return h;
 }
