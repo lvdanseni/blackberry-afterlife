@@ -365,6 +365,40 @@ fi
     # Route ACTION_VIEW_DOWNLOADS and ACTION_INSTALL_PACKAGE/UNINSTALL_PACKAGE to clean-room PBLauncher activities
     run_capped /var/bb10rt/a43 pm disable com.android.providers.downloads.ui
     run_capped /var/bb10rt/a43 pm disable com.android.packageinstaller
+    # Disable user-app BOOT_COMPLETED receivers so third-party apps never pre-boot into 1 GB RAM
+    # (persists in package-restrictions.xml; already-disabled components are skipped in <15 ms).
+    PR_XML=/var/bb10rt/data/system/users/0/package-restrictions.xml
+    USER_BOOT_COMPS=$(/var/bb10rt/a43 dumpsys package resolvers 2>/dev/null | awk '
+        /android\.intent\.action\.BOOT_COMPLETED:/ { in_boot=1; next }
+        in_boot && /^      [^ ]/ { in_boot=0 }
+        in_boot && NF >= 2 {
+            comp = $2
+            if (comp ~ /^android\// || comp ~ /^com\.android\./ || comp ~ /^com\.qnx\./ || comp ~ /^com\.rim\./ || comp ~ /^com\.local\.pblauncher\//) next
+            if (comp ~ /\//) print comp
+        }
+    ' | sort -u)
+    for comp in $USER_BOOT_COMPS; do
+        pkg=$(echo "$comp" | cut -d'/' -f1)
+        cls=$(echo "$comp" | cut -d'/' -f2)
+        case "$cls" in
+            .*) cls="${pkg}${cls}" ;;
+        esac
+        # Skip if already disabled under this exact <pkg> block in package-restrictions.xml
+        if [ -r "$PR_XML" ] && awk -v p="$pkg" -v c="$cls" '
+            index($0, "<pkg name=\"" p "\"") > 0 { in_pkg=1; in_dis=0; next }
+            in_pkg && index($0, "</pkg>") > 0 { in_pkg=0; in_dis=0 }
+            in_pkg && index($0, "<disabled-components>") > 0 { in_dis=1; next }
+            in_pkg && index($0, "</disabled-components>") > 0 { in_dis=0 }
+            in_dis && index($0, "name=\"" c "\"") > 0 { found=1; exit 0 }
+            END { exit(found ? 0 : 1) }
+        ' "$PR_XML"; then
+            continue
+        fi
+        run_capped /var/bb10rt/a43 pm disable "$comp"
+        if ! /var/bb10rt/a43 dumpsys window windows 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp" | grep -q "$pkg"; then
+            run_capped /var/bb10rt/a43 am force-stop "$pkg"
+        fi
+    done
     # Trim boot-cached background Android apps to keep 1 GB PlayBook RAM free for the active app
     for bgpkg in com.android.gallery3d com.android.musicfx com.android.defcontainer com.android.keychain com.android.contacts com.android.providers.contacts com.android.providers.calendar com.android.deskclock com.svox.pico; do
         run_capped /var/bb10rt/a43 am force-stop "$bgpkg"
