@@ -1,6 +1,6 @@
 # BlackBerry 10 Revival Guide (Linux, 2026)
 
-If you have an old **BlackBerry 10 phone** sitting in a drawer, this guide turns it from abandoned hardware into a clean, fast, useful everyday tool again, using only Linux (no Windows at any step).
+If you have an old **BlackBerry 10 phone** sitting in a drawer, this guide turns it from abandoned hardware into a clean, fast, useful everyday tool again, straight from Linux (no Windows autoloader required, unlike older guides).
 
 ![Debloated BlackBerry Leap Home Screen with AL Browser, F-Droid, Fennec F-Droid, VLC, ChromaDoze, Open Camera, KOReader, and term51](images/home-screen.png)
 
@@ -24,7 +24,7 @@ BlackBerry 10 phones were built with solid hardware, crisp displays, physical ke
 | --- | --- | --- |
 | **Setup & dead bloat** | Broken BBID setup, 16 dead cloud apps, Amazon Appstore auto-reinstalls on boot | Setup skipped, 16 dead apps uninstalled, Amazon reinstall permanently blocked, **0 dead cloud daemons** |
 | **Web browsing** | 2012 stock WebKit1 (breaks on modern JS/CSS) | Native **AL Browser** (WPE WebKit 2.36.8, OpenSSL 3.5.0 TLS 1.3 + ML-KEM, Mobile/Desktop toggle, instant page halt) + **Fennec 68.12** |
-| **Android 4.3 HTTPS** | Locked to TLS 1.0 with 204 expired 2018 CAs | **TLS 1.2 + ECDHE-AES-GCM** shim in `zygote` + **428 CAs** (236 Mozilla 2026 + stock), RAM-overlaid so signed `/apps` stays stock |
+| **Android 4.3 HTTPS** | Locked to TLS 1.0 with 204 expired 2018 CAs | **TLS 1.2 + ECDHE-AES-GCM** shim in `zygote` + **118 clean SHA-1 2026 Mozilla CAs** (replacing the 204 stock CAs), RAM-overlaid so signed `/apps` stays stock |
 | **Video playback** | Native Videos app only | **VLC 3.7.1** (2026 build) using Qualcomm MSM8960 hardware decode (**44.7 fps** 720p / **34.5 fps** 1080p H.264, **56.4 fps** MPEG-4) |
 | **E-books & PDFs** | Legacy Adobe Reader only | **KOReader v2026.07.1** (2026 build, EPUB/PDF/DJVU/MOBI/CBZ with built-in modern OpenSSL) |
 | **Root stability & security** | Stock AutoRoot ships public SSH keys and leaves Wi-Fi SSH open | **Persistent hardened root (AutoRoot v4.5 mount-based):** unique SSH host/user keys, **USB-only key-only SSH** (`169.254.0.1`), modular `/var/addons/afterlife` boot init, zero dead cloud daemons |
@@ -34,18 +34,20 @@ BlackBerry 10 phones were built with solid hardware, crisp displays, physical ke
 
 ## Recommended open-source apps
 
-We do not host or link directly to third-party APK files. Every app below is open-source software verified live on the Leap (obtain from its official project release page or F-Droid and check the SHA-256 hash):
+The two core additions are **F-Droid** (the on-device store that opens the door to installing thousands of compatible Android 4.3 open-source apps) and **AL Browser** (a basic, modern TLS 1.3 web browser). Everything else below is optional: those are simply example apps tested for my own personal use cases, not requirements.
 
-| App | Project / License | Version & Build Date | Why We Include It | Verified APK SHA-256 |
+We do not host or link directly to third-party APK files. Obtain open-source releases from their official project release pages or F-Droid and check the SHA-256 hash:
+
+| App | Project / License | Version & Build Date | Role | Verified APK SHA-256 |
 | --- | --- | --- | --- | --- |
-| **AL Browser** | Afterlife (MIT / LGPL-2.1) | Native QNX ([common/al-browser/](../common/al-browser/)) | Modern WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), Mobile/Desktop toggle, instant halt & cache clear on navigation, zero Android overhead | *(built from source)* |
-| **KOReader** | KOReader (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) with bundled modern OpenSSL; turns a 5" 720p BB10 screen into a crisp pocket reader | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
-| **VLC for Android** | VideoLAN (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; leverages hardware H.264/MPEG-4/VC-1 decode up to 1080p30 | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
-| **Open Camera** | Open Camera (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Last Open Camera version supporting Android 4.3; adds manual ISO/exposure/focus, grid overlays, and HDR | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
-| **Chroma Doze** | ChromaDoze (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Clean open-source bedside white-noise generator with live frequency shaping and low CPU use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
-| **Fennec F-Droid** | Mozilla / F-Droid (MPL-2.0) | `68.12.0` / `689400` (`2020-08-28`) | Last Firefox-based browser compiled for Android 4.3; bundles its own NSS TLS 1.3 stack as a backup browser | `22ae009aedbe64c528ceb16021a9c23c4f7c68269849cd5a8c7a2f20136217e4` |
-| **F-Droid** | F-Droid (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid client supporting Android 4.0-5.0 (API 14-21); on-device open-source app store (with our TLS 1.2 + 2026 CAs + static Android 4.3 catalog) | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
-| **term51** | [bb10root/term51](https://github.com/bb10root/term51) (MIT) | `v0.0.2` (native `.bar`, replaces Term49) | Updated native BB10 terminal emulator with bundled `busybox` and `dropbear` SSH client; auto-installed when placed in `leap/apks/` | `63a8fa5e0633c4955b55287980ce1204e2bf3cf8532919fe9f53b67a881fb92d` |
+| **F-Droid** *(core)* | F-Droid (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid client supporting Android 4.0-5.0 (API 14-21); on-device open-source app store with our static Android 4.3 catalog | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
+| **AL Browser** *(core)* | Afterlife (MIT / LGPL-2.1) | Native QNX ([common/al-browser/](../common/al-browser/)) | Minimal modern WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), Mobile/Desktop toggle, instant halt & cache clear on navigation, zero Android overhead | *(built from source)* |
+| **KOReader** *(optional example)* | KOReader (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) with bundled modern OpenSSL; turns a 5" 720p BB10 screen into a crisp pocket reader | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
+| **VLC for Android** *(optional example)* | VideoLAN (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; leverages hardware H.264/MPEG-4/VC-1 decode up to 1080p30 | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
+| **Open Camera** *(optional example)* | Open Camera (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Last Open Camera version supporting Android 4.3; adds manual ISO/exposure/focus, grid overlays, and HDR | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
+| **Chroma Doze** *(optional example)* | ChromaDoze (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Clean open-source bedside white-noise generator with live frequency shaping and low CPU use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
+| **Fennec F-Droid** *(optional example)* | Mozilla / F-Droid (MPL-2.0) | `68.12.0` / `689400` (`2020-08-28`) | Last Firefox-based browser compiled for Android 4.3; bundles its own NSS TLS 1.3 stack as a backup browser | `22ae009aedbe64c528ceb16021a9c23c4f7c68269849cd5a8c7a2f20136217e4` |
+| **term51** *(optional example)* | [bb10root/term51](https://github.com/bb10root/term51) (MIT) | `v0.0.2` (native `.bar`, replaces Term49) | Updated native BB10 terminal emulator with bundled `busybox` and `dropbear` SSH client; auto-installed when placed in `leap/apks/` | `63a8fa5e0633c4955b55287980ce1204e2bf3cf8532919fe9f53b67a881fb92d` |
 
 *(Native BlackBerry apps that still work well offline/standard: **BlackBerry Hub** for IMAP/POP/SMTP/Exchange/SMS, **Docs To Go**, **Remember**, **Password Keeper**, **Calculator**, **Clock**, **Calendar**, **Contacts**, **File Manager**, **Pictures/Videos/Music**, and **Assistant** for offline local device search.)*
 
@@ -64,7 +66,7 @@ It is a 2015 phone with a dual-core 1.5 GHz Krait CPU, 2 GB RAM, and Android 4.3
 
 ## Quick Start
 
-### 1. First-time flash and full restore (Linux only)
+### 1. First-time flash and full restore (tested on Linux)
 Once you have downloaded the prerequisites below into `leap/firmware/` and `leap/v4root/`:
 
 ```sh

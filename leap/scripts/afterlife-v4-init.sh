@@ -11,6 +11,7 @@
 #   5. Register PathTrust for AL Browser and libtls12_unlock.so
 #   6. Apply RAM-only Mozilla 2026 CA overlays (native /etc/openssl/certs + Android 4.3)
 #      and Android 4.3 TLS 1.2 + ECDHE-GCM init.cfg overlay without touching /apps on disk.
+#   7. Auto-disable third-party Android 4.3 BOOT_COMPLETED receivers (persists across boots).
 
 LOG=/tmp/afterlife-init.log
 DONE=/tmp/afterlife-init.done
@@ -39,17 +40,22 @@ if [ -x /proc/boot/pathtrust ]; then
 fi
 
 if [ -e /var/rootdata/use.usb-sshd ] || [ -e /var/rootdata/use.sshd ]; then
-    # Pin USB networking to 169.254.0.1 (v4.5 libscs only sets this when use.sshd exists)
+    # Pin USB networking to /var/rootdata/usb.ip (default 169.254.0.1; allows dual-USB setups)
+    USB_IP="169.254.0.1"
+    if [ -r /var/rootdata/usb.ip ]; then
+        _uip=$(sed -n '1s/[[:space:]]//g;1p' /var/rootdata/usb.ip 2>/dev/null)
+        [ -n "$_uip" ] && USB_IP="$_uip"
+    fi
     w=0
     while [ "$w" -lt 15 ] && [ ! -e /pps/services/usbd/settings ]; do
         sleep 1
         w=$((w + 1))
     done
     usbd_changed=0
-    if [ -e /pps/services/usbd/settings ] && ! grep -q '^usbdnet_ipaddr::169\.254\.0\.1$' /pps/services/usbd/settings 2>/dev/null; then
-        echo "usbdnet_ipaddr::169.254.0.1" >> /pps/services/usbd/settings
+    if [ -e /pps/services/usbd/settings ] && ! grep -q "^usbdnet_ipaddr::${USB_IP}\$" /pps/services/usbd/settings 2>/dev/null; then
+        echo "usbdnet_ipaddr::${USB_IP}" >> /pps/services/usbd/settings
         usbd_changed=1
-        log "pinned usbdnet_ipaddr::169.254.0.1"
+        log "pinned usbdnet_ipaddr::${USB_IP}"
     fi
 
     # Stop any stock restart wrapper around sshd so ifwatchd owns the USB listener cleanly
@@ -285,6 +291,68 @@ if [ "$NEED_ANDROID_RESTART" -eq 1 ] && [ "$NO_RESTART" -eq 0 ]; then
         done
     fi
 fi
+
+# 8. Disable third-party Android 4.3 BOOT_COMPLETED receivers so unused user apps never
+#    pre-boot into RAM (persists in package-restrictions.xml; skips already-disabled in <20 ms).
+(
+    w=0
+    while [ "$w" -lt 45 ]; do
+        grep -q "state::running" /pps/services/android/status 2>/dev/null && break
+        sleep 2
+        w=$((w + 2))
+    done
+    grep -q "state::running" /pps/services/android/status 2>/dev/null || exit 0
+    PR_XML=/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/system/users/0/package-restrictions.xml
+    USER_BOOT_COMPS=$(on -u 810:10011 /bin/sh -c '
+        export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+        export ANDROID_ROOT=/system ANDROID_DATA=/data
+        /system/bin/dumpsys package resolvers 2>/dev/null
+    ' | awk '
+        /android\.intent\.action\.BOOT_COMPLETED:/ { in_boot=1; next }
+        in_boot && /^      [^ ]/ { in_boot=0 }
+        in_boot && NF >= 2 {
+            comp = $2
+            if (comp ~ /^android\// || comp ~ /^com\.android\./ || comp ~ /^com\.qnx\./ || comp ~ /^com\.rim\./) next
+            if (comp ~ /\//) print comp
+        }
+    ' | sort -u)
+    for comp in $USER_BOOT_COMPS; do
+        pkg=$(echo "$comp" | cut -d'/' -f1)
+        cls=$(echo "$comp" | cut -d'/' -f2)
+        case "$cls" in
+            .*) cls="${pkg}${cls}" ;;
+        esac
+        if [ -r "$PR_XML" ] && awk -v p="$pkg" -v c="$cls" '
+            index($0, "<pkg name=\"" p "\"") > 0 { in_pkg=1; in_dis=0; next }
+            in_pkg && index($0, "</pkg>") > 0 { in_pkg=0; in_dis=0 }
+            in_pkg && index($0, "<disabled-components>") > 0 { in_dis=1; next }
+            in_pkg && index($0, "</disabled-components>") > 0 { in_dis=0 }
+            in_dis && index($0, "name=\"" c "\"") > 0 { found=1; exit 0 }
+            END { exit(found ? 0 : 1) }
+        ' "$PR_XML"; then
+            continue
+        fi
+        on -u 810:10011 /bin/sh -c "
+            export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+            export ANDROID_ROOT=/system ANDROID_DATA=/data CLASSPATH=/system/framework/pm.jar
+            export BOOTCLASSPATH=/system/framework/core.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/services.jar:/system/framework/apache-xml.jar
+            /system/bin/app_process /system/bin com.android.commands.pm.Pm disable '$comp' >/dev/null 2>&1
+        " || true
+        if ! on -u 810:10011 /bin/sh -c '
+            export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+            export ANDROID_ROOT=/system ANDROID_DATA=/data
+            /system/bin/dumpsys window windows 2>/dev/null
+        ' | grep -E "mCurrentFocus|mFocusedApp" | grep -q "$pkg"; then
+            on -u 810:10011 /bin/sh -c "
+                export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+                export ANDROID_ROOT=/system ANDROID_DATA=/data CLASSPATH=/system/framework/am.jar
+                export BOOTCLASSPATH=/system/framework/core.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/services.jar:/system/framework/apache-xml.jar
+                /system/bin/app_process /system/bin com.android.commands.am.Am force-stop '$pkg' >/dev/null 2>&1
+            " || true
+        fi
+        log "disabled user BOOT_COMPLETED receiver: $comp"
+    done
+) </dev/null >/dev/null 2>&1 &
 
 touch "$DONE"
 log "=== afterlife-v4-init finished ==="

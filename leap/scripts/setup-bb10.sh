@@ -574,6 +574,49 @@ chmod 660 '$FD_DIR/shared_prefs/org.fdroid.fdroid_preferences.xml'
 echo '  Deployed static Android 4.3 F-Droid catalog and dark-mode prefs.'
 "
     fi
+
+    # Disable third-party Android 4.3 BOOT_COMPLETED receivers so installed apps never pre-boot into RAM
+    echo "  Disabling third-party Android BOOT_COMPLETED receivers..."
+    timeout 90 ssh "${SSH_OPTS[@]}" "$HOST" '
+PR_XML=/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/system/users/0/package-restrictions.xml
+USER_BOOT_COMPS=$(on -u 810:10011 /bin/sh -c "
+    export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+    export ANDROID_ROOT=/system ANDROID_DATA=/data
+    /system/bin/dumpsys package resolvers 2>/dev/null
+" | awk "
+    /android\\.intent\\.action\\.BOOT_COMPLETED:/ { in_boot=1; next }
+    in_boot && /^      [^ ]/ { in_boot=0 }
+    in_boot && NF >= 2 {
+        comp = \$2
+        if (comp ~ /^android\// || comp ~ /^com\\.android\\./ || comp ~ /^com\\.qnx\\./ || comp ~ /^com\\.rim\\./) next
+        if (comp ~ /\//) print comp
+    }
+" | sort -u)
+cnt=0
+for comp in $USER_BOOT_COMPS; do
+    pkg=$(echo "$comp" | cut -d"/" -f1)
+    cls=$(echo "$comp" | cut -d"/" -f2)
+    case "$cls" in .*) cls="${pkg}${cls}" ;; esac
+    if [ -r "$PR_XML" ] && awk -v p="$pkg" -v c="$cls" '\''
+        index($0, "<pkg name=\"" p "\"") > 0 { in_pkg=1; in_dis=0; next }
+        in_pkg && index($0, "</pkg>") > 0 { in_pkg=0; in_dis=0 }
+        in_pkg && index($0, "<disabled-components>") > 0 { in_dis=1; next }
+        in_pkg && index($0, "</disabled-components>") > 0 { in_dis=0 }
+        in_dis && index($0, "name=\"" c "\"") > 0 { found=1; exit 0 }
+        END { exit(found ? 0 : 1) }
+    '\'' "$PR_XML"; then
+        continue
+    fi
+    on -u 810:10011 /bin/sh -c "
+        export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+        export ANDROID_ROOT=/system ANDROID_DATA=/data CLASSPATH=/system/framework/pm.jar
+        export BOOTCLASSPATH=/system/framework/core.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/services.jar:/system/framework/apache-xml.jar
+        /system/bin/app_process /system/bin com.android.commands.pm.Pm disable '\''$comp'\'' >/dev/null 2>&1
+    " || true
+    cnt=$((cnt + 1))
+done
+echo "  Disabled $cnt new third-party BOOT_COMPLETED receiver(s)."
+'
 fi
 
 if [ "$SKIP_HEALTH" -eq 0 ]; then
