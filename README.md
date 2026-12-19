@@ -86,17 +86,18 @@ To avoid repeating solved debugging work or known dead ends, read the consolidat
 
 ---
 
-## macOS and Windows (experimental / untested)
+## macOS and Windows (experimental)
 
 > [!NOTE]
-> **Linux x86_64 is the only tested host OS.** The notes below are untested pointers for anyone (or an AI coding agent) adapting this repo on macOS or Windows.
+> **Linux x86_64 is the main tested host OS.** Apple Silicon macOS has one PlayBook flash behind it (see below); the rest of these notes are untested pointers for anyone (or an AI coding agent) adapting this repo on macOS or Windows.
 
 The project splits into two halves with different host requirements:
 - **Flashing & SSH deploy** (`bb10mt`, Python 3, `ssh`/`scp`, Bash 3.2-compatible scripts): portable to macOS with minor prerequisites, or to Windows via WSL2.
 - **Cross-compiling C/C++ binaries** (`libtls12_unlock.so`, PlayBook Android 4.3 shims/OMX codecs, OpenSSL 1.0.2u, AL Browser / WPE WebKit): requires **Linux x86_64**, because Psyden's GCC 9.3.0 QNX toolchain (`qnx650/x86_64-linux`) is Linux x86_64 only and BlackBerry's 2012 Native SDK 2.1.0 is 32-bit Intel on macOS. Run build scripts inside a Linux `x86_64` container (Docker/OrbStack/Colima with `--platform linux/amd64` on macOS, or WSL2 on Windows), then flash/deploy the resulting `out/` artifacts from the host.
 
-### macOS (untested)
-- **`bb10mt` binaries:** AutoRoot v4.5 (`leap/v4root/`) already bundles `bb10mt_aarch64_darwin` (Apple Silicon) and `bb10mt_x64_darwin` (Intel). `flash-bb10.sh` and `flash-playbook.sh` auto-select them on macOS; run `chmod +x` (and `xattr -d com.apple.quarantine` if macOS blocks them) and install `libusb` via Homebrew if needed.
+### macOS
+- **Apple Silicon, PlayBook:** flashed from an M3 Mac in Dec 2026 (post-flash setup not yet verified). Walkthrough, a native `bb10mt` build script, a FUSE-free `sys.android` extractor and Podman build scripts: [playbook/notes/rooting-playbook-from-macos.md](playbook/notes/rooting-playbook-from-macos.md). BB10 phones from macOS remain untested.
+- **`bb10mt` binaries:** AutoRoot v4.5 (`leap/v4root/`) is described as bundling `bb10mt_aarch64_darwin` (Apple Silicon) and `bb10mt_x64_darwin` (Intel); the AutoRoot downloads reachable in Dec 2026 did not contain a macOS `bb10mt`, so [common/scripts/macos/build-bb10mt-macos.sh](common/scripts/macos/build-bb10mt-macos.sh) builds one. `flash-bb10.sh` and `flash-playbook.sh` auto-select them on macOS; run `chmod +x` (and `xattr -d com.apple.quarantine` if macOS blocks them) and install `libusb` via Homebrew if needed.
 - **GNU `timeout`:** Stock macOS lacks `timeout`, which the deploy scripts use for SSH/SCP safety. Install GNU coreutils (`brew install coreutils`) and prepend its `gnubin` directory to `PATH` (e.g., `/opt/homebrew/opt/coreutils/libexec/gnubin`).
 - **CA certificates:** `common/scripts/sync_cacerts.py` auto-detects `/etc/ssl/cert.pem`, Homebrew OpenSSL certs, `$AFTERLIFE_CA_BUNDLE`, `$SSL_CERT_FILE`, and Python `certifi` (or pass a Mozilla `cacert.pem` path explicitly).
 - **USB networking & verification:** PlayBook **Connect to Mac** mode uses standard CDC-ECM Ethernet (`169.254.0.1`); BB10 USB Ethernet on Apple Silicon is untested. Verify host setup first with `leap/scripts/flash-bb10.sh --check` or `playbook/scripts/flash-playbook.sh --check`.
