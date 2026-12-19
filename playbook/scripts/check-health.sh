@@ -73,11 +73,11 @@ if pidin arg | grep -q "[s]shd-watchdog.sh"; then
 else
     warn "sshd-watchdog.sh not running"
 fi
-UNWANTED=$(pidin arg | grep -E "pimmain|ema\.pyc|EBMService|printd" | grep -v grep || true)
+UNWANTED=$(pidin arg | grep -E "pimmain|ema\.pyc|EBMService|printd|bbidd|bbio-|PaymentSystem|paymentsystem|appupdatenotifier|AppUpdateNotifier" | grep -v grep || true)
 if [ -n "$UNWANTED" ]; then
-    warn "unused PlayBook daemons running (ema/ebm/pim/printd)"
+    warn "unused or dead-cloud PlayBook daemons running"
 else
-    ok "unused PlayBook daemons stopped (+40 MB RAM saved)"
+    ok "unused and dead-cloud PlayBook daemons stopped"
 fi
 
 echo "=== SANDBOX /tmp, TLS 1.2 & AL BROWSER ==="

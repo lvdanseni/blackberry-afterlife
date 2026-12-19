@@ -292,7 +292,7 @@ else
     cp -R /accounts/devuser/.ssh /root/
     sleep 0.5
 fi
-for svc in ema printd ebm pim; do
+for svc in ema printd ebm pim bbidd bbio-cm bbio-drp bbio-httpproxy bbio-ippp paymentsystem appupdatenotifier; do
     /base/scripts/startup.sh "$svc" stop >/dev/null 2>&1 || true
 done
 echo "red::off" >> /pps/services/led/status
@@ -315,7 +315,7 @@ if echo "$pid_output" | grep -q "AllowUsers=devuser -o DenyUsers=root" || ! echo
     slay -f sshd
     /usr/sbin/sshd -D &
 fi
-for svc in ema printd ebm pim; do
+for svc in ema printd ebm pim bbidd bbio-cm bbio-drp bbio-httpproxy bbio-ippp paymentsystem appupdatenotifier; do
     /base/scripts/startup.sh "$svc" stop >/dev/null 2>&1 || true
 done
 /accounts/devuser/sshd-watchdog.sh &
@@ -348,8 +348,8 @@ echo "-push" >> /pps/system/ota/serverurls
 echo "-push_appid" >> /pps/system/ota/serverurls
 echo "ad_serving_url::http://ad.blackberry.com/" >> /pps/services/bbads/configuration
 
-# Stop unused PlayBook daemons (+40 MB RAM) and restart hardened watchdog
-for svc in ema printd ebm pim; do
+# Stop unused and dead-cloud PlayBook daemons and restart hardened watchdog
+for svc in ema printd ebm pim bbidd bbio-cm bbio-drp bbio-httpproxy bbio-ippp paymentsystem appupdatenotifier; do
     /base/scripts/startup.sh "$svc" stop >/dev/null 2>&1 || true
 done
 for p in $(pidin arg | awk "/sshd-watchdog\.sh/ && !/awk/ {print \$1}"); do kill -9 "$p" 2>/dev/null || true; done

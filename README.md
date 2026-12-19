@@ -1,12 +1,12 @@
 # BlackBerry Afterlife
 
-If you have an old **BlackBerry 10 phone** or **BlackBerry PlayBook** sitting in a drawer, this project rescues it from becoming e-waste and turns it into a genuinely useful device again, **using only Linux** (no Windows at any step).
+If you have an old **BlackBerry 10 phone** or **BlackBerry PlayBook** sitting in a drawer, this project rescues it from becoming e-waste and turns it into a genuinely useful device again, **straight from Linux** (no Windows autoloader required, unlike older guides; experimental macOS and Windows notes are included below).
 
 BlackBerry shut down its backend services on January 4, 2022, leaving stock devices stuck with dead cloud apps, broken setup wizards, expired certificates, and 2012-era browsers that fail on modern websites. **Afterlife** strips out the dead cloud bloat, hardens root access, updates root certificates and TLS, and adds modern open-source software (including our own **AL Browser** with TLS 1.3) so good hardware keeps working.
 
 | Device Family | OS | What Afterlife Gives You | Guide |
 | --- | --- | --- | --- |
-| **BlackBerry 10 Phones** *(tested on Leap STR100-2; scripts and AL Browser designed for Leap, Z30, Z10, Q10, Q5, Classic, Passport)* | BB10 `10.3.3.3216` (QNX 8.0) | Linux flashing, hardened persistent root (USB-only SSH, zero dead cloud daemons), 16 dead apps removed (Amazon reinstall permanently blocked), Android 4.3 upgraded to TLS 1.2 + ECDHE-GCM + 2026 Mozilla CAs, native **AL Browser** (TLS 1.3 + Mobile/Desktop toggle), headless APK installer, and verified modern apps (KOReader, VLC, Open Camera, Chroma Doze, Fennec, F-Droid) | [leap/README.md](leap/README.md) |
+| **BlackBerry 10 Phones** *(tested on Leap STR100-2; scripts and AL Browser designed for Leap, Z30, Z10, Q10, Q5, Classic, Passport)* | BB10 `10.3.3.3216` (QNX 8.0) | Linux flashing, hardened persistent root (USB-only SSH, zero dead cloud daemons), 16 dead apps removed (Amazon reinstall permanently blocked), Android 4.3 upgraded to TLS 1.2 + ECDHE-GCM + 2026 Mozilla CAs, native **AL Browser** (TLS 1.3 + Mobile/Desktop toggle), headless APK installer, and **F-Droid** (plus optional tested open-source apps) | [leap/README.md](leap/README.md) |
 | **BlackBerry PlayBook** *(2011 7" Wi-Fi tablet)* | Tablet OS `2.1.0.1917` (QNX 6.5) | Linux flashing + hardened tethered root, 20 dead apps removed, **BB10's Android 4.3 runtime ported to PlayBook** (replacing stock 2.3.3) with native ARMv7 NDK support + 5-codec Ducati hardware video decode + clean-room APK installer, upgraded stock Browser (TLS 1.2 + 236 CAs), and native **AL Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM) | [playbook/README.md](playbook/README.md) |
 
 ---
@@ -26,7 +26,7 @@ On actively supported devices, rooting is usually a security trade-off. On aband
 
 | Capability | BlackBerry 10 (Leap) | BlackBerry PlayBook |
 | --- | --- | --- |
-| **Flash & root from Linux (no Windows)** | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened persistent [AutoRoot v4.5](https://bb10.root.sx/blog/autoroot-back-to-the-roots), **~15-16 min** restore / **~22-25 min** full stock+root wipe) | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened tethered root by [Psyden57](https://github.com/Psyden57), **~18-20 min** full flash+restore; ~15-20 s after reboot) |
+| **Flash & root directly from Linux** | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened persistent [AutoRoot v4.5](https://bb10.root.sx/blog/autoroot-back-to-the-roots), **~15-16 min** restore / **~22-25 min** full stock+root wipe) | Yes ([`bb10mt`](https://github.com/bb10root/bb10mt) + hardened tethered root by [Psyden57](https://github.com/Psyden57), **~18-20 min** full flash+restore; ~15-20 s after reboot) |
 | **Dead cloud bloat removed** | 16 dead apps removed + Amazon reinstall blocked | 20 dead apps removed |
 | **Modern HTTPS web browsing** | **AL Browser** (native QNX, WPE WebKit 2.36.8, TLS 1.3 + ML-KEM, Mobile/Desktop toggle) + Fennec 68.12 | **AL Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM) + upgraded stock Browser (TLS 1.2) + Android 4.3 Browser (TLS 1.2) |
 | **Android compatibility layer** | Built-in **Android 4.3** (API 18), upgraded to TLS 1.2 + ECDHE-GCM + 236 Mozilla 2026 CAs | **Ported Android 4.3** (API 18) from BB10, with ARMv7 NDK support + TLS 1.2 + 236 CAs |
@@ -38,17 +38,24 @@ On actively supported devices, rooting is usually a security trade-off. On aband
 
 ## Recommended open-source apps
 
-We do not host or link directly to third-party APK binaries. Every app below is open-source software you can obtain from its official project release page or F-Droid and verify with the SHA-256 hash we tested on hardware:
+The two core additions that unlock everything else are **F-Droid** (which opens the door to browsing and installing thousands of Android 4.3-compatible open-source apps directly on the device) and **AL Browser** (our basic, modern TLS 1.3 web browser). Everything else below is completely optional: those are simply example apps I tested for my own personal use cases, not requirements.
 
-| App | Project / License | Tested Version & Build Date | Why We Include It | Verified APK SHA-256 |
+We do not host or link directly to third-party APK binaries. Obtain open-source releases from their official project pages or F-Droid and verify with the SHA-256 hash we tested on hardware:
+
+### Core picks
+| App | Project / License | Tested Version & Build Date | Why It Matters | Verified APK SHA-256 |
 | --- | --- | --- | --- | --- |
-| **AL Browser** | Afterlife (MIT / LGPL-2.1) | Built from [common/al-browser/](common/al-browser/) | Native QNX WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), Mobile/Desktop toggle, instant page halt & memory cleanup | *(built locally from source)* |
+| **F-Droid** | [F-Droid](https://f-droid.org/en/docs/Running_on_old_Android_versions/) (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Most important app to install: last F-Droid store for Android 4.0-5.0 (API 14-21), paired with our static Android 4.3-only catalog so you can browse and install other apps directly on-device | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
+| **AL Browser** | Afterlife (MIT / LGPL-2.1) | Built from [common/al-browser/](common/al-browser/) | Minimal native QNX browser (WPE WebKit 2.36.8 + OpenSSL 3.5.0, TLS 1.3 + ML-KEM), Mobile/Desktop toggle, and instant page halt/memory cleanup for modern HTTPS browsing | *(built locally from source)* |
+
+### Optional example apps (tested for personal use cases, not required)
+| App | Project / License | Tested Version & Build Date | Example Use Case | Verified APK SHA-256 |
+| --- | --- | --- | --- | --- |
 | **KOReader** | [KOReader](https://github.com/koreader/koreader) (AGPL-3.0) | `v2026.07.1` (ARMv7, `2026-08-01`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) with its own modern OpenSSL stack; still targets Android 4.3 (`minSdk = 18`) | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
 | **VLC for Android** | [VideoLAN](https://code.videolan.org/videolan/vlc-android) (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; uses hardware video decode on both BB10 (MSM8960) and PlayBook (Ducati DSP) | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
-| **Chroma Doze** | [ChromaDoze](https://github.com/pmarks-net/chromadoze) (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Clean, lightweight bedside white-noise generator with customizable spectrum; works smoothly on both BB10 and PlayBook | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
+| **Chroma Doze** | [ChromaDoze](https://github.com/pmarks-net/chromadoze) (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Lightweight bedside white-noise generator with customizable spectrum; works smoothly on both BB10 and PlayBook | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
 | **Open Camera** | [Open Camera](https://sourceforge.net/projects/opencamera/) (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Last Open Camera release supporting Android 4.3; adds manual exposure/ISO/focus and HDR on BB10 phones and PlayBook | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
 | **Fennec F-Droid** | [Mozilla / F-Droid](https://f-droid.org/packages/org.mozilla.fennec_fdroid/) (MPL-2.0) | `68.12.0` / `689400` (`2020-08-28`) | Last Firefox-based browser compiled for Android 4.3; bundles its own NSS TLS 1.3 stack as a backup browser on BB10 | `22ae009aedbe64c528ceb16021a9c23c4f7c68269849cd5a8c7a2f20136217e4` |
-| **F-Droid** | [F-Droid](https://f-droid.org/en/docs/Running_on_old_Android_versions/) (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid app store supporting Android 4.0-5.0 (API 14-21); works on both BB10 and PlayBook with our TLS 1.2 + 2026 CAs | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
 
 *(Optional native BB10 terminal: **[term51](https://github.com/bb10root/term51)** `v0.0.2` adds a local QNX shell, `busybox`, and `dropbear` when placed in `leap/apks/`. **Zero forced apps:** drop any Android 4.3 `.apk` files you want on both devices into git-ignored `common/apks/`, and device-only apps into `leap/apks/` or `playbook/apks/`; both setup scripts install whatever is present and skip gracefully if empty.)*
 
@@ -109,7 +116,7 @@ The project splits into two halves with different host requirements:
 
 ## Ground rules, license, and credits
 
-- **Linux only:** Never run Windows `cap.exe`. `common/al_inspect.py` splits autoloader `.exe` archives into raw `.signed` images on Linux, and open-source [`bb10mt`](https://github.com/bb10root/bb10mt) flashes them over USB.
+- **Native Linux flashing (no Windows `cap.exe` required):** `common/al_inspect.py` splits autoloader `.exe` archives into raw `.signed` images directly on Linux, and open-source [`bb10mt`](https://github.com/bb10root/bb10mt) flashes them over USB (see the experimental macOS / Windows section above if using another host OS).
 - **No third-party binaries in git:** Firmware, toolkits, SDKs, and APKs are excluded via `.gitignore`.
 - **License:** Original scripts, source code, and guides are under the [MIT License](LICENSE). Patches to upstream projects keep their original licenses (`playbook/webkit/patches/` follow WebKit's LGPL-2.1/BSD licenses).
 - **Disclaimer:** Independent hobby project, not affiliated with or endorsed by BlackBerry Limited. "BlackBerry", "PlayBook", and "Leap" are trademarks used only to identify the hardware. Flashing and rooting erase device data and are done at your own risk.

@@ -24,6 +24,9 @@ export ANDROID_DATA=/data
 
 # 0. Self-heal permissions and phase2 asset symlinks that reset on fresh flash or cold boot
 chmod 1777 /tmp 2>/dev/null
+rm -f /tmp/android43_ready
+echo "5|PREPARING RUNTIME..." > /tmp/android43_stage
+chmod 666 /tmp/android43_stage
 for sub in images system sbin scripts; do
     [ -e "/var/bb10rt/phase2/$sub" ] || ln -sf "/var/bb10rt/native/$sub" "/var/bb10rt/phase2/$sub" 2>/dev/null
 done
@@ -73,9 +76,12 @@ ChargerInfo:json:{"ChargerState":"$PB_CHG"}
 EOF
 chmod 666 /pps/services/BattMgr/status 2>/dev/null
 
-# 2b. Stop stock PlayBook Android 2.3 core if running (e.g. after 1-tap Chroma Doze root)
+# 2b. Stop stock PlayBook Android 2.3 core if running (e.g. after tethered re-root)
 if [ -x /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/scripts/kill-android-core.sh ]; then
-    if pidin -F "%n" | grep -qE "lowmemorykiller|android_fsys"; then
+    SYS_TGT=$(ls -ld /system 2>/dev/null || true)
+    if pidin -F "%n" | grep -qE "lowmemorykiller|android_fsys" || { [ -e /dev/binder ] && ! echo "$SYS_TGT" | grep -q "/var/bb10rt/"; }; then
+        echo "10|STOPPING STOCK ANDROID 2.3..." > /tmp/android43_stage
+        chmod 666 /tmp/android43_stage
         /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/scripts/kill-android-core.sh >/dev/null 2>&1
         sleep 1
     fi
@@ -231,17 +237,32 @@ fi
 LD_PRELOAD=/var/bb10rt/shims/libbb10_compat.so.1 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/init </dev/null >/var/bb10rt/logs/init-p2.log 2>&1 &
 
 # 6. Wait for boot (up to 150s so dexopt + QNXSettingsSync finish before timezone sync)
+# Stream honest stage updates to /tmp/android43_stage as Android 4.3 advances.
 i=0
+STAGE_SENT=0
 while [ $i -lt 150 ]; do
     if grep -q "Boot is finished" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null; then
         break
     fi
+    if [ "$STAGE_SENT" -lt 3 ] && grep -q "Running dexopt on:" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null; then
+        echo "72|OPTIMIZING APPS..." > /tmp/android43_stage
+        chmod 666 /tmp/android43_stage
+        STAGE_SENT=3
+    elif [ "$STAGE_SENT" -lt 2 ] && grep -q "Package Manager" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null; then
+        echo "60|SCANNING APPS..." > /tmp/android43_stage
+        chmod 666 /tmp/android43_stage
+        STAGE_SENT=2
+    elif [ "$STAGE_SENT" -lt 1 ] && grep -q "Entered the Android system server" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null; then
+        echo "48|STARTING SERVICES..." > /tmp/android43_stage
+        chmod 666 /tmp/android43_stage
+        STAGE_SENT=1
+    fi
     sleep 1
     i=$((i + 1))
 done
-echo "85|SYNCING CLOCK & DISPLAY..." > /tmp/android43_stage
+echo "85|SYNCING CLOCK AND DISPLAY..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage
-sleep 3
+sleep 2
 
 # 7. Map PlayBook's timezone to a canonical Android tzdata ID. BB10's QNXSettingsSync
 # pushes the raw POSIX string (e.g. EST05EDT04,M3.2.0/2,M11.1.0/2) from
@@ -298,9 +319,18 @@ fi
 echo "95|OPENING HOME..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage
 /var/bb10rt/a43 am start -n com.local.pblauncher/.LauncherActivity >/dev/null 2>&1 || true
-sleep 2
+# Wait until PBLauncher has actually drawn its first frame before lifting the boot splash
+w=0
+while [ $w -lt 15 ]; do
+    if grep -q "Displayed com.local.pblauncher/.LauncherActivity" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null; then
+        break
+    fi
+    sleep 1
+    w=$((w + 1))
+done
 if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q "mScreenOn=false"; then
     /var/bb10rt/a43 input keyevent 26 >/dev/null 2>&1 || true
+    sleep 1
 fi
 echo "100|READY" > /tmp/android43_stage
 echo "1" > /tmp/android43_ready

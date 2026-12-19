@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 /*
@@ -309,6 +310,29 @@ static void draw_icon_volume(uint8_t *ptr, int stride, int cx, int cy, int is_pl
     }
 }
 
+static void draw_icon_power(uint8_t *ptr, int stride, int cx, int cy,
+                            uint8_t r, uint8_t g, uint8_t b,
+                            uint8_t bg_r, uint8_t bg_g, uint8_t bg_b) {
+    draw_ring(ptr, stride, cx, cy + 1, 11, 8, r, g, b);
+    /* Notch at top of ring + vertical stem */
+    fill_rect(ptr, stride, cx - 4, cy - 11, 8, 7, bg_r, bg_g, bg_b);
+    fill_rect(ptr, stride, cx - 2, cy - 12, 4, 11, r, g, b);
+}
+
+static void draw_icon_stopwatch(uint8_t *ptr, int stride, int cx, int cy,
+                                uint8_t r, uint8_t g, uint8_t b) {
+    /* Stopwatch case ring */
+    draw_ring(ptr, stride, cx, cy + 1, 9, 7, r, g, b);
+    /* Top crown button + stem */
+    fill_rect(ptr, stride, cx - 3, cy - 11, 6, 2, r, g, b);
+    fill_rect(ptr, stride, cx - 1, cy - 9, 2, 2, r, g, b);
+    /* Top-right stopwatch side pusher */
+    fill_rect(ptr, stride, cx + 6, cy - 8, 3, 3, r, g, b);
+    /* Clock hands inside face */
+    fill_rect(ptr, stride, cx - 1, cy - 4, 2, 6, r, g, b);
+    fill_rect(ptr, stride, cx, cy, 4, 2, r, g, b);
+}
+
 static void draw_android_logo(uint8_t *ptr, int stride, int cx, int dome_y) {
     const uint8_t gr = 0x3D, gg = 0xDC, gb = 0x84;
     const uint8_t bg_r = 0x0E, bg_g = 0x16, bg_b = 0x24;
@@ -353,8 +377,16 @@ static void send_cmd(const char *cmd) {
     write_file_atomic_single(CMD_FILE, buf);
 }
 
-static void read_boot_stage(int *out_pct, char *out_msg, size_t msg_sz) {
-    *out_pct = 10;
+static long mono_seconds(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        return (long)ts.tv_sec;
+    }
+    return (long)time(NULL);
+}
+
+static void read_boot_stage(int *out_pct, char *out_msg, size_t msg_sz, int ready_exists) {
+    *out_pct = 5;
     snprintf(out_msg, msg_sz, "STARTING...");
     FILE *f = fopen(STAGE_FILE, "r");
     if (!f) return;
@@ -368,6 +400,11 @@ static void read_boot_stage(int *out_pct, char *out_msg, size_t msg_sz) {
             int p = atoi(line);
             if (p < 0) p = 0;
             if (p > 100) p = 100;
+            /* Ignore stale 100|READY text left over from a prior run if READY_FILE is absent */
+            if (!ready_exists && (p >= 100 || strcmp(bar + 1, "READY") == 0)) {
+                fclose(f);
+                return;
+            }
             *out_pct = p;
             snprintf(out_msg, msg_sz, "%s", bar + 1);
         }
@@ -377,7 +414,7 @@ static void read_boot_stage(int *out_pct, char *out_msg, size_t msg_sz) {
 
 static void render_host_frame(screen_context_t ctx, screen_window_t win,
                               int menu_open, int booting, int pct, int anim_tick,
-                              const char *stage_msg) {
+                              int elapsed_sec, const char *stage_msg) {
     screen_buffer_t buf = NULL;
     screen_get_window_property_pv(win, SCREEN_PROPERTY_RENDER_BUFFERS, (void **)&buf);
     if (!buf) return;
@@ -418,6 +455,18 @@ static void render_host_frame(screen_context_t ctx, screen_window_t win,
             char pbuf[16];
             snprintf(pbuf, sizeof(pbuf), "%d%%", pct);
             draw_text_centered(ptr, stride, 0, 414, WIN_W, 24, 2, pbuf, 0x8A, 0xA4, 0xC4);
+            if (elapsed_sec >= 0) {
+                char tbuf[16];
+                int mins = elapsed_sec / 60;
+                int secs = elapsed_sec % 60;
+                snprintf(tbuf, sizeof(tbuf), "%02d:%02d", mins, secs);
+                int tlen = (int)strlen(tbuf);
+                int tw = (tlen * 6 - 1) * 2;
+                int total_w = 19 + 10 + tw;
+                int x0 = (WIN_W - total_w) / 2;
+                draw_icon_stopwatch(ptr, stride, x0 + 9, 457, 0x6B, 0x86, 0xA8);
+                draw_text(ptr, stride, x0 + 29, 450, 2, tbuf, 0x6B, 0x86, 0xA8);
+            }
         } else {
             draw_text_centered(ptr, stride, 0, 328, WIN_W, 30, 2, "LOADING APPS...", 0xF0, 0x8A, 0x24);
             draw_text_centered(ptr, stride, 0, 374, WIN_W, 30, 2, "SWIPE DOWN FROM TOP BEZEL FOR CONTROLS", 0x8A, 0xA4, 0xC4);
@@ -490,8 +539,14 @@ static void render_host_frame(screen_context_t ctx, screen_window_t win,
             draw_text_centered(ptr, stride, bx, by + 104, bw, 36, 2, ctl_labels[i], 0xFF, 0xFF, 0xFF);
         }
 
-        draw_text_centered(ptr, stride, 0, 514, WIN_W, 28, 2,
-                           "SWIPE DOWN OR TAP CLOSE TO RETURN", 0x8A, 0xA4, 0xC4);
+        draw_text(ptr, stride, 52, 508, 2,
+                  "SWIPE DOWN OR TAP CLOSE TO RETURN", 0x8A, 0xA4, 0xC4);
+
+        /* STOP ANDROID button (bottom-right: x=716..972, y=488..544) - stops Android 4.3 only */
+        fill_rect(ptr, stride, 716, 488, 256, 56, 0x4A, 0x22, 0x08);
+        draw_border(ptr, stride, 716, 488, 256, 56, 2, 0xF5, 0xA6, 0x42);
+        draw_icon_power(ptr, stride, 748, 516, 0xFF, 0xFF, 0xFF, 0x4A, 0x22, 0x08);
+        draw_text(ptr, stride, 774, 509, 2, "STOP ANDROID", 0xFF, 0xFF, 0xFF);
     }
 
     int dirty[4] = {0, 0, WIN_W, WIN_H};
@@ -552,38 +607,52 @@ int main(void) {
     write_file_atomic_single(GROUP_FILE, grp_buf);
 
     screen_create_window_buffers(win, 1);
-    int booting = (access("/dev/binder", F_OK) != 0);
+    /* Always base boot state on READY_FILE, never /dev/binder (stock Android 2.3
+     * after re-root or a mid-boot runtime both create /dev/binder before ready). */
+    int ready_now = (access(READY_FILE, F_OK) == 0);
+    int booting = !ready_now;
     int menu_open = 0;
     int kb_visible = 0;
     int anim_tick = 0;
-    int disp_pct = 8;
-    int target_pct = 10;
+    int disp_pct = 5;
+    int target_pct = 5;
+    long boot_start_sec = mono_seconds();
     char stage_msg[96] = "STARTING...";
     screen_window_t child_win = NULL;
-    if (booting) read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg));
-    render_host_frame(ctx, win, menu_open, booting, disp_pct, anim_tick, stage_msg);
+    if (booting) read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg), 0);
+    render_host_frame(ctx, win, menu_open, booting, disp_pct, anim_tick, 0, stage_msg);
 
     int running = 1;
     while (running) {
         if (booting) {
-            read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg));
+            ready_now = (access(READY_FILE, F_OK) == 0);
+            read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg), ready_now);
             if (disp_pct < target_pct) {
                 disp_pct += 2;
                 if (disp_pct > target_pct) disp_pct = target_pct;
-            } else if (disp_pct < 92 && (anim_tick % 6) == 0) {
+            } else if (disp_pct < 94 && (anim_tick % 8) == 0) {
                 /* Gentle creep while Android framework preloads so progress never looks stuck */
                 disp_pct++;
             }
             anim_tick++;
 
-            if ((access(READY_FILE, F_OK) == 0 || anim_tick >= 600) && child_win != NULL) {
+            int elapsed_sec = (int)(mono_seconds() - boot_start_sec);
+            if (elapsed_sec < 0) elapsed_sec = 0;
+
+            /* Never drop the splash to a black screen on a fixed timeout while READY_FILE is absent. */
+            if (ready_now && child_win != NULL) {
                 booting = 0;
                 disp_pct = 100;
                 menu_open = 0;
                 set_child_visible(ctx, child_win, 1);
-                render_host_frame(ctx, win, 0, 0, 100, 0, "READY");
+                render_host_frame(ctx, win, 0, 0, 100, 0, -1, "READY");
             } else {
-                render_host_frame(ctx, win, 0, 1, disp_pct, anim_tick, stage_msg);
+                /* Keep SurfaceFlinger's black boot framebuffer hidden behind our splash even if
+                 * libframebuffer_screen re-asserts VISIBLE=1 or ZORDER during EGL init. */
+                if (child_win != NULL) {
+                    set_child_visible(ctx, child_win, 0);
+                }
+                render_host_frame(ctx, win, 0, 1, disp_pct, anim_tick, elapsed_sec, stage_msg);
             }
         }
 
@@ -598,7 +667,7 @@ int main(void) {
                 if (kb_visible) virtualkeyboard_hide();
                 menu_open = !menu_open;
                 set_child_visible(ctx, child_win, !menu_open);
-                render_host_frame(ctx, win, menu_open, 0, 100, 0, stage_msg);
+                render_host_frame(ctx, win, menu_open, 0, 100, 0, -1, stage_msg);
             }
         } else if (dom == virtualkeyboard_get_domain()) {
             unsigned int code = bps_event_get_code(ev);
@@ -625,10 +694,11 @@ int main(void) {
                     child_win = NULL;
                     booting = 1;
                     menu_open = 0;
-                    disp_pct = 10;
+                    disp_pct = 5;
                     anim_tick = 0;
-                    read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg));
-                    render_host_frame(ctx, win, 0, 1, disp_pct, anim_tick, stage_msg);
+                    boot_start_sec = mono_seconds();
+                    read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg), 0);
+                    render_host_frame(ctx, win, 0, 1, disp_pct, anim_tick, 0, stage_msg);
                 }
             } else if (type == SCREEN_EVENT_MTOUCH_RELEASE && menu_open) {
                 int pos[2] = {0, 0};
@@ -639,7 +709,7 @@ int main(void) {
                 if (x >= 856 && x <= 996 && y >= 14 && y <= 60) {
                     menu_open = 0;
                     set_child_visible(ctx, child_win, 1);
-                    render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
+                    render_host_frame(ctx, win, 0, 0, 100, 0, -1, stage_msg);
                     continue;
                 }
 
@@ -650,7 +720,7 @@ int main(void) {
                     send_cmd(cmd);
                     menu_open = 0;
                     set_child_visible(ctx, child_win, 1);
-                    render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
+                    render_host_frame(ctx, win, 0, 0, 100, 0, -1, stage_msg);
                     continue;
                 }
 
@@ -659,7 +729,19 @@ int main(void) {
                     send_cmd("close_fg");
                     menu_open = 0;
                     set_child_visible(ctx, child_win, 1);
-                    render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
+                    render_host_frame(ctx, win, 0, 0, 100, 0, -1, stage_msg);
+                    continue;
+                }
+
+                /* STOP ANDROID button (x=716..972, y=488..544): fully stop Android 4.3 runtime only */
+                if (x >= 716 && x <= 972 && y >= 488 && y <= 544) {
+                    unlink(GROUP_FILE);
+                    menu_open = 0;
+                    set_child_visible(ctx, child_win, 0);
+                    render_host_frame(ctx, win, 0, 1, 100, 0, -1, "STOPPING ANDROID 4.3...");
+                    send_cmd("stop_android");
+                    usleep(150000);
+                    running = 0;
                     continue;
                 }
 
@@ -672,11 +754,11 @@ int main(void) {
                                 send_cmd("key 4"); /* BACK */
                                 menu_open = 0;
                                 set_child_visible(ctx, child_win, 1);
-                                render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
+                                render_host_frame(ctx, win, 0, 0, 100, 0, -1, stage_msg);
                             } else if (i == 1) {
                                 menu_open = 0;
                                 set_child_visible(ctx, child_win, 1);
-                                render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
+                                render_host_frame(ctx, win, 0, 0, 100, 0, -1, stage_msg);
                                 if (kb_visible) {
                                     virtualkeyboard_hide();
                                 } else {
@@ -688,15 +770,15 @@ int main(void) {
                                 send_cmd("toggle_orient");
                                 menu_open = 0;
                                 set_child_visible(ctx, child_win, 1);
-                                render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
+                                render_host_frame(ctx, win, 0, 0, 100, 0, -1, stage_msg);
                             } else if (i == 3) {
                                 send_cmd("vol_down");
                                 usleep(260000);
-                                render_host_frame(ctx, win, 1, 0, 100, 0, stage_msg);
+                                render_host_frame(ctx, win, 1, 0, 100, 0, -1, stage_msg);
                             } else if (i == 4) {
                                 send_cmd("vol_up");
                                 usleep(260000);
-                                render_host_frame(ctx, win, 1, 0, 100, 0, stage_msg);
+                                render_host_frame(ctx, win, 1, 0, 100, 0, -1, stage_msg);
                             }
                             break;
                         }

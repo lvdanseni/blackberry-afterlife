@@ -1,6 +1,6 @@
 # BlackBerry PlayBook Revival Guide (Linux, 2026)
 
-If you have an old **BlackBerry PlayBook** sitting in a drawer, this project turns it into a more capable tablet than it ever was when BlackBerry sold it, using only Linux (no Windows at any step).
+If you have an old **BlackBerry PlayBook** sitting in a drawer, this project turns it into a more capable tablet than it ever was when BlackBerry sold it, straight from Linux (no Windows autoloader required, unlike older guides).
 
 ![Debloated PlayBook Home Screen with AL Browser, upgraded stock Browser, and one-tap Android 4.3](images/home-screen.png)
 
@@ -47,7 +47,7 @@ Ported from BlackBerry 10.3.3 using clean-room QNX compatibility shims, Android 
 
 - Runs pure-Java and **ARMv7 native NDK** APKs targeting Android 4.3 or older (`minSdkVersion <= 18`).
 - Full hardware integration: physical multitouch, PlayBook's on-screen virtual keyboard, 48 kHz stereo speaker and headphone audio, Sound Recorder, Wi-Fi with TLS 1.2 + ECDHE-GCM and 2026 Mozilla root CAs, front and rear Camera (live viewfinder + 5 MP JPEG capture), onboard GPS (TI WL128x), Bluetooth 2.1+EDR discovery/pairing, true 90-degree screen rotation, local timezone sync, and a built-in Downloads viewer.
-- Tuned for PlayBook's 1 GB RAM: Dalvik heaps capped at `48m`/`96m`, boot-cached Android apps trimmed automatically, single-app mode auto-stops closed apps on return to PBLauncher, and unused PlayBook daemons (`ema`, `printd`, `ebm`, `pim`) are stopped on root, leaving **~410-590 MB free** with Android 4.3 running. Includes a top-bezel swipe Controls overlay (`HOME`, `CLOSE APP`, `BACK`, `KEYBOARD`, `PORTRAIT`/`LANDSCAPE`, `VOL -`, `VOL +`).
+- Tuned for PlayBook's 1 GB RAM: Dalvik heaps capped at `48m`/`96m`, boot-cached Android apps trimmed automatically, single-app mode auto-stops closed apps on return to PBLauncher, and unused/dead-cloud PlayBook daemons (`ema`, `printd`, `ebm`, `pim`, `bbidd`, `bbio-cm`, `bbio-drp`, `bbio-httpproxy`, `bbio-ippp`, `paymentsystem`, `appupdatenotifier`) are stopped on root. Includes an animated boot splash with live stage progress + `MM:SS` stopwatch and a top-bezel swipe Controls overlay (`HOME`, `CLOSE APP`, `BACK`, `KEYBOARD`, `PORTRAIT`/`LANDSCAPE`, `VOL -`, `VOL +`, and `STOP ANDROID` to fully shut down Android 4.3 and reclaim ~376 MB RAM).
 - Full details and build steps: [android-runtime/README.md](android-runtime/README.md).
 
 ### 2. Three upgraded web browsers
@@ -78,16 +78,18 @@ Measured live on PlayBook hardware:
 
 ## Recommended open-source apps
 
+The two core additions are **F-Droid** (the on-device store that opens the door to installing thousands of compatible Android 4.3 open-source apps) and **AL Browser** (a basic, modern TLS 1.3 web browser). The other apps below are optional examples tested for my own personal use cases, not requirements.
+
 We do not host or link directly to third-party APK binaries. Obtain open-source releases from their official project pages or F-Droid and verify with the SHA-256 hash below:
 
-| App | Project / License | Version & Build Date | Why We Include It | Verified APK SHA-256 |
+| App | Project / License | Version & Build Date | Role | Verified APK SHA-256 |
 | --- | --- | --- | --- | --- |
-| **AL Browser** | Afterlife (MIT / LGPL-2.1) | Native QNX ([../common/al-browser/](../common/al-browser/)) | Modern WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), GPU composited, tuned for 1 GB RAM | *(built from source)* |
-| **VLC for Android** | [VideoLAN](https://code.videolan.org/videolan/vlc-android) (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; drives all 5 OMAP4430 Ducati hardware video codecs | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
-| **Chroma Doze** | [ChromaDoze](https://github.com/pmarks-net/chromadoze) (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Bedside white-noise generator over PlayBook's stereo speakers with low RAM use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
-| **KOReader** | [KOReader](https://github.com/koreader/koreader) (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) targeting Android 4.3 | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
-| **Open Camera** | [Open Camera](https://sourceforge.net/projects/opencamera/) (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Manual exposure/ISO/focus camera app; full-width landscape viewfinder on PlayBook | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
-| **F-Droid** | [F-Droid](https://f-droid.org/en/docs/Running_on_old_Android_versions/) (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid client for Android 4.0-5.0 (API 14-21); on-device open-source app store | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
+| **F-Droid** *(core)* | [F-Droid](https://f-droid.org/en/docs/Running_on_old_Android_versions/) (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid client for Android 4.0-5.0 (API 14-21); on-device open-source app store for installing any compatible Android 4.3 apps | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
+| **AL Browser** *(core)* | Afterlife (MIT / LGPL-2.1) | Native QNX ([../common/al-browser/](../common/al-browser/)) | Minimal modern WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), GPU composited, tuned for 1 GB RAM | *(built from source)* |
+| **VLC for Android** *(optional example)* | [VideoLAN](https://code.videolan.org/videolan/vlc-android) (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; drives all 5 OMAP4430 Ducati hardware video codecs | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
+| **Chroma Doze** *(optional example)* | [ChromaDoze](https://github.com/pmarks-net/chromadoze) (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Bedside white-noise generator over PlayBook's stereo speakers with low RAM use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
+| **KOReader** *(optional example)* | [KOReader](https://github.com/koreader/koreader) (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) targeting Android 4.3 | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
+| **Open Camera** *(optional example)* | [Open Camera](https://sourceforge.net/projects/opencamera/) (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Manual exposure/ISO/focus camera app; full-width landscape viewfinder on PlayBook | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
 
 ---
 
@@ -104,7 +106,7 @@ It is still a 2011 tablet with 1 GB of RAM, so it will not replace a modern iPad
 
 ## Quick Start
 
-### 1. First-time flash, harden, and full restore (Linux only)
+### 1. First-time flash, harden, and full restore (tested on Linux)
 Everything is built from public downloads (see [Reproducing from scratch](#reproducing-from-scratch) below). Once the prerequisites are in place (`playbook/scripts/flash-playbook.sh --check`):
 
 1. **Host SSH setup (first time only):** Generate a 4096-bit RSA key with public exponent 3 (`ssh-keygen -t rsa -b 4096 -e 3` is not a `ssh-keygen` flag; use `openssl genrsa -3 4096 > ~/.ssh/playbook && chmod 600 ~/.ssh/playbook && ssh-keygen -y -f ~/.ssh/playbook > ~/.ssh/playbook.pub`) and add a `playbook` entry to `~/.ssh/config` with PlayBook's legacy OpenSSH algorithms (`HostKeyAlgorithms +ssh-rsa`, `PubkeyAcceptedAlgorithms +ssh-rsa`, `KexAlgorithms +diffie-hellman-group14-sha1`, `Ciphers +aes128-ctr`, `MACs +hmac-sha1`, `User root`, `HostName 169.254.0.1`, `IdentityFile ~/.ssh/playbook`). See [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) for the full block.
@@ -154,7 +156,7 @@ Full step-by-step flashing and initial rooting background is in [notes/rooting-p
 | **Total: fresh flash -> full restore (cached builds, 8 APKs)** | **~18-20 min** | `7m 03s` flash + `~1-2 min` Dev Mode + `10m 15s` one-command `setup-playbook.sh` |
 | **Total: first time from scratch (downloads + WebKit/OpenSSL builds)** | **~45-90 min** | One-time downloads and cross-compiles; cached for all future restores |
 | **Subsequent tethered re-root after reboot** | **~15-20 s** | Tap the **Dev Mode** Home Screen shortcut, then run `playbook/scripts/reroot-playbook.sh` |
-| **Warm Android 4.3 launch (after first boot)** | **~20 s** | Measured `19 s` to `PBLauncher` |
+| **Cold Android 4.3 launch (after reboot or `STOP ANDROID`)** | **~40-50 s** | `~24 s` framework boot (0 dexopt reruns) + `PBLauncher` first frame, with live progress splash and `MM:SS` stopwatch; reopening after swipe-up **X** reattaches in **~1 s** |
 
 > **What you will see on the PlayBook screen (it is not stalled):**
 > - **During flashing (~7 min):** The screen stays black and only the **green LED** stays lit until the PlayBook reboots on its own.
@@ -174,13 +176,13 @@ Root on Tablet OS 2.1 is **tethered**: rebooting resets RAM overlays and turns D
    ```
    Pass `--start-android43` to also launch Android 4.3 automatically right after re-root.
 
-With [root-kit-hardening.diff](root-kit-hardening.diff) applied, that single command restores key-only root SSH, applies the OpenSSL 1.0.2u TLS 1.2 upgrade for the stock Browser, reloads patched `launcher-secure`, stops unused PlayBook daemons (`ema`, `printd`, `ebm`, `pim`), and starts `android43_ctl` (with one-tap Android 4.3 launch, single-app RAM reclaim, and clean power-off handling).
+With [root-kit-hardening.diff](root-kit-hardening.diff) applied, that single command restores key-only root SSH, applies the OpenSSL 1.0.2u TLS 1.2 upgrade for the stock Browser, reloads patched `launcher-secure`, stops leftover stock Android 2.3 and 11 unused/dead-cloud PlayBook daemons (`ema`, `printd`, `ebm`, `pim`, `bbidd`, `bbio-cm`, `bbio-drp`, `bbio-httpproxy`, `bbio-ippp`, `paymentsystem`, `appupdatenotifier`), and starts `android43_ctl` (with one-tap Android 4.3 launch, single-app RAM reclaim, and clean power-off handling).
 
-### 3. Installing & managing Android apps (F-Droid, on-device installer, & Force Close)
-Once Android 4.3 is running (tap **Android 4.3** on the PlayBook Home Screen and wait ~20 s for **PBLauncher**):
+### 3. Installing & managing Android apps (F-Droid, on-device installer, & Controls)
+Once Android 4.3 is running (tap **Android 4.3** on the PlayBook Home Screen; cold boot takes ~40-50 s with a live progress splash and stopwatch, and reopening after swipe-up **X** reattaches in ~1 s):
 
 - **On-device via F-Droid 1.12.1 (recommended):** When `org.fdroid.fdroid_1012051.apk` is included during deploy, `deploy.sh` automatically runs [../common/scripts/build_fdroid_static_db.py](../common/scripts/build_fdroid_static_db.py) on Linux to pre-build a compact **~6.7 MB static Android 4.3-only catalog** (`3,087` compatible apps across F-Droid, F-Droid Archive, Guardian Project, and Guardian Project Archive; incompatible apps discarded), configures dark mode + on-demand Wi-Fi icons/screenshots, and disables `UpdateService` at the OS level so F-Droid never wastes RAM re-downloading 100 MB repo indexes. Tapping **Install** or **Uninstall** inside F-Droid (or tapping any `.apk` in **Downloads**) routes directly to `PBLauncher`'s clean-room **Package Installer** (`InstallActivity` + `android43_ctl`), replacing BB10's broken stock `PackageInstaller`.
-- **Top-bezel Quick Controls:** Swipe down from the top bezel inside Android 4.3 to open **ALL APPS / HOME**, **FORCE CLOSE** (kills the current foreground app and returns to Home), **BACK**, **KEYBOARD**, and **VOL - / VOL +**.
+- **Top-bezel Quick Controls:** Swipe down from the top bezel inside Android 4.3 to open **HOME**, **CLOSE APP** (graceful Back with `am force-stop` fallback), **BACK**, **KEYBOARD**, **PORTRAIT / LANDSCAPE**, **VOL - / VOL +**, and **STOP ANDROID** (fully shuts down Android 4.3 only, reclaiming ~376 MB RAM and returning to the PlayBook Home Screen without rebooting the tablet).
 - **Manual sideloading over SSH:** Pick a compatible APK (`minSdkVersion <= 18`, pure-Java or `armeabi-v7a`, JAR v1 signature, no Google Play Services) and run:
   ```sh
   scp -O myapp.apk playbook:/var/bb10rt/data/local/tmp/

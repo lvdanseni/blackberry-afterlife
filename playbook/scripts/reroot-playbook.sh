@@ -148,6 +148,20 @@ if [ -f "$S" ]; then
         *) echo "  [WARN] start-android-core.sh perms/size unexpected! Fix before next reboot." >&2 ;;
     esac
 fi
+# Stop leftover stock Android 2.3 core left behind by V3 re-root (only if Android 4.3 is not active)
+SYS_TGT="$(ls -ld /system 2>/dev/null || true)"
+if ! echo "$SYS_TGT" | grep -q "/var/bb10rt/"; then
+    if [ -x /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/scripts/kill-android-core.sh ]; then
+        if pidin -F "%n" | grep -qE "lowmemorykiller|android_fsys" || [ -e /dev/binder ]; then
+            /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/scripts/kill-android-core.sh >/dev/null 2>&1 || true
+            echo "  [OK] Stopped leftover stock Android 2.3 core"
+        fi
+    fi
+fi
+# Stop dead BlackBerry cloud daemons and unused PlayBook services
+for svc in ema printd ebm pim bbidd bbio-cm bbio-drp bbio-httpproxy bbio-ippp paymentsystem appupdatenotifier; do
+    /base/scripts/startup.sh "$svc" stop >/dev/null 2>&1 || true
+done
 pidin info | grep -i free
 pidin -F "%a %n" | grep -E "android43_ctl|sshd" | grep -v grep | awk "{print \"  running:\", \$0}"
 '

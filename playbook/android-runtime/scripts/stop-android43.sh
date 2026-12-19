@@ -3,9 +3,9 @@
 # Never touches launcher-secure or sys.navigator.
 
 if [ "$1" = "--keep-ctl" ]; then
-    PAT="bb10rt/native|android43_host|system/bin/app_process|system/bin/servicemanager|system/bin/mediaserver|system/bin/installd|system/bin/keystore"
+    PAT="bb10rt/native|android43_host|system/bin/app_process|system/bin/servicemanager|system/bin/mediaserver|system/bin/installd|system/bin/keystore|system/bin/logcat"
 else
-    PAT="bb10rt/native|bb10rt/android43_ctl|android43_host|system/bin/app_process|system/bin/servicemanager|system/bin/mediaserver|system/bin/installd|system/bin/keystore"
+    PAT="bb10rt/native|bb10rt/android43_ctl|android43_host|system/bin/app_process|system/bin/servicemanager|system/bin/mediaserver|system/bin/installd|system/bin/keystore|system/bin/logcat"
 fi
 
 PIDS=$(pidin -F "%a %n" | grep -E "$PAT" | awk '{print $1}')

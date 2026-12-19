@@ -637,6 +637,30 @@ int posix_madvise(void *addr, size_t len, int advice) {
     return real_fn ? real_fn(addr, len, advice) : 0;
 }
 
+int flock(int fd, int operation) {
+    typedef int (*fn_t)(int, int);
+    static fn_t real_fn = NULL;
+    if (!real_fn) real_fn = (fn_t)dlsym(RTLD_NEXT, "flock");
+    if (!real_fn) {
+        errno = ENOSYS;
+        return -1;
+    }
+    int r = real_fn(fd, operation);
+    if (r == -1 && errno == EBADF && (operation & LOCK_EX)) {
+        int acc = fcntl(fd, F_GETFL);
+        if (acc >= 0 && (acc & O_ACCMODE) == O_RDONLY) {
+            /* QNX 6.5 maps flock(LOCK_EX) to POSIX fcntl(F_WRLCK), which rejects
+             * O_RDONLY descriptors with EBADF; Linux/BB10 allow LOCK_EX on O_RDONLY
+             * (used by Dalvik dvmLockCachedDexFile during isDexOptNeeded). Downgrade
+             * to LOCK_SH so read-only callers still take a real advisory lock instead
+             * of forcing PackageManager to re-dexopt every APK on every boot. */
+            int sh_op = (operation & ~LOCK_EX) | LOCK_SH;
+            r = real_fn(fd, sh_op);
+        }
+    }
+    return r;
+}
+
 /* --- QNX 6.6 libc / procmgr / nbutil / math compat --- */
 
 int procmgr_timer_tolerance(pid_t pid, const uint64_t *ntime, uint64_t *otime) {

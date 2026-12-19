@@ -41,6 +41,9 @@ static const char *STAGED_APK_ANDR   = "/data/local/tmp/pb_install.apk";
 static const char *RUNLEVEL_FILE     = "/dev/shmem/runlevel";
 static const char *VOL_FILE          = "/tmp/android43_vol";
 static const char *ORIENT_FILE       = "/tmp/android43_orient";
+static const char *STAGE_FILE        = "/tmp/android43_stage";
+static const char *READY_FILE        = "/tmp/android43_ready";
+static const char *START_LOCK_PID    = "/var/tmp/start-android43.lock/pid";
 
 static volatile sig_atomic_t g_shutdown_req = 0;
 static int g_portrait_mode = 0;
@@ -545,7 +548,29 @@ static void handle_close_foreground(int force_immediately) {
     ensure_screen_on_and_home();
 }
 
+static void write_stage_text(const char *text) {
+    int fd = open(STAGE_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) return;
+    (void)write(fd, text, strlen(text));
+    close(fd);
+    chmod(STAGE_FILE, 0666);
+}
+
+static int is_start_locked(void) {
+    FILE *f = fopen(START_LOCK_PID, "r");
+    if (!f) return 0;
+    long pid = 0;
+    int got = fscanf(f, "%ld", &pid);
+    fclose(f);
+    if (got == 1 && pid > 1) {
+        if (kill((pid_t)pid, 0) == 0 || errno == EPERM) return 1;
+    }
+    return 0;
+}
+
 static void run_start_async(void) {
+    unlink(READY_FILE);
+    write_stage_text("5|STARTING RUNTIME...\n");
     pid_t pid = fork();
     if (pid == 0) {
         /* Double-fork so start-android43.sh is reaped cleanly */
@@ -672,6 +697,10 @@ int main(void) {
     unlink(INSTALL_REQ_FILE);
     unlink(INSTALL_RES_FILE);
     unlink(INSTALL_RES_TMP);
+    if (!is_android43_running()) {
+        unlink(READY_FILE);
+        unlink(STAGE_FILE);
+    }
     g_portrait_mode = 0;
     write_tmp_int(ORIENT_FILE, 0);
     sync_volume_file();
@@ -700,7 +729,7 @@ int main(void) {
         }
 
         /* 1. One-tap auto-start when live Android 4.3 BAR is opened after reboot */
-        if (!is_android43_running() && check_host_group_alive()) {
+        if (!is_android43_running() && !is_start_locked() && check_host_group_alive()) {
             time_t now = time(NULL);
             if (now - last_boot_attempt >= 45) {
                 last_boot_attempt = now;
@@ -708,10 +737,28 @@ int main(void) {
             }
         }
 
-        /* 2. Dispatch App Switcher / keyboard commands */
+        /* 2. Dispatch App Switcher / keyboard commands.
+         * Gate Android a43 commands on READY_FILE so a mid-boot launch can never hit
+         * a half-initialized ActivityManagerService and crash system_server. */
+        int a43_ready = (access(READY_FILE, F_OK) == 0);
         char line[160] = {0};
         if (read_complete_line(CMD_FILE, line, sizeof(line))) {
-            if (strncmp(line, "launch ", 7) == 0 && is_safe_component(line + 7)) {
+            if (strcmp(line, "vol_up") == 0) {
+                adjust_volume(1);
+            } else if (strcmp(line, "vol_down") == 0) {
+                adjust_volume(0);
+            } else if (strcmp(line, "stop_android") == 0) {
+                if (access("/var/bb10rt/stop-android43.sh", X_OK) == 0) {
+                    char *stop_argv[] = {"/bin/sh", "/var/bb10rt/stop-android43.sh", "--keep-ctl", NULL};
+                    run_cmd_wait("/bin/sh", stop_argv, 25);
+                }
+                unlink(READY_FILE);
+                unlink(STAGE_FILE);
+                /* Allow immediate 1-tap relaunch right after an intentional stop */
+                last_boot_attempt = 0;
+            } else if (!a43_ready) {
+                /* Drop non-volume Android commands while Android 4.3 is still booting */
+            } else if (strncmp(line, "launch ", 7) == 0 && is_safe_component(line + 7)) {
                 char *wake_argv[] = {
                     "/bin/sh", "-c",
                     "if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q 'mScreenOn=false'; then "
@@ -734,10 +781,6 @@ int main(void) {
                 handle_close_foreground(0);
             } else if (strcmp(line, "kill_fg") == 0) {
                 handle_close_foreground(1);
-            } else if (strcmp(line, "vol_up") == 0) {
-                adjust_volume(1);
-            } else if (strcmp(line, "vol_down") == 0) {
-                adjust_volume(0);
             } else if (strcmp(line, "toggle_orient") == 0) {
                 handle_toggle_orient();
             }
@@ -745,7 +788,7 @@ int main(void) {
 
         /* 3. Single-app RAM reclaim requested by PBLauncher on return to Home */
         char pkg[128] = {0};
-        if (read_complete_line(STOP_FILE, pkg, sizeof(pkg)) && is_safe_pkg(pkg)) {
+        if (a43_ready && read_complete_line(STOP_FILE, pkg, sizeof(pkg)) && is_safe_pkg(pkg)) {
             char cur_focus[128] = {0};
             char focus_app[128] = {0};
             get_foreground_pkgs(cur_focus, sizeof(cur_focus), focus_app, sizeof(focus_app));
@@ -757,7 +800,7 @@ int main(void) {
 
         /* 4. APK install/uninstall requests from PBLauncher InstallActivity */
         char req[512] = {0};
-        if (read_complete_line(INSTALL_REQ_FILE, req, sizeof(req))) {
+        if (a43_ready && read_complete_line(INSTALL_REQ_FILE, req, sizeof(req))) {
             handle_install_request(req);
         }
 
