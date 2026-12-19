@@ -2,7 +2,7 @@
 
 Dec 19, 2026
 
-> **Status.** On an Apple Silicon Mac we prepared everything, built every cross-compiled part, and flashed Psyden's `ROOT V1.4` image. bb10mt printed `Flash completed successfully!`. The tablet booted again and unlocked with its **existing** device password (see [after the flash](#after-the-flash-the-old-password-still-works)). **Not yet verified when this was written:** that the user partition was really replaced, and the `setup-playbook.sh` run (root, SSH, Android 4.3 deploy). Everything below that is marked *observed* happened once on one tablet.
+> **Status.** On an Apple Silicon Mac we prepared everything, built every cross-compiled part, and flashed Psyden's `ROOT V1.4` image. bb10mt printed `Flash completed successfully!`. The tablet booted again and unlocked with its **existing** device password (see [after the flash](#after-the-flash-the-old-password-still-works)). `setup-playbook.sh` then rooted it, installed SSH and deployed Android 4.3, after the fixes in [Setup](#8-setup). The health check passes with 0 warnings. Everything below that is marked *observed* happened once on one tablet.
 
 ## Summary
 
@@ -79,6 +79,14 @@ leap/v4root/qnx6pull pull /tmp/z30os/Z30_10.3.3.3216_STA100.0.4.ufs \
     playbook/analysis/bb10rt/bb10-apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns
 ```
 
+Then make the copy writable and world-readable:
+
+```sh
+chmod -R u+w,a+r playbook/analysis/bb10rt/bb10-apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns
+```
+
+`qnx6pull` keeps BB10's permission bits: 288 files are read-only and 791 (including the framework `.jar`/`.odex` files) are `0640`. Without the `chmod`, `deploy.sh` step 2 fails with `cp: .../native/system/lib/libdvm.so: Permission denied`, because it copies the patched libraries over them. Once it is deployed, zygote cannot open the boot class path (`No valid entries found in bootclasspath` in `/var/bb10rt/logs/p2-logcat.txt`), and the boot hangs at `35|BOOTING FRAMEWORK...`.
+
 `qnx6pull` copies files, keeps the permission bits and recreates symlinks. The result was 1,092 files (163 MB). Against the SHA-512 digests in the package's `META-INF/MANIFEST.MF`, 1,077 entries matched and 7 did not. The 7 are short ringtones and notification sounds (`.ogg`, with valid `OggS` headers): Andromeda, Perseus, UrsaMinor, CanisMajor, hydra, vega and arcturus. The Android runtime does not use them. We did not find out why they differ.
 
 ## 4. Build the cross-compiled parts in Podman
@@ -108,6 +116,7 @@ Problems we hit, all handled in these scripts:
 | build-tools directory unreadable | `build-tools_r23.0.3-linux.zip` (SHA-1 `368f2600feac7e9b511b82f53d1f2240ae4a91a3`) stores directories as `0770`. Run `chmod -R u+rwX,go+rX` |
 | OpenSSL: `bbndk-env.sh not found` | Install the Native SDK with `installer-bbndk-2.1.0-linux-...bin -i silent -DUSER_INSTALL_DIR=...`, then point `playbook/sdk/bbndk-env.sh` at the installed `bbndk-env.sh` |
 | OpenSSL: `LD_LIBRARY_PATH: unbound variable` | `bbndk-env.sh` appends to it under `build.sh`'s `set -u`. Run `export LD_LIBRARY_PATH=` first |
+| OpenSSL builds, but on the tablet the Browser and every AIR app stop starting after setup step 5: `/dev/airfork` is missing and `/var/log/airfork/current` shows `unknown symbol: MD5_Update` | Debian bookworm's patchelf 0.14 moves `.dynstr`/`.hash` into a **third `PT_LOAD`** segment, and the PlayBook's QNX 6.5 loader maps only two. [`rename_openssl_soname.py`](../scripts/macos/rename_openssl_soname.py) redoes the renames in place: the new names are shorter, so they are written over the old ones and padded with NULs. The container script runs it after `build.sh`. Check the result with `readelf -l`, which should show 2 `LOAD` lines |
 
 AL Browser (WPE WebKit) is a separate multi-hour build that we did not try. Leave out `--with-al-browser`.
 
@@ -147,7 +156,7 @@ Flash completed successfully!
 
 ### After the flash: the old password still works
 
-*Observed:* the tablet booted again, and its lock screen accepted the **device password it had before the flash**, not the `password` that the Linux note and the README describe for the ROOT V1.4 image. The cause is unverified. A likely explanation is that the device password lives outside the user partition: the BootROM already asked for it before flashing. We have also not yet verified that the user partition was really replaced. So use your existing password as the lock-screen and Development Mode password and as `PB_PASSWORD` below. If it is rejected, try `password`.
+*Observed:* the tablet booted again, and its lock screen accepted the **device password it had before the flash**, not the `password` that the Linux note and the README describe for the ROOT V1.4 image. The cause is unverified. A likely explanation is that the device password lives outside the user partition: the BootROM already asked for it before flashing. The user partition *was* replaced: the UI language had gone back to English and the user's music was gone. So use your existing password as the lock-screen and Development Mode password and as `PB_PASSWORD` below. If it is rejected, try `password`.
 
 ## 7. SSH key and `~/.ssh/config` on macOS
 
@@ -172,7 +181,7 @@ Host playbook
   MACs +hmac-sha1
 ```
 
-macOS's OpenSSH 9.9 (LibreSSL 3.3.6) still accepts all of these (checked with `ssh -G playbook`). *Not verified:* a login to the tablet.
+macOS's OpenSSH 9.9 (LibreSSL 3.3.6) still accepts all of these (checked with `ssh -G playbook`), and `ssh playbook` logs in as root once setup has installed the key.
 
 ## 8. Setup
 
@@ -183,4 +192,21 @@ PB_PASSWORD=<your-device-password> playbook/scripts/setup-playbook.sh \
   --wait --reset-known-host --with-android43 --apply-layout playbook
 ```
 
-This is the README command without `--with-al-browser`. Leave `PB_PASSWORD` out and the script will prompt instead, which keeps the password out of your shell history. *Not verified on macOS yet.* The README's macOS pointers still apply, such as GNU `timeout` from `brew install coreutils`.
+This is the README command without `--with-al-browser`. Leave `PB_PASSWORD` out and the script will prompt instead, which keeps the password out of your shell history. The README's macOS pointers still apply, such as GNU `timeout` from `brew install coreutils`.
+
+*Observed:* it took several runs. The final state passes `playbook/scripts/check-health.sh playbook` with `ALL CHECKS PASSED (0 warnings)`. Android 4.3 (`ro.build.id = 10.3.3.213`) boots over SSH in about 52 s, and deploy step 5 now finishes inside its 160 s limit. PBLauncher installs with `Success`. *Not verified:* opening Android with the home-screen icon.
+
+Problems we hit during setup:
+
+| Symptom | Cause / fix |
+| --- | --- |
+| Step 3 stops with `/accounts/devuser/.ssh/authorized_keys2: No such file or directory` on a re-run after a reboot | After a reboot and Dev Mode re-enable the file was gone, but the root-owned `authorized_keys` mirror survived. SSH still worked, so step 2 skipped the upload. **Fixed in this branch:** step 3 recreates the file from the mirror |
+| The Browser and system apps are dead again after every reboot and re-root | The hardened `RLogging.cgi` and `root.sh` that step 3 installs run `tls-switch.sh` on every re-root, so broken OpenSSL libraries break AIR every time. Rebuild them (section 4), copy them into `/var/tls102/` (`libcrypto.so.2` is busy, so rename the old file first), and reboot |
+| Android deploy step 2: `cp: ... Permission denied` | The `chmod` in section 3 |
+| Android deploy step 5 prints `Boot ready in 140s (stage: 35\|BOOTING FRAMEWORK...)`, and setup ends without `PlayBook setup complete` | Same cause: the framework files are not world-readable, zygote aborts, and the 160 s `timeout` kills the step. On a tablet that is already deployed, `chmod -R a+r /var/bb10rt/native` fixes it |
+| Re-run of deploy step 4: `result::failure 550 ApplicationModeMismatchError` | The cause is unknown. Uninstall the host app first, then re-run: `PB_PASSWORD=... python3 playbook/scripts/pb_cgi.py Uninstall com.local.android43.testEAndroid43HostArmV7a001`. Data in `/var/bb10rt/data` survives |
+| `pm install` gives `INSTALL_FAILED_INTERNAL_ERROR` or `Could not access the Package Manager`, and logcat repeats `Exit zygote because system server (...) has terminated` and `FATAL EXCEPTION IN SYSTEM PROCESS: PIMSyncWorker` | **Two Android instances** were running: one from an interrupted deploy and one started by hand. Run `/var/bb10rt/stop-android43.sh` (without `--keep-ctl`), check that `pidin \| grep app_process` shows nothing, and start it once. `retainJavaProcessSystemCapabilities() returned 22` appears on every app start and is harmless |
+| Deploy step 6: `EXTRA_APKS[@]: unbound variable` | macOS `/bin/bash` 3.2 treats an empty array as unbound under `set -u`. **Fixed in this branch** |
+| `check-health.sh`: `[WARN] sshd-watchdog.sh not running` | The watchdog that `RLogging.cgi` starts with `&` was not running afterwards. `cd / && on -d /bin/sh /accounts/devuser/sshd-watchdog.sh` starts it detached |
+
+Root is tethered. After every reboot, turn Development Mode on and run `playbook/scripts/reroot-playbook.sh`.

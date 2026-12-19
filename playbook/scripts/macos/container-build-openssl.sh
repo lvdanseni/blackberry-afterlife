@@ -7,7 +7,7 @@ set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
 dpkg --add-architecture i386
 apt-get update -qq
-apt-get install -y -qq curl ca-certificates make perl binutils patchelf file procps \
+apt-get install -y -qq curl ca-certificates make perl binutils patchelf file procps python3 \
     libc6:i386 libstdc++6:i386 zlib1g:i386 libx11-6:i386 libxext6:i386 libxrender1:i386 \
     libxtst6:i386 libxi6:i386 >/dev/null
 
@@ -27,4 +27,7 @@ printf 'source "%s"\n' "$ENV" > $SDK/bbndk-env.sh
 # bbndk-env.sh appends to LD_LIBRARY_PATH, which build.sh's set -u rejects when unset.
 export LD_LIBRARY_PATH=
 /w/playbook/openssl/build.sh
+# Debian's patchelf 0.14 adds a third PT_LOAD segment that the PlayBook's loader ignores,
+# which breaks the AIR runtime. Redo the renames in place from the unpatched libraries.
+python3 /w/playbook/scripts/macos/rename_openssl_soname.py /w/playbook/openssl/openssl-1.0.2u /w/playbook/openssl/out
 ls -la /w/playbook/openssl/out

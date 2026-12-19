@@ -327,6 +327,10 @@ EOF
 
 chmod 755 /accounts/devuser/sshd-watchdog.sh /accounts/devuser/restart-launcher.sh /accounts/devuser/opt/www/cgi/RLogging.cgi /accounts/devuser/root.sh
 chmod -R go-w /accounts/devuser
+# After a reboot and Dev Mode re-enable, authorized_keys2 was gone while the root-owned
+# mirror below survived. SSH still worked, so step 2 skipped the key upload and the
+# chmod below stopped this script under set -e.
+[ -f /accounts/devuser/.ssh/authorized_keys2 ] || cp /accounts/devuser/.ssh/authorized_keys /accounts/devuser/.ssh/authorized_keys2
 chown -R devuser:devuser /accounts/devuser/.ssh
 chmod 700 /accounts/devuser/.ssh
 chmod 600 /accounts/devuser/.ssh/authorized_keys2
