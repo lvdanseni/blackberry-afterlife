@@ -6,7 +6,7 @@ This directory contains the clean-room QNX shims, hardware video decoder plugin,
 
 ![PlayBook-styled dynamic Android 4.3 Home Launcher running live at 1024x600 on the 2011 BlackBerry PlayBook](../images/android43-launcher.png)
 
-![Android 4.3 top-bezel swipe Controls menu with Home, Close App, Back, Keyboard, Portrait/Landscape rotation lock, and Volume controls](../images/android43-controls.png)
+![Android 4.3 top-bezel swipe Controls menu with Home, Close App, Back, Keyboard, Portrait/Landscape rotation lock, Volume controls, and Stop Android](../images/android43-controls.png)
 
 ---
 

@@ -43,7 +43,7 @@ Ported from BlackBerry 10.3.3 using clean-room QNX compatibility shims, Android 
 
 ![PlayBook-styled Android 4.3 Home Launcher running live at 1024x600](images/android43-launcher.png)
 
-![Android 4.3 top-bezel swipe Controls menu with Home, Close App, Back, Keyboard, Portrait/Landscape rotation lock, and Volume controls](images/android43-controls.png)
+![Android 4.3 top-bezel swipe Controls menu with Home, Close App, Back, Keyboard, Portrait/Landscape rotation lock, Volume controls, and Stop Android](images/android43-controls.png)
 
 - Runs pure-Java and **ARMv7 native NDK** APKs targeting Android 4.3 or older (`minSdkVersion <= 18`).
 - Full hardware integration: physical multitouch, PlayBook's on-screen virtual keyboard, 48 kHz stereo speaker and headphone audio, Sound Recorder, Wi-Fi with TLS 1.2 + ECDHE-GCM and 2026 Mozilla root CAs, front and rear Camera (live viewfinder + 5 MP JPEG capture), onboard GPS (TI WL128x), Bluetooth 2.1+EDR discovery/pairing, true 90-degree screen rotation, local timezone sync, and a built-in Downloads viewer.
