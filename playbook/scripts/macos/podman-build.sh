@@ -10,32 +10,58 @@
 set -euo pipefail
 
 what="${1:-all}"
+case "$what" in
+    android43|openssl|all) ;;
+    *) echo "Usage: $0 [android43|openssl|all]" >&2; exit 1 ;;
+esac
+
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
 dl="$repo/playbook/sdk/downloads"
 image=docker.io/library/debian:bookworm-slim
 mkdir -p "$dl"
 
+verify() {
+    local file="$1" algo="$2" sum="$3" got
+    case "$algo" in
+        sha256) got="$(shasum -a 256 "$file" | cut -d' ' -f1)" ;;
+        md5)    got="$(md5 -q "$file" 2>/dev/null || md5sum "$file" | cut -d' ' -f1)" ;;
+    esac
+    [ "$got" = "$sum" ] || { echo "ERROR: $(basename "$file") $algo mismatch ($got)" >&2; exit 1; }
+}
+
 fetch() {
-    local url="$1" out="$2" algo="$3" sum="$4" got
+    local url="$1" out="$2" algo="$3" sum="$4"
     if [ ! -f "$dl/$out" ]; then
         curl -fL --retry 3 -o "$dl/$out.part" "$url"
         mv "$dl/$out.part" "$dl/$out"
     fi
-    case "$algo" in
-        sha256) got="$(shasum -a 256 "$dl/$out" | cut -d' ' -f1)" ;;
-        md5)    got="$(md5 -q "$dl/$out")" ;;
-    esac
-    [ "$got" = "$sum" ] || { echo "ERROR: $out $algo mismatch ($got)" >&2; exit 1; }
+    verify "$dl/$out" "$algo" "$sum"
+}
+
+find_bbndk() {
+    local f
+    for f in \
+        "$dl/installer-bbndk-2.1.0-linux.bin" \
+        "$dl/installer-bbndk-2.1.0-linux-1032-201209271809-201209280007.bin"; do
+        if [ -f "$f" ]; then
+            printf '%s\n' "$f"
+            return 0
+        fi
+    done
+    return 1
 }
 
 run() {
+    local script="$1"
+    shift
     # label=disable: each container otherwise gets its own SELinux MCS label inside the
     # Podman VM, and files that an earlier container wrote to the volume become
     # unreadable even to root ("Permission denied" on build-tools/23.0.3).
     podman run --rm --platform linux/amd64 --security-opt label=disable \
+        ${@+"$@"} \
         -v "$repo":/w -v pbsdk:/w/playbook/sdk -v "$dl":/dl:ro -v "$here":/ctr:ro \
-        "$image" bash "/ctr/$1"
+        "$image" bash "/ctr/$script"
 }
 
 podman volume exists pbsdk || podman volume create pbsdk >/dev/null
@@ -50,7 +76,13 @@ if [ "$what" = android43 ] || [ "$what" = all ]; then
 fi
 
 if [ "$what" = openssl ] || [ "$what" = all ]; then
-    fetch "https://archive.org/download/native-sdk-for-blackberry-tablet/installer-bbndk-2.1.0-linux-1032-201209271809-201209280007.bin" \
-        installer-bbndk-2.1.0-linux.bin md5 933c13c934c6312a6ff45b09b790b870
-    run container-build-openssl.sh
+    # Proprietary BlackBerry SDK: do not auto-download; detect a manual copy and verify MD5.
+    if ! bbndk_bin="$(find_bbndk)"; then
+        echo "ERROR: BlackBerry Native SDK 2.1.0 Linux installer not found in $dl/" >&2
+        echo "Download it manually (see playbook/README.md, MD5 933c13c934c6312a6ff45b09b790b870)" >&2
+        echo "and place it in $dl/ (keep its original .bin filename or rename to installer-bbndk-2.1.0-linux.bin)." >&2
+        exit 1
+    fi
+    verify "$bbndk_bin" md5 933c13c934c6312a6ff45b09b790b870
+    run container-build-openssl.sh -e "BBNDK_INSTALLER=/dl/$(basename "$bbndk_bin")"
 fi

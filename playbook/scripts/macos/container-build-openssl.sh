@@ -14,7 +14,7 @@ apt-get install -y -qq curl ca-certificates make perl binutils patchelf file pro
 SDK=/w/playbook/sdk
 NDK=$SDK/bbndk-2.1.0
 if [ ! -f $NDK/bbndk-env.sh ]; then
-    cp /dl/installer-bbndk-2.1.0-linux.bin /tmp/i.bin
+    cp "${BBNDK_INSTALLER:-/dl/installer-bbndk-2.1.0-linux.bin}" /tmp/i.bin
     chmod +x /tmp/i.bin
     # InstallAnywhere returns non-zero even on success; the env-script check below decides.
     /tmp/i.bin -i silent -DUSER_INSTALL_DIR=$NDK || true

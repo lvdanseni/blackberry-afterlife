@@ -98,7 +98,7 @@ podman machine init --cpus 4 --memory 6144 --disk-size 40 && podman machine star
 playbook/scripts/macos/podman-build.sh            # android43 | openssl | all (default)
 ```
 
-[`podman-build.sh`](../scripts/macos/podman-build.sh) downloads the toolchain and the SDK installer into `playbook/sdk/downloads/` and checks them against the hashes in [../README.md](../README.md). It then runs:
+[`podman-build.sh`](../scripts/macos/podman-build.sh) downloads Psyden's open-source GCC 9.3 toolchain into `playbook/sdk/downloads/` and checks its SHA-256 hashes against [../README.md](../README.md). For the OpenSSL build, download the proprietary BlackBerry Native SDK 2.1.0 Linux installer manually (see [../README.md](../README.md)) into `playbook/sdk/downloads/`; `podman-build.sh` detects it there (under either its original filename or `installer-bbndk-2.1.0-linux.bin`) and verifies its MD5 before running the container. It then runs:
 
 - [`container-build-android43.sh`](../scripts/macos/container-build-android43.sh), which builds everything `android-runtime/deploy.sh` would build: 19 shims and helper binaries, the 24 patched `R_ARM_REL32` relocations, `android43-host.bar`, `PBLauncher.apk`, the keymaps and 148 CA files. `deploy.sh` then skips the build and only copies over SSH.
 - [`container-build-openssl.sh`](../scripts/macos/container-build-openssl.sh), which builds `playbook/openssl/out/lib{ssl,crypto}.so.2`. `setup-playbook.sh` runs under `set -e` and tries to build these in step 5, before it deploys Android, so they must exist beforehand.
