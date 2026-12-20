@@ -221,7 +221,8 @@ if ! echo "$PB_RES" | grep -q "^Success"; then
     echo "ERROR: PBLauncher.apk install did not report Success" >&2
     exit 1
 fi
-for apk in "${EXTRA_APKS[@]}"; do
+# macOS /bin/bash 3.2 treats an empty array as unbound under set -u.
+for apk in ${EXTRA_APKS[@]+"${EXTRA_APKS[@]}"}; do
     if [ ! -f "$apk" ]; then
         echo "ERROR: APK not found: $apk" >&2
         exit 1

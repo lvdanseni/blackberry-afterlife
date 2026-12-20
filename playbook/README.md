@@ -139,7 +139,7 @@ PB_PASSWORD=<device-password> playbook/android-runtime/deploy.sh playbook [vlc.a
 playbook/scripts/restore-layout.sh playbook && playbook/scripts/check-health.sh playbook
 ```
 
-Full step-by-step flashing and initial rooting background is in [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md).
+Full step-by-step flashing and initial rooting background is in [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md). Flashing from an Apple Silicon Mac (native `bb10mt` build, Podman builds, getting into BootROM over USB-C) is in [notes/rooting-playbook-from-macos.md](notes/rooting-playbook-from-macos.md).
 
 ### Approximate timing (measured on hardware)
 
@@ -226,7 +226,7 @@ Download these public prerequisites into the git-ignored paths below:
 | [`bb10mt`](https://github.com/bb10root/bb10mt) + `loaders.dat` | `leap/v4root/` | [`autoroot_v4.zip`](https://bb10.root.sx/blog/autoroot-back-to-the-roots) (`bb10mt` v0.6) | PlayBook ID already mapped |
 | BlackBerry Native SDK 2.1.0 for Linux | `playbook/sdk/bbndk-2.1.0/` | [Internet Archive (`native-sdk-for-blackberry-tablet`)](https://archive.org/details/native-sdk-for-blackberry-tablet) | MD5 `933c13c934c6312a6ff45b09b790b870` |
 | [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | Toolchain `fe7c6fc8...dfabf`, libs `8e6f5c9d...ecf0` |
-| BB10 10.3.3 `sys.android` package | `playbook/analysis/bb10rt/bb10-apps/` | Extracted from your own BB10 10.3.3 firmware (see [../leap/README.md](../leap/README.md)) | Required to deploy Android 4.3 |
+| BB10 10.3.3 `sys.android` package | `playbook/analysis/bb10rt/bb10-apps/` | Extracted from your own BB10 10.3.3 firmware (see [../leap/README.md](../leap/README.md); without FUSE on macOS: [notes/rooting-playbook-from-macos.md](notes/rooting-playbook-from-macos.md#3-extract-bb10s-sysandroid-without-fuse)) | Required to deploy Android 4.3 |
 | Android SDK Build-Tools `23.0.3` (`dx`, `aapt`, `zipalign`) + JDK | `playbook/sdk/android-sdk/build-tools/23.0.3/` | Android SDK (`sdkmanager "build-tools;23.0.3"`) | Only needed to rebuild `PBLauncher.apk` |
 
 Build guides for each component:
@@ -246,7 +246,7 @@ Build guides for each component:
 | `WPE-WEBKIT-BUILD-GUIDE.md`, `webkit/` | WPE WebKit 2.36.8 / GLib / libsoup QNX 6.5 cross-compile patches and engine build guide (used by shared [../common/al-browser/](../common/al-browser/)) |
 | `openssl/` | Reproducible OpenSSL 1.0.2u build script, QNX shim, and HTTPS test |
 | `root-kit-hardening.diff` | Security and stability patch for Psyden's root kit (`/accounts/devuser`) |
-| `scripts/` | One-command setup and verification (`flash-playbook.sh`, `reroot-playbook.sh`, `setup-playbook.sh`, `check-health.sh`, `restore-layout.sh`, `tls-switch.sh`, `android-perms-fix.sh`, `pb_cgi.py`, `pb_install.py`, `pb_door.py`, `sync-time.sh` wrapper) |
+| `scripts/` | `macos/` Podman build helpers for Apple Silicon hosts; one-command setup and verification (`flash-playbook.sh`, `reroot-playbook.sh`, `setup-playbook.sh`, `check-health.sh`, `restore-layout.sh`, `tls-switch.sh`, `android-perms-fix.sh`, `pb_cgi.py`, `pb_install.py`, `pb_door.py`, `sync-time.sh` wrapper) |
 | `layout/` | Saved home-screen layout, 55-app baseline list, and 86x86 shortcut icons |
-| `notes/` | [engineering-notes.md](notes/engineering-notes.md) (consolidated pitfalls & technical fixes) and [rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) |
+| `notes/` | [engineering-notes.md](notes/engineering-notes.md) (consolidated pitfalls & technical fixes), [rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) and [rooting-playbook-from-macos.md](notes/rooting-playbook-from-macos.md) |
 | `analysis/` | Unresolved BB10-vs-PlayBook symbol list (`bb10rt/unresolved.txt`) consumed by `android-runtime/build_shims.py` |
