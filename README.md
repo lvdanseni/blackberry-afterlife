@@ -9,6 +9,9 @@ BlackBerry shut down its backend services on January 4, 2022, leaving stock devi
 | **BlackBerry 10 Phones** *(tested on Leap STR100-2; scripts and AL Browser designed for Leap, Z30, Z10, Q10, Q5, Classic, Passport)* | BB10 `10.3.3.3216` (QNX 8.0) | Linux flashing, hardened persistent root (USB-only SSH, zero dead cloud daemons), 16 dead apps removed (Amazon reinstall permanently blocked), Android 4.3 upgraded to TLS 1.2 + ECDHE-GCM + 2026 Mozilla CAs, native **AL Browser** (TLS 1.3 + Mobile/Desktop toggle), headless APK installer, and **F-Droid** (plus optional tested open-source apps) | [leap/README.md](leap/README.md) |
 | **BlackBerry PlayBook** *(2011 7" Wi-Fi tablet)* | Tablet OS `2.1.0.1917` (QNX 6.5) | Linux flashing + hardened tethered root, 20 dead apps removed, **BB10's Android 4.3 runtime ported to PlayBook** (replacing stock 2.3.3) with native ARMv7 NDK support + 5-codec Ducati hardware video decode + clean-room APK installer, upgraded stock Browser (TLS 1.2 + 236 CAs), and native **AL Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM) | [playbook/README.md](playbook/README.md) |
 
+> [!TIP]
+> **Skip cross-compiling (recommended for most users):** Run `common/scripts/fetch-prebuilt.sh` from the repo root to download and SHA-256-verify pre-built open-source binaries (AL Browser, OpenSSL 1.0.2u, PlayBook Android 4.3 shims/launcher, and BB10 `libtls12_unlock.so`) from [GitHub Releases](https://github.com/veerman/blackberry-afterlife/releases). You will not need Podman, Linux cross-compilers, the 2012 BlackBerry Native SDK, or the multi-hour WPE WebKit build. You still bring your own BlackBerry OS autoloader/firmware locally, then run the setup script. Building from source remains optional and fully documented.
+
 ---
 
 ## Why root is required (security on end-of-life hardware)
@@ -46,7 +49,7 @@ We do not host or link directly to third-party APK binaries. Obtain open-source 
 | App | Project / License | Tested Version & Build Date | Why It Matters | Verified APK SHA-256 |
 | --- | --- | --- | --- | --- |
 | **F-Droid** | [F-Droid](https://f-droid.org/en/docs/Running_on_old_Android_versions/) (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Most important app to install: last F-Droid store for Android 4.0-5.0 (API 14-21), paired with our static Android 4.3-only catalog so you can browse and install other apps directly on-device | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
-| **AL Browser** | Afterlife (MIT / LGPL-2.1) | Built from [common/al-browser/](common/al-browser/) | Minimal native QNX browser (WPE WebKit 2.36.8 + OpenSSL 3.5.0, TLS 1.3 + ML-KEM), Mobile/Desktop toggle, and instant page halt/memory cleanup for modern HTTPS browsing | *(built locally from source)* |
+| **AL Browser** | Afterlife (MIT / LGPL-2.1) | Pre-built in [GitHub Releases](https://github.com/veerman/blackberry-afterlife/releases) (or [common/al-browser/](common/al-browser/)) | Minimal native QNX browser (WPE WebKit 2.36.8 + OpenSSL 3.5.0, TLS 1.3 + ML-KEM), Mobile/Desktop toggle, and instant page halt/memory cleanup for modern HTTPS browsing | *(open-source; `SHA256SUMS` in Releases)* |
 
 ### Optional example apps (tested for personal use cases, not required)
 | App | Project / License | Tested Version & Build Date | Example Use Case | Verified APK SHA-256 |
@@ -67,7 +70,7 @@ We do not host or link directly to third-party APK binaries. Obtain open-source 
 common/      Shared across BB10 phones and PlayBook:
              - al-browser/     Shared AL Browser source, icon generator, build.sh & deploy.sh
              - fdroid-catalog/ Local web catalog to browse, filter, and save Android 4.3 F-Droid APKs into apks/
-             - scripts/        Shared bb10mt_pw_guard.py, sync-time.sh, sync_cacerts.py, build_fdroid_static_db.py, sync-fdroid-db.sh, seed_fdroid_defaults.py
+             - scripts/        Shared fetch-prebuilt.sh, package-release.sh, bb10mt_pw_guard.py, sync-time.sh, sync_cacerts.py, build_fdroid_static_db.py, sync-fdroid-db.sh, seed_fdroid_defaults.py
              - al_inspect.py, 51-blackberry.rules, root-methods.md
 
 leap/        BlackBerry 10 revival guide & scripts (tested on Leap STR100-2):
@@ -99,8 +102,8 @@ To avoid repeating solved debugging work or known dead ends, read the consolidat
 > **Linux x86_64 is the main tested host OS.** Apple Silicon macOS has one PlayBook flash and setup behind it (see below); the rest of these notes are untested pointers for anyone (or an AI coding agent) adapting this repo on macOS or Windows.
 
 The project splits into two halves with different host requirements:
-- **Flashing & SSH deploy** (`bb10mt`, Python 3, `ssh`/`scp`, Bash 3.2-compatible scripts): portable to macOS with minor prerequisites, or to Windows via WSL2.
-- **Cross-compiling C/C++ binaries** (`libtls12_unlock.so`, PlayBook Android 4.3 shims/OMX codecs, OpenSSL 1.0.2u, AL Browser / WPE WebKit): requires **Linux x86_64**, because Psyden's GCC 9.3.0 QNX toolchain (`qnx650/x86_64-linux`) is Linux x86_64 only and BlackBerry's 2012 Native SDK 2.1.0 is 32-bit Intel on macOS. Run build scripts inside a Linux `x86_64` container (Docker/OrbStack/Colima with `--platform linux/amd64` on macOS, or WSL2 on Windows), then flash/deploy the resulting `out/` artifacts from the host.
+- **Flashing & SSH deploy** (`bb10mt`, Python 3, `ssh`/`scp`, Bash 3.2-compatible scripts): portable to macOS with minor prerequisites, or to Windows via WSL2. Run `common/scripts/fetch-prebuilt.sh` first to pull pre-built open-source binaries from [GitHub Releases](https://github.com/veerman/blackberry-afterlife/releases) and skip cross-compiling completely.
+- **Cross-compiling C/C++ binaries from source (optional)** (`libtls12_unlock.so`, PlayBook Android 4.3 shims/OMX codecs, OpenSSL 1.0.2u, AL Browser / WPE WebKit): only needed if you want to build from source instead of using `fetch-prebuilt.sh`. Requires **Linux x86_64** (or a `linux/amd64` container via Podman/Docker/OrbStack/Colima on macOS, or WSL2 on Windows), because Psyden's GCC 9.3.0 QNX toolchain (`qnx650/x86_64-linux`) is Linux x86_64 only and BlackBerry's 2012 Native SDK 2.1.0 is 32-bit Intel on macOS.
 
 ### macOS
 - **Apple Silicon, PlayBook:** flashed, rooted, and set up with OpenSSL 1.0.2u + Android 4.3 from an M3 Mac in Dec 2026 (`check-health.sh` passed with 0 warnings; AL Browser not attempted). Walkthrough, a native `bb10mt` build script, a FUSE-free `sys.android` extractor and Podman build scripts: [playbook/notes/rooting-playbook-from-macos.md](playbook/notes/rooting-playbook-from-macos.md). BB10 phones from macOS remain untested.

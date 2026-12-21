@@ -85,7 +85,7 @@ We do not host or link directly to third-party APK binaries. Obtain open-source 
 | App | Project / License | Version & Build Date | Role | Verified APK SHA-256 |
 | --- | --- | --- | --- | --- |
 | **F-Droid** *(core)* | [F-Droid](https://f-droid.org/en/docs/Running_on_old_Android_versions/) (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid client for Android 4.0-5.0 (API 14-21); on-device open-source app store for installing any compatible Android 4.3 apps | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
-| **AL Browser** *(core)* | Afterlife (MIT / LGPL-2.1) | Native QNX ([../common/al-browser/](../common/al-browser/)) | Minimal modern WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), GPU composited, tuned for 1 GB RAM | *(built from source)* |
+| **AL Browser** *(core)* | Afterlife (MIT / LGPL-2.1) | Native QNX ([../common/al-browser/](../common/al-browser/)) | Minimal modern WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), GPU composited, tuned for 1 GB RAM | *(pre-built via `fetch-prebuilt.sh` or built from source)* |
 | **VLC for Android** *(optional example)* | [VideoLAN](https://code.videolan.org/videolan/vlc-android) (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; drives all 5 OMAP4430 Ducati hardware video codecs | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
 | **Chroma Doze** *(optional example)* | [ChromaDoze](https://github.com/pmarks-net/chromadoze) (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Bedside white-noise generator over PlayBook's stereo speakers with low RAM use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
 | **KOReader** *(optional example)* | [KOReader](https://github.com/koreader/koreader) (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) targeting Android 4.3 | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
@@ -107,8 +107,15 @@ It is still a 2011 tablet with 1 GB of RAM, so it will not replace a modern iPad
 ## Quick Start
 
 ### 1. First-time flash, harden, and full restore (tested on Linux)
-Everything is built from public downloads (see [Reproducing from scratch](#reproducing-from-scratch) below). Once the prerequisites are in place (`playbook/scripts/flash-playbook.sh --check`):
+Once your BlackBerry firmware prerequisites are in place (`playbook/scripts/flash-playbook.sh --check`; see [Reproducing from scratch](#reproducing-from-scratch) below):
 
+0. **Download pre-built open-source binaries (recommended, skips all cross-compiling):**
+   ```sh
+   common/scripts/fetch-prebuilt.sh          # AL Browser + OpenSSL 1.0.2u + Android 4.3 shims/PBLauncher (~29 MB)
+   # or, if you do not want AL Browser:
+   common/scripts/fetch-prebuilt.sh --core-only
+   ```
+   *(Skip this step only if you prefer to install the Linux cross-compilers and build everything from source.)*
 1. **Host SSH setup (first time only):** Generate a 4096-bit RSA key with public exponent 3 (`ssh-keygen -t rsa -b 4096 -e 3` is not a `ssh-keygen` flag; use `openssl genrsa -3 4096 > ~/.ssh/playbook && chmod 600 ~/.ssh/playbook && ssh-keygen -y -f ~/.ssh/playbook > ~/.ssh/playbook.pub`) and add a `playbook` entry to `~/.ssh/config` with PlayBook's legacy OpenSSH algorithms (`HostKeyAlgorithms +ssh-rsa`, `PubkeyAcceptedAlgorithms +ssh-rsa`, `KexAlgorithms +diffie-hellman-group14-sha1`, `Ciphers +aes128-ctr`, `MACs +hmac-sha1`, `User root`, `HostName 169.254.0.1`, `IdentityFile ~/.ssh/playbook`). See [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) for the full block.
 2. **Flash Psyden's `ROOT V1.4` image** (if the PlayBook is already powered on and connected over USB, `bb10mt` reboots it into BootROM automatically; only unplug, power off, and replug if it stays at `Connecting to BootROM...`; `"Signature send error"` is harmless on PlayBook):
    ```sh
@@ -143,7 +150,7 @@ Full step-by-step flashing and initial rooting background is in [notes/rooting-p
 
 ### Approximate timing (measured on hardware)
 
-**Start-to-finish total:** **~18-20 minutes** for a full flash and restore once prerequisites are built (`7m 03s` flash + `~1-2 min` boot/Dev Mode + `10m 15s` one-command restore with all 8 APKs). Plan **~45-90 minutes** the very first time from scratch if you are also downloading firmware/SDKs and compiling OpenSSL + WPE WebKit (AL Browser) from source.
+**Start-to-finish total:** **~18-20 minutes** for a full flash and restore when using `common/scripts/fetch-prebuilt.sh` or cached builds (`7m 03s` flash + `~1-2 min` boot/Dev Mode + `10m 15s` one-command restore with all 8 APKs). Plan **~45-90 minutes** if you choose to download the SDKs and compile OpenSSL + WPE WebKit (AL Browser) from source yourself.
 
 | Stage | Approx. Time | Notes |
 | --- | ---: | --- |
@@ -216,17 +223,26 @@ Drop any Android 4.3 `.apk` files you want on both PlayBook and Leap into git-ig
 
 ## Reproducing from scratch
 
-Download these public prerequisites into the git-ignored paths below:
+### Required files (bring your own BlackBerry firmware & tools)
+Download these public prerequisites into the git-ignored paths below (not hosted in this repo):
 
 | Prerequisite | Place in | Source | Verification |
 | --- | --- | --- | --- |
-| Official `PlayBook_2.1.0.1917_R1315.signed` | `playbook/firmware/official/` | [Internet Archive (`playbook-root-downgrade-1.0`)](https://archive.org/details/playbook-root-downgrade-1.0) | MD5 `794ec09697a45379711cd82e01682a0c` |
 | Root image `PlayBook_2.1.0.1917_ROOT_V1.4.EXE` | `playbook/firmware/` | [Psyden57](https://github.com/Psyden57) via [Internet Archive (`PlayBook-ROOT-patch`)](https://archive.org/details/PlayBook-ROOT-patch) | MD5 `1897c3fa211bcef627c5afe65b72303a` |
 | `PlayBook-root-setup-V3.py`, `BerryShell-V2.py`, `QCL.py` | `playbook/third-party/psyden/` | [Internet Archive (`PlayBook-ROOT-patch`)](https://archive.org/details/PlayBook-ROOT-patch) | Loaded by helper scripts |
 | [`bb10mt`](https://github.com/bb10root/bb10mt) + `loaders.dat` | `leap/v4root/` | [`autoroot_v4.zip`](https://bb10.root.sx/blog/autoroot-back-to-the-roots) (`bb10mt` v0.6) | PlayBook ID already mapped |
+| BB10 10.3.3 `sys.android` package *(only needed for Android 4.3)* | `playbook/analysis/bb10rt/bb10-apps/` | Extracted from your own BB10 10.3.3 firmware (see [../leap/README.md](../leap/README.md); without FUSE on macOS: [notes/rooting-playbook-from-macos.md](notes/rooting-playbook-from-macos.md#3-extract-bb10s-sysandroid-without-fuse)) | Required to deploy Android 4.3 |
+| Official `PlayBook_2.1.0.1917_R1315.signed` *(optional recovery backup)* | `playbook/firmware/official/` | [Internet Archive (`playbook-root-downgrade-1.0`)](https://archive.org/details/playbook-root-downgrade-1.0) | MD5 `794ec09697a45379711cd82e01682a0c` |
+
+Then run `common/scripts/fetch-prebuilt.sh` to download our pre-built open-source binaries (AL Browser, OpenSSL 1.0.2u, Android 4.3 shims/helpers/`PBLauncher.apk`) and skip all SDKs below.
+
+### Optional: SDKs for building from source
+Only needed if you want to compile binaries yourself instead of running `common/scripts/fetch-prebuilt.sh`:
+
+| Prerequisite | Place in | Source | Verification |
+| --- | --- | --- | --- |
 | BlackBerry Native SDK 2.1.0 for Linux | `playbook/sdk/bbndk-2.1.0/` | [Internet Archive (`native-sdk-for-blackberry-tablet`)](https://archive.org/details/native-sdk-for-blackberry-tablet) | MD5 `933c13c934c6312a6ff45b09b790b870` |
 | [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | Toolchain `fe7c6fc8...dfabf`, libs `8e6f5c9d...ecf0` |
-| BB10 10.3.3 `sys.android` package | `playbook/analysis/bb10rt/bb10-apps/` | Extracted from your own BB10 10.3.3 firmware (see [../leap/README.md](../leap/README.md); without FUSE on macOS: [notes/rooting-playbook-from-macos.md](notes/rooting-playbook-from-macos.md#3-extract-bb10s-sysandroid-without-fuse)) | Required to deploy Android 4.3 |
 | Android SDK Build-Tools `23.0.3` (`dx`, `aapt`, `zipalign`) + JDK | `playbook/sdk/android-sdk/build-tools/23.0.3/` | Android SDK (`sdkmanager "build-tools;23.0.3"`) | Only needed to rebuild `PBLauncher.apk` |
 
 Build guides for each component:

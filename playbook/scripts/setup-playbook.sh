@@ -420,13 +420,13 @@ PY
 
 echo "=== 5. Staging OpenSSL 1.0.2u + Mozilla 2026 CAs for stock Browser ==="
 if [ ! -f "$PB_ROOT/openssl/out/libssl.so.2" ] || [ ! -f "$PB_ROOT/openssl/out/libcrypto.so.2" ]; then
-    if [ -x "$PB_ROOT/openssl/build.sh" ]; then
+    if [ -f "$PB_ROOT/sdk/bbndk-env.sh" ] && [ -x "$PB_ROOT/openssl/build.sh" ]; then
         echo "OpenSSL 1.0.2u libraries not built yet; running playbook/openssl/build.sh..."
         "$PB_ROOT/openssl/build.sh"
     fi
 fi
 if [ ! -f "$PB_ROOT/openssl/out/libssl.so.2" ] || [ ! -f "$PB_ROOT/openssl/out/libcrypto.so.2" ]; then
-    echo "WARNING: playbook/openssl/out/lib{ssl,crypto}.so.2 not available; skipping /var/tls102."
+    echo "WARNING: playbook/openssl/out/lib{ssl,crypto}.so.2 not available; skipping /var/tls102 (run common/scripts/fetch-prebuilt.sh to download pre-built binaries)."
 else
     if [ ! -d "$PB_ROOT/android-runtime/out/cacerts" ]; then
         python3 "$PB_ROOT/android-runtime/sync_cacerts.py"

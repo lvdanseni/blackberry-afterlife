@@ -53,6 +53,7 @@ common/fdroid-catalog/data/
 # Scratch notes / unedited raw drafts / tidy review staging
 raw/
 _review_then_delete/
+release-staging/
 
 __pycache__/
 *.core

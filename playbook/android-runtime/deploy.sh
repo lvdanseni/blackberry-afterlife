@@ -78,6 +78,9 @@ SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o Serve
 [ -n "${BB10_SSH_CONTROL_PATH:-}" ] && SSH_OPTS+=(-o "ControlPath=${BB10_SSH_CONTROL_PATH}")
 
 echo "=== 1. Ensuring all shims, patched syslibs, BAR, PBLauncher, keymaps, and CAs are built ==="
+if [ ! -f "$OUT/shims/libbb10_compat.so.1" ] || [ ! -f "$OUT/bin/android43_ctl" ] || [ ! -f "$OUT/android43-host.bar" ] || [ ! -f "$OUT/PBLauncher.apk" ]; then
+    echo "Tip: run common/scripts/fetch-prebuilt.sh to download pre-built binaries and skip cross-compiling."
+fi
 [ -f "$OUT/shims/libbb10_compat.so.1" ] && [ -f "$OUT/bin/android43_ctl" ] || python3 "$SCRIPT_DIR/build_shims.py"
 [ -f "$OUT/patched_syslib/libdvm.so" ] || python3 "$SCRIPT_DIR/patch_rel32.py"
 [ -f "$OUT/android43-host.bar" ] || python3 "$SCRIPT_DIR/package_bar.py"

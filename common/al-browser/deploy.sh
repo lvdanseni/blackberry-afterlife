@@ -15,8 +15,18 @@ SDK_GCC_LIB="$PB_ROOT/sdk/psyden-gcc9/playbook-gcc9/qnx650/arm-blackberry-qnx8ea
 OUT="$SCRIPT_DIR/build"
 
 if [ ! -f "$OUT/bin/al-browser" ] || [ ! -f "$OUT/al-browser-bb10.bar" ]; then
+    if [ ! -d "$DIST/lib" ]; then
+        echo "ERROR: AL Browser binaries not found ($OUT/bin/al-browser, $DIST/lib)." >&2
+        echo "Run common/scripts/fetch-prebuilt.sh to download pre-built binaries, or build WPE WebKit from source (see playbook/WPE-WEBKIT-BUILD-GUIDE.md)." >&2
+        exit 1
+    fi
     echo "Build outputs missing; running common/al-browser/build.sh..."
     "$SCRIPT_DIR/build.sh"
+fi
+if [ ! -f "$DIST/bin/WPEWebProcess" ]; then
+    echo "ERROR: WPE WebKit runtime missing at $DIST/bin/WPEWebProcess." >&2
+    echo "Run common/scripts/fetch-prebuilt.sh to download pre-built AL Browser binaries." >&2
+    exit 1
 fi
 
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
@@ -51,7 +61,9 @@ if [ "$PLATFORM" = "bb10" ]; then
                 cp -a "$f" "$STAGE/lib/$base"
                 ;;
             *)
-                if [ -f "$SYS/lib/$base" ] && [ ! -L "$SYS/lib/$base" ]; then
+                if [ -f "$DIST/lib-bb10/$base" ]; then
+                    cp "$DIST/lib-bb10/$base" "$STAGE/lib/$base"
+                elif [ -f "$SYS/lib/$base" ] && [ ! -L "$SYS/lib/$base" ]; then
                     cp "$SYS/lib/$base" "$STAGE/lib/$base"
                 elif [ -e "$SYS/lib/$base" ]; then
                     cp -L "$SYS/lib/$base" "$STAGE/lib/$base"
@@ -61,7 +73,9 @@ if [ "$PLATFORM" = "bb10" ]; then
                 ;;
         esac
     done
-    if [ -f "$SDK_GCC_LIB/libgcc_s.so.1" ]; then
+    if [ -f "$DIST/lib-bb10/libgcc_s.so.1" ]; then
+        cp "$DIST/lib-bb10/libgcc_s.so.1" "$STAGE/lib/libgcc_s.so.1"
+    elif [ -f "$SDK_GCC_LIB/libgcc_s.so.1" ]; then
         cp -L "$SDK_GCC_LIB/libgcc_s.so.1" "$STAGE/lib/libgcc_s.so.1"
     else
         cp -L "$DIST/lib/libgcc_s.so.1" "$STAGE/lib/libgcc_s.so.1"

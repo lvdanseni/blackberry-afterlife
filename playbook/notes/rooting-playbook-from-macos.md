@@ -91,6 +91,8 @@ chmod -R u+w,a+r playbook/analysis/bb10rt/bb10-apps/sys.android.gYABgKAOw1czN6ne
 
 ## 4. Build the cross-compiled parts in Podman
 
+> **Shortcut (recommended):** You can skip Podman and this entire section by running `common/scripts/fetch-prebuilt.sh` to download pre-built open-source binaries (including OpenSSL 1.0.2u, Android 4.3 shims/PBLauncher, and AL Browser) from [GitHub Releases](https://github.com/veerman/blackberry-afterlife/releases). Only follow the Podman steps below if you want to cross-compile from source on your Mac.
+
 Psyden's GCC 9.3 toolchain is Linux x86_64 only, and the BlackBerry Native SDK 2.1.0 installer is Linux i386. Both run inside a `linux/amd64` Debian container:
 
 ```sh

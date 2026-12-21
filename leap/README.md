@@ -157,14 +157,15 @@ Download these public prerequisites into git-ignored folders:
 | --- | --- | --- | --- |
 | Stock autoloader `Z30_10.3.3.3216_STA100.exe` (3.07 GB, shared by Z30, Classic, and Leap; use your model's 10.3.3 autoloader for Z10/Q10/Passport) | `leap/firmware/` | [Internet Archive (`z30-10333216-sta100`)](https://archive.org/details/z30-10333216-sta100) | MD5 `497e5a918a214c09f944fb921d3c8c19` |
 | AutoRoot v4.5 toolkit (`autoroot_v4.zip` + `v4.5.zip` overlay) | `leap/v4root/` | [bb10.root.sx](https://bb10.root.sx/blog/autoroot-back-to-the-roots) | Includes [`bb10mt`](https://github.com/bb10root/bb10mt) v0.6 (`batch` mode), `libscs.so.1`, `libslog2.so.1`, and `/var/rootdata/installer` |
-| [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain (only needed to rebuild `tls12_unlock.so` or AL Browser) | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | See [../playbook/README.md](../playbook/README.md) |
+| [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain *(optional: only needed to build `tls12_unlock.so` or AL Browser from source instead of running `common/scripts/fetch-prebuilt.sh`)* | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | See [../playbook/README.md](../playbook/README.md) |
 
 High-level Linux flash & root steps (full walkthrough in [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md)):
 
-1. **Host setup:** Install `fuse2` and `libusb`, copy [../common/51-blackberry.rules](../common/51-blackberry.rules) to `/etc/udev/rules.d/`, and add a `bb10` host block to `~/.ssh/config` (`HostName 169.254.0.1`, `User root`, `IdentityFile ~/.ssh/bb10_leap`, `Ciphers aes128-ctr`, `HostKeyAlgorithms +ssh-rsa`, `PubkeyAcceptedAlgorithms +ssh-rsa`; see [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md)).
-2. **Preflight check:** Run `leap/scripts/flash-bb10.sh --check` (verifies `bb10mt`, `libfuse.so.2`, Leap ID `06002e0a=LDR_29` in `bb10mt.ini`, and `patch.txt`).
-3. **Flash stock + AutoRoot v4.5:** Run `leap/scripts/flash-bb10.sh --all --pubkey ~/.ssh/bb10_leap.pub` (or `--stock` and `--root` separately). It splits the autoloader, generates a unique PEM RSA host key, bakes `/var/addons/afterlife` + USB-only SSH + default Do Not Disturb + Mozilla 2026 CAs + TLS 1.2 shim into the `.0.unsigned` AutoRoot image, and flashes hands-free over USB with automatic BootROM retries and wrong-password abort protection.
-4. **Run Quick Start above (`leap/scripts/setup-bb10.sh`).**
+1. **Pre-built open-source binaries (recommended, skips cross-compiling):** Run `common/scripts/fetch-prebuilt.sh` to download `libtls12_unlock.so` and AL Browser from [GitHub Releases](https://github.com/veerman/blackberry-afterlife/releases) (or pass `--core-only` if you do not want AL Browser).
+2. **Host setup:** Install `fuse2` and `libusb`, copy [../common/51-blackberry.rules](../common/51-blackberry.rules) to `/etc/udev/rules.d/`, and add a `bb10` host block to `~/.ssh/config` (`HostName 169.254.0.1`, `User root`, `IdentityFile ~/.ssh/bb10_leap`, `Ciphers aes128-ctr`, `HostKeyAlgorithms +ssh-rsa`, `PubkeyAcceptedAlgorithms +ssh-rsa`; see [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md)).
+3. **Preflight check:** Run `leap/scripts/flash-bb10.sh --check` (verifies `bb10mt`, `libfuse.so.2`, Leap ID `06002e0a=LDR_29` in `bb10mt.ini`, and `patch.txt`).
+4. **Flash stock + AutoRoot v4.5:** Run `leap/scripts/flash-bb10.sh --all --pubkey ~/.ssh/bb10_leap.pub` (or `--stock` and `--root` separately). It splits the autoloader, generates a unique PEM RSA host key, bakes `/var/addons/afterlife` + USB-only SSH + default Do Not Disturb + Mozilla 2026 CAs + TLS 1.2 shim into the `.0.unsigned` AutoRoot image, and flashes hands-free over USB with automatic BootROM retries and wrong-password abort protection.
+5. **Run Quick Start above (`leap/scripts/setup-bb10.sh`).**
 
 ---
 
