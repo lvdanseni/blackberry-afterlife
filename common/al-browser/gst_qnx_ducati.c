@@ -447,13 +447,15 @@ static inline void duc_neon_store_bgra8(uint8x8_t y,
     vst4_u8(dst, bgra);
 }
 
-static void duc_tiler_nv12_to_bgra(const uint8_t *srcY, const uint8_t *srcUV,
-                                   int ox, int oy, int outW, int outH, int half,
-                                   uint8_t *dst, int dstRowBytes)
+static void duc_tiler_nv12_to_bgra_slice(const uint8_t *srcY, const uint8_t *srcUV,
+                                         int ox, int oy, int outW, int outH, int half,
+                                         uint8_t *dst, int dstRowBytes,
+                                         int r0, int r1)
 {
     const uint8x8_t alpha = vdup_n_u8(255);
-    int r = 0;
-    for (; r + 1 < outH; r += 2) {
+    if (r1 > outH) r1 = outH;
+    int r = r0;
+    for (; r + 1 < r1; r += 2) {
         int sy0 = half ? (oy + r * 2) : (oy + r);
         int sy1 = half ? (oy + (r + 1) * 2) : (oy + r + 1);
         int suv = half ? ((oy / 2) + r) : ((oy / 2) + (r / 2));
@@ -648,7 +650,119 @@ typedef struct {
     uint8_t   sps_pps_annexb[2048];
     uint32_t  sps_pps_len;
     int       sent_sps_pps;
+
+    /* Persistent 2nd-core worker thread for dual-core NEON NV12->BGRx */
+    pthread_t       neon_thread;
+    pthread_mutex_t neon_lock;
+    pthread_cond_t  neon_cond;
+    int             neon_started;
+    int             neon_stop;
+    int             neon_ready;
+    int             neon_done;
+    const uint8_t  *neon_srcY;
+    const uint8_t  *neon_srcUV;
+    uint8_t        *neon_dst;
+    int             neon_ox, neon_oy, neon_outW, neon_outH, neon_half, neon_stride;
+    int             neon_r0, neon_r1;
 } GstQnxDucatiH264Dec;
+
+static void *duc_neon_worker_main(void *arg)
+{
+    GstQnxDucatiH264Dec *self = (GstQnxDucatiH264Dec *)arg;
+    pthread_mutex_lock(&self->neon_lock);
+    while (!self->neon_stop) {
+        while (!self->neon_ready && !self->neon_stop)
+            pthread_cond_wait(&self->neon_cond, &self->neon_lock);
+        if (self->neon_stop)
+            break;
+        const uint8_t *sy  = self->neon_srcY;
+        const uint8_t *suv = self->neon_srcUV;
+        uint8_t *dst       = self->neon_dst;
+        int ox = self->neon_ox, oy = self->neon_oy;
+        int ow = self->neon_outW, oh = self->neon_outH;
+        int half = self->neon_half, st = self->neon_stride;
+        int r0 = self->neon_r0, r1 = self->neon_r1;
+        self->neon_ready = 0;
+        pthread_mutex_unlock(&self->neon_lock);
+
+        duc_tiler_nv12_to_bgra_slice(sy, suv, ox, oy, ow, oh, half, dst, st, r0, r1);
+
+        pthread_mutex_lock(&self->neon_lock);
+        self->neon_done = 1;
+        pthread_cond_signal(&self->neon_cond);
+    }
+    pthread_mutex_unlock(&self->neon_lock);
+    return NULL;
+}
+
+static void duc_neon_ensure_worker(GstQnxDucatiH264Dec *self)
+{
+    if (self->neon_started)
+        return;
+    pthread_mutex_init(&self->neon_lock, NULL);
+    pthread_cond_init(&self->neon_cond, NULL);
+    self->neon_stop = 0;
+    self->neon_ready = 0;
+    self->neon_done = 0;
+    if (pthread_create(&self->neon_thread, NULL, duc_neon_worker_main, self) == 0) {
+        self->neon_started = 1;
+    } else {
+        pthread_cond_destroy(&self->neon_cond);
+        pthread_mutex_destroy(&self->neon_lock);
+    }
+}
+
+static void duc_neon_stop_worker(GstQnxDucatiH264Dec *self)
+{
+    if (!self->neon_started)
+        return;
+    pthread_mutex_lock(&self->neon_lock);
+    self->neon_stop = 1;
+    pthread_cond_broadcast(&self->neon_cond);
+    pthread_mutex_unlock(&self->neon_lock);
+    pthread_join(self->neon_thread, NULL);
+    pthread_cond_destroy(&self->neon_cond);
+    pthread_mutex_destroy(&self->neon_lock);
+    self->neon_started = 0;
+    self->neon_stop = 0;
+}
+
+static void duc_tiler_nv12_to_bgra_parallel(GstQnxDucatiH264Dec *self,
+                                            const uint8_t *srcY, const uint8_t *srcUV,
+                                            int ox, int oy, int outW, int outH, int half,
+                                            uint8_t *dst, int dstRowBytes)
+{
+    int mid = (outH / 2) & ~1;
+    if (mid >= 16 && (outH - mid) >= 16)
+        duc_neon_ensure_worker(self);
+    if (self->neon_started && mid >= 16 && (outH - mid) >= 16) {
+        pthread_mutex_lock(&self->neon_lock);
+        self->neon_srcY   = srcY;
+        self->neon_srcUV  = srcUV;
+        self->neon_dst    = dst;
+        self->neon_ox     = ox;
+        self->neon_oy     = oy;
+        self->neon_outW   = outW;
+        self->neon_outH   = outH;
+        self->neon_half   = half;
+        self->neon_stride = dstRowBytes;
+        self->neon_r0     = mid;
+        self->neon_r1     = outH;
+        self->neon_done   = 0;
+        self->neon_ready  = 1;
+        pthread_cond_signal(&self->neon_cond);
+        pthread_mutex_unlock(&self->neon_lock);
+
+        duc_tiler_nv12_to_bgra_slice(srcY, srcUV, ox, oy, outW, outH, half, dst, dstRowBytes, 0, mid);
+
+        pthread_mutex_lock(&self->neon_lock);
+        while (!self->neon_done && !self->neon_stop)
+            pthread_cond_wait(&self->neon_cond, &self->neon_lock);
+        pthread_mutex_unlock(&self->neon_lock);
+    } else {
+        duc_tiler_nv12_to_bgra_slice(srcY, srcUV, ox, oy, outW, outH, half, dst, dstRowBytes, 0, outH);
+    }
+}
 
 typedef struct {
     GstVideoDecoderClass parent_class;
@@ -1003,11 +1117,11 @@ static GstFlowReturn duc_emit_outputs(GstVideoDecoder *decoder, GstQnxDucatiH264
         if (!out_frame)
             continue;
 
-        /* Graceful QoS catch-up: if this output frame is already past its
-         * deadline, skip output allocation and NEON NV12->BGRx copy while
-         * keeping Ducati's DPB intact (no reference corruption). Cap
-         * consecutive drops at 8 so the display always stays alive. */
-        if (self->frames_decoded > 0 && self->consec_drops < 8) {
+        /* Graceful QoS catch-up: if this output frame is already past GStreamer's
+         * earliest_time deadline, skip output buffer allocation and NEON conversion
+         * while keeping Ducati's DPB intact (GstVideoDecoder::clip_and_push_buf
+         * would drop it immediately anyway). */
+        if (self->frames_decoded > 0) {
             GstClockTimeDiff deadline = gst_video_decoder_get_max_decode_time(decoder, out_frame);
             if (deadline < 0) {
                 self->frames_dropped++;
@@ -1031,7 +1145,8 @@ static GstFlowReturn duc_emit_outputs(GstVideoDecoder *decoder, GstQnxDucatiH264
         clock_gettime(CLOCK_MONOTONIC, &nc0);
         if (gst_video_frame_map(&vf, &self->output_state->info, out_frame->output_buffer, GST_MAP_WRITE)) {
             if (self->out_fmt == GST_VIDEO_FORMAT_BGRx || self->out_fmt == GST_VIDEO_FORMAT_BGRA) {
-                duc_tiler_nv12_to_bgra(
+                duc_tiler_nv12_to_bgra_parallel(
+                    self,
                     self->tiler_y_virt[s], self->tiler_uv_virt[s],
                     ox, oy, self->out_w, self->out_h, self->half_scale,
                     GST_VIDEO_FRAME_PLANE_DATA(&vf, 0),
@@ -1304,6 +1419,7 @@ static gboolean duc_flush(GstVideoDecoder *decoder)
 static gboolean duc_stop(GstVideoDecoder *decoder)
 {
     GstQnxDucatiH264Dec *self = (GstQnxDucatiH264Dec *)decoder;
+    duc_neon_stop_worker(self);
     duc_teardown(self);
     if (self->input_state) {
         gst_video_codec_state_unref(self->input_state);

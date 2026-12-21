@@ -67,6 +67,13 @@ struct al_app {
     GMainLoop *loop;
     screen_context_t screen_ctx;
     screen_window_t win;
+    screen_window_t fs_btn_win;
+    int fs_btn_x;
+    int fs_btn_y;
+    int fs_btn_w;
+    int fs_btn_h;
+    bool fs_btn_visible;
+    guint fs_btn_timer_id;
     char group_name[64];
     char profile_dir[256];
 

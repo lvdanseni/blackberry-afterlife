@@ -190,6 +190,151 @@ static gboolean finish_exit_fs_cb(gpointer user_data)
     return G_SOURCE_REMOVE;
 }
 
+static void set_fs_btn_visible(struct al_app *app, bool visible)
+{
+    if (!app || !app->fs_btn_win)
+        return;
+    if (app->fs_btn_visible == visible)
+        return;
+    app->fs_btn_visible = visible;
+    int vis = visible ? 1 : 0;
+    screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_VISIBLE, &vis);
+    screen_flush_context(app->screen_ctx, 0);
+}
+
+static gboolean hide_fs_btn_cb(gpointer user_data)
+{
+    struct al_app *app = (struct al_app *)user_data;
+    if (app) {
+        app->fs_btn_timer_id = 0;
+        set_fs_btn_visible(app, false);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static void show_fs_btn_briefly(struct al_app *app)
+{
+    if (!app || !app->in_fullscreen || !app->fs_btn_win)
+        return;
+    if (app->fs_btn_timer_id) {
+        g_source_remove(app->fs_btn_timer_id);
+        app->fs_btn_timer_id = 0;
+    }
+    set_fs_btn_visible(app, true);
+    app->fs_btn_timer_id = g_timeout_add(4000, hide_fs_btn_cb, app);
+}
+
+static void init_fs_exit_overlay(struct al_app *app)
+{
+    if (!app || !app->screen_ctx || app->fs_btn_win)
+        return;
+
+    double s = app->ui_scale;
+    int bw = (int)(94.0 * s + 0.5);
+    int bh = (int)(36.0 * s + 0.5);
+    int margin = (int)(14.0 * s + 0.5);
+    app->fs_btn_w = bw;
+    app->fs_btn_h = bh;
+    app->fs_btn_x = app->screen_w - bw - margin;
+    app->fs_btn_y = margin;
+
+    if (screen_create_window_type(&app->fs_btn_win, app->screen_ctx, SCREEN_CHILD_WINDOW) != 0) {
+        app->fs_btn_win = NULL;
+        return;
+    }
+    screen_join_window_group(app->fs_btn_win, app->group_name);
+
+    int usage = SCREEN_USAGE_WRITE | SCREEN_USAGE_NATIVE;
+    int format = SCREEN_FORMAT_RGBA8888;
+    int transp = SCREEN_TRANSPARENCY_SOURCE_OVER;
+    int zorder = 10;
+    int sens = SCREEN_SENSITIVITY_NEVER;
+    int vis = 0;
+    int pos[2] = { app->fs_btn_x, app->fs_btn_y };
+    int size[2] = { bw, bh };
+
+    screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_USAGE, &usage);
+    screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_FORMAT, &format);
+    screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_TRANSPARENCY, &transp);
+    screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_ZORDER, &zorder);
+    screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_SENSITIVITY, &sens);
+    screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_VISIBLE, &vis);
+    screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_POSITION, pos);
+    screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_SIZE, size);
+    screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_BUFFER_SIZE, size);
+    if (screen_create_window_buffers(app->fs_btn_win, 1) != 0) {
+        screen_destroy_window(app->fs_btn_win);
+        app->fs_btn_win = NULL;
+        return;
+    }
+
+    screen_buffer_t buf = NULL;
+    void *ptr = NULL;
+    int stride = 0;
+    if (screen_get_window_property_pv(app->fs_btn_win, SCREEN_PROPERTY_RENDER_BUFFERS, (void **)&buf) == 0 && buf) {
+        screen_get_buffer_property_pv(buf, SCREEN_PROPERTY_POINTER, &ptr);
+        screen_get_buffer_property_iv(buf, SCREEN_PROPERTY_STRIDE, &stride);
+    }
+    if (ptr && stride > 0) {
+        cairo_surface_t *surf = cairo_image_surface_create_for_data(
+            (unsigned char *)ptr, CAIRO_FORMAT_ARGB32, bw, bh, stride);
+        cairo_t *cr = cairo_create(surf);
+
+        /* Clear fully transparent */
+        cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+        cairo_set_source_rgba(cr, 0.0, 0.0, 0.0, 0.0);
+        cairo_paint(cr);
+        cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
+
+        /* Rounded dark translucent pill */
+        double r = bh * 0.48;
+        double pad = 1.0;
+        double x0 = pad, y0 = pad, x1 = bw - pad, y1 = bh - pad;
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, x1 - r, y0 + r, r, -M_PI * 0.5, 0.0);
+        cairo_arc(cr, x1 - r, y1 - r, r, 0.0, M_PI * 0.5);
+        cairo_arc(cr, x0 + r, y1 - r, r, M_PI * 0.5, M_PI);
+        cairo_arc(cr, x0 + r, y0 + r, r, M_PI, M_PI * 1.5);
+        cairo_close_path(cr);
+        cairo_set_source_rgba(cr, 0.06, 0.09, 0.15, 0.84);
+        cairo_fill_preserve(cr);
+        cairo_set_source_rgba(cr, 1.0, 1.0, 1.0, 0.36);
+        cairo_set_line_width(cr, 1.5 * s);
+        cairo_stroke(cr);
+
+        /* Centered crisp X icon + "Exit" label */
+        cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
+        cairo_set_font_size(cr, 15.0 * s);
+        cairo_text_extents_t ext;
+        cairo_text_extents(cr, "Exit", &ext);
+        double ir = 5.5 * s;
+        double gap = 10.0 * s;
+        double total_w = (ir * 2.0) + gap + ext.width;
+        double start_x = (bw - total_w) * 0.5;
+        double ix = start_x + ir;
+        double iy = bh * 0.5;
+
+        cairo_set_source_rgba(cr, 0.96, 0.98, 1.0, 0.96);
+        cairo_set_line_width(cr, 2.2 * s);
+        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+        cairo_move_to(cr, ix - ir, iy - ir);
+        cairo_line_to(cr, ix + ir, iy + ir);
+        cairo_move_to(cr, ix + ir, iy - ir);
+        cairo_line_to(cr, ix - ir, iy + ir);
+        cairo_stroke(cr);
+
+        cairo_move_to(cr, start_x + (ir * 2.0) + gap - ext.x_bearing, bh * 0.5 + ext.height * 0.5);
+        cairo_show_text(cr, "Exit");
+
+        cairo_destroy(cr);
+        cairo_surface_destroy(surf);
+
+        int dirty[4] = { 0, 0, bw, bh };
+        screen_post_window(app->fs_btn_win, buf, 1, dirty, 0);
+    }
+    screen_flush_context(app->screen_ctx, 0);
+}
+
 static bool on_wpe_fullscreen(void *userdata, bool enable)
 {
     struct al_app *app = (struct al_app *)userdata;
@@ -203,8 +348,14 @@ static bool on_wpe_fullscreen(void *userdata, bool enable)
                                  (uint32_t)app->screen_w, (uint32_t)app->screen_h);
         if (app->web_view)
             webkit_web_view_set_zoom_level(app->web_view, 1.0);
+        show_fs_btn_briefly(app);
         g_idle_add(finish_enter_fs_cb, app);
     } else {
+        if (app->fs_btn_timer_id) {
+            g_source_remove(app->fs_btn_timer_id);
+            app->fs_btn_timer_id = 0;
+        }
+        set_fs_btn_visible(app, false);
         al_wpe_view_set_geometry(app->wpe_backend, 0, app->top_bar_h,
                                  (uint32_t)app->screen_w,
                                  (uint32_t)(app->screen_h - app->top_bar_h));
@@ -1256,6 +1407,8 @@ static void flush_web_touch_drag(struct al_app *app)
         send_axis_2d(app, app->touch_start_x, app->touch_start_y, dx, dy);
 }
 
+static void request_exit_fullscreen(struct al_app *app);
+
 static void handle_screen_event(struct al_app *app, screen_event_t sev)
 {
     int type = SCREEN_EVENT_NONE;
@@ -1311,6 +1464,19 @@ static void handle_screen_event(struct al_app *app, screen_event_t sev)
 
         if (type != SCREEN_EVENT_MTOUCH_TOUCH)
             return;
+
+        if (app->in_fullscreen && app->fs_btn_win) {
+            int pad = (int)(12.0 * app->ui_scale + 0.5);
+            if (app->fs_btn_visible &&
+                pos[0] >= app->fs_btn_x - pad && pos[0] <= app->fs_btn_x + app->fs_btn_w + pad &&
+                pos[1] >= app->fs_btn_y - pad && pos[1] <= app->fs_btn_y + app->fs_btn_h + pad) {
+                app->bar_touch_active = true;
+                app->bar_touch_id = id;
+                request_exit_fullscreen(app);
+                return;
+            }
+            show_fs_btn_briefly(app);
+        }
 
         if (!app->in_fullscreen && pos[1] < app->top_bar_h) {
             app->bar_touch_active = true;
@@ -1375,6 +1541,11 @@ static void handle_screen_event(struct al_app *app, screen_event_t sev)
                 app->edit_buf[len + 1] = '\0';
                 app->bar_dirty = true;
             }
+            return;
+        }
+
+        if (app->in_fullscreen && pressed && sym == KEYCODE_ESCAPE) {
+            request_exit_fullscreen(app);
             return;
         }
 
@@ -1699,6 +1870,7 @@ int main(int argc, char **argv)
     screen_set_window_property_iv(app.win, SCREEN_PROPERTY_BUFFER_SIZE, size);
     screen_set_window_property_iv(app.win, SCREEN_PROPERTY_SENSITIVITY, &sens);
     screen_create_window_buffers(app.win, 1);
+    init_fs_exit_overlay(&app);
 
     screen_request_events(app.screen_ctx);
     navigator_request_events(0);
@@ -1842,6 +2014,14 @@ int main(int argc, char **argv)
     screen_stop_events(app.screen_ctx);
     g_crash_win = NULL;
     g_crash_screen_ctx = NULL;
+    if (app.fs_btn_timer_id) {
+        g_source_remove(app.fs_btn_timer_id);
+        app.fs_btn_timer_id = 0;
+    }
+    if (app.fs_btn_win) {
+        screen_destroy_window(app.fs_btn_win);
+        app.fs_btn_win = NULL;
+    }
     {
         int vis = 0;
         screen_set_window_property_iv(app.win, SCREEN_PROPERTY_VISIBLE, &vis);
