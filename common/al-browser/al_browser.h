@@ -94,6 +94,7 @@ struct al_app {
     WebKitUserContentFilterStore *filter_store;
     WebKitUserContentFilter *filter_adblock;
     WebKitUserContentFilter *filter_fonts;
+    WebKitUserScript *compat_script;
     WebKitUserScript *lazy_img_script;
     WebKitGeolocationManager *geo_mgr;
     WebKitWebView *web_view;

@@ -1616,6 +1616,10 @@ int main(int argc, char **argv)
         "memory-pressure-settings", mps,
         NULL));
     webkit_memory_pressure_settings_free(mps);
+    {
+        static const char *const langs[] = { "en-US", "en", NULL };
+        webkit_web_context_set_preferred_languages(app.web_ctx, langs);
+    }
     webkit_web_context_set_cache_model(app.web_ctx, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
 
     WebKitCookieManager *cm = webkit_web_context_get_cookie_manager(app.web_ctx);
@@ -1639,6 +1643,7 @@ int main(int argc, char **argv)
         "enable-webgl", FALSE,
         "enable-webaudio", TRUE,
         "enable-developer-extras", FALSE,
+        "enable-write-console-messages-to-stdout", getenv("AL_DEBUG_CONSOLE") ? TRUE : FALSE,
         "enable-media-stream", TRUE,
         "enable-mediasource", TRUE,
         "user-agent", app.desktop_mode ? AL_UA_DESKTOP : AL_UA_MOBILE,
@@ -1652,6 +1657,8 @@ int main(int argc, char **argv)
         "settings", settings,
         NULL));
     g_object_unref(settings);
+    if (getenv("AL_MUTE"))
+        webkit_web_view_set_is_muted(app.web_view, TRUE);
 
     apply_settings_live(&app);
 

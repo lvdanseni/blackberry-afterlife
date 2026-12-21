@@ -5,6 +5,11 @@
 #      and fix upstream typo gst_structure_has_name -> gst_structure_has_field for format
 #   4. Allow WPE apps to disable PSON and WebProcessCache via WPE_DISABLE_PSON=1
 #      (prevents multi-process GL context teardown SIGSEGVs on memory-constrained QNX)
+#   5. Fix CSP3 dual-header bug in violatedDirectiveForNonParserInsertedScripts()
+#      (missing checkInline() for inline scripts when a second policy uses strict-dynamic,
+#       which blocked all bootstrap scripts on m.youtube.com and Google properties)
+#   6. Support ES2022 class static initialization blocks (`static { ... }`) in JSC Parser.cpp
+#      (unblocks X.com, Yahoo, BBC, GitHub, Chase and modern Next.js/Webpack bundles)
 --- a/Source/cmake/WebKitMacros.cmake
 +++ b/Source/cmake/WebKitMacros.cmake
 @@ -282,7 +282,7 @@
@@ -63,9 +68,74 @@
  #endif
 +#elif PLATFORM(WPE)
 +    if (getenv("WPE_DISABLE_PSON")) {
++        configuration.setUsesSingleWebProcess(true);
 +        configuration.setProcessSwapsOnNavigation(false);
 +        configuration.setUsesWebProcessCache(false);
 +    }
  #endif
      if (priv->memoryPressureSettings) {
          configuration.setMemoryPressureHandlerConfiguration(webkitMemoryPressureSettingsGetMemoryPressureHandlerConfiguration(priv->memoryPressureSettings));
+--- a/Source/WebCore/page/csp/ContentSecurityPolicyDirectiveList.cpp
++++ b/Source/WebCore/page/csp/ContentSecurityPolicyDirectiveList.cpp
+@@ -246,6 +246,7 @@
+     if (checkHashes(operativeDirective, hashes)
+         || checkNonParserInsertedScripts(operativeDirective, parserInserted)
+         || checkNonce(operativeDirective, nonce)
++        || (url.isEmpty() && checkInline(operativeDirective))
+         || checkSource(operativeDirective, url))
+         return nullptr;
+     return operativeDirective;
+--- a/Source/JavaScriptCore/parser/Parser.cpp
++++ b/Source/JavaScriptCore/parser/Parser.cpp
+@@ -2950,6 +2950,7 @@
+     TreePropertyList classElementsTail = 0;
+     unsigned nextInstanceComputedFieldID = 0;
+     unsigned nextStaticComputedFieldID = 0;
++    unsigned nextStaticBlockID = 0;
+     while (!match(CLOSEBRACE)) {
+         if (match(SEMICOLON)) {
+             next();
+@@ -2970,6 +2971,21 @@
+                 tag = ClassElementTag::Static;
+         }
+ 
++        if (tag == ClassElementTag::Static && match(OPENBRACE)) {
++            SetForScope<bool> overrideParsingClassFieldInitializer(m_parserState.isParsingClassFieldInitializer, true);
++            classScope->setExpectedSuperBinding(SuperBinding::Needed);
++            TreeStatement staticBlock = parseBlockStatement(context);
++            classScope->setExpectedSuperBinding(SuperBinding::NotNeeded);
++            failIfFalse(staticBlock, "Cannot parse static initialization block");
++            classScope->markLastUsedVariablesSetAsCaptured();
++            const Identifier* blockIdent = &m_parserArena.identifierArena().makePrivateIdentifier(m_vm, "staticBlock"_s, nextStaticBlockID++);
++            TreeProperty property = context.createProperty(blockIdent, static_cast<TreeExpression>(0), PropertyNode::Constant, SuperBinding::NotNeeded, InferName::Disallowed, ClassElementTag::Static);
++            if (classElementsTail)
++                classElementsTail = context.createPropertyList(methodLocation, property, classElementsTail);
++            else
++                classElements = classElementsTail = context.createPropertyList(methodLocation, property);
++            continue;
++        }
++
+         // FIXME: Figure out a way to share more code with parseProperty.
+         const CommonIdentifiers& propertyNames = *m_vm.propertyNames;
+         const Identifier* ident = &propertyNames.nullIdentifier;
+@@ -3215,12 +3230,19 @@
+         if (match(RESERVED_IF_STRICT) && *m_token.m_data.ident == m_vm.propertyNames->staticKeyword) {
+             auto* staticIdentifier = m_token.m_data.ident;
+             ASSERT(staticIdentifier);
+             next();
+-            if (match(SEMICOLON) || match (EQUAL) || match(CLOSEBRACE) || m_lexer->hasLineTerminatorBeforeToken())
++            if (!match(OPENBRACE) && (match(SEMICOLON) || match(EQUAL) || match(CLOSEBRACE) || m_lexer->hasLineTerminatorBeforeToken()))
+                 ident = staticIdentifier;
+             else
+                 isStaticField = true;
+         }
+ 
++        if (isStaticField && match(OPENBRACE)) {
++            TreeStatement staticBlock = parseBlockStatement(context);
++            failIfFalse(staticBlock, "Cannot parse static initialization block");
++            context.appendStatement(sourceElements, staticBlock);
++            continue;
++        }
++
+         if (!ident) {
+             switch (m_token.m_type) {

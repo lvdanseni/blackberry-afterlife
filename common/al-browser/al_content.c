@@ -114,32 +114,103 @@ static const char *AL_BLOCKFONTS_JSON =
     "{\"trigger\":{\"url-filter\":\".*\",\"resource-type\":[\"font\"]},\"action\":{\"type\":\"block\"}}"
     "]";
 
+/* Lightweight ES2023/2024 Web API polyfills for WPE WebKit 2.36.8 (Safari 15.4).
+ * Only defines APIs when absent so native behavior is untouched. */
+static const char *AL_COMPAT_POLYFILL_JS =
+    "(function(){"
+    "  if (location.protocol === 'al:' || location.protocol === 'about:') return;"
+    "  try {"
+    "    if (typeof AbortSignal === 'function' && typeof AbortSignal.any !== 'function') {"
+    "      AbortSignal.any = function(signals) {"
+    "        var ac = new AbortController();"
+    "        if (!signals) return ac.signal;"
+    "        var arr = Array.from(signals);"
+    "        for (var i = 0; i < arr.length; i++) {"
+    "          if (arr[i] && arr[i].aborted) { ac.abort(arr[i].reason); return ac.signal; }"
+    "        }"
+    "        for (var j = 0; j < arr.length; j++) {"
+    "          (function(s){"
+    "            if (s && s.addEventListener) s.addEventListener('abort', function(){ ac.abort(s.reason); }, {once:true});"
+    "          })(arr[j]);"
+    "        }"
+    "        return ac.signal;"
+    "      };"
+    "    }"
+    "    if (typeof Promise === 'function' && typeof Promise.withResolvers !== 'function') {"
+    "      Promise.withResolvers = function() {"
+    "        var res, rej;"
+    "        var p = new Promise(function(a, b){ res = a; rej = b; });"
+    "        return {promise: p, resolve: res, reject: rej};"
+    "      };"
+    "    }"
+    "    if (typeof Object.groupBy !== 'function') {"
+    "      Object.groupBy = function(items, fn) {"
+    "        var out = Object.create(null), i = 0;"
+    "        for (var v of items) { var k = fn(v, i++); (out[k] || (out[k] = [])).push(v); }"
+    "        return out;"
+    "      };"
+    "    }"
+    "    if (typeof Map === 'function' && typeof Map.groupBy !== 'function') {"
+    "      Map.groupBy = function(items, fn) {"
+    "        var out = new Map(), i = 0;"
+    "        for (var v of items) {"
+    "          var k = fn(v, i++), a = out.get(k);"
+    "          if (!a) { a = []; out.set(k, a); }"
+    "          a.push(v);"
+    "        }"
+    "        return out;"
+    "      };"
+    "    }"
+    "    if (typeof URL === 'function') {"
+    "      if (typeof URL.canParse !== 'function') {"
+    "        URL.canParse = function(u, b) { try { new URL(u, b); return true; } catch(e) { return false; } };"
+    "      }"
+    "      if (typeof URL.parse !== 'function') {"
+    "        URL.parse = function(u, b) { try { return new URL(u, b); } catch(e) { return null; } };"
+    "      }"
+    "    }"
+    "    var AP = Array.prototype;"
+    "    if (!AP.toSorted) AP.toSorted = function(fn){ return Array.from(this).sort(fn); };"
+    "    if (!AP.toReversed) AP.toReversed = function(){ return Array.from(this).reverse(); };"
+    "    if (!AP.toSpliced) AP.toSpliced = function(){ var a = Array.from(this); a.splice.apply(a, arguments); return a; };"
+    "    if (!AP.with) AP.with = function(idx, val){ var a = Array.from(this); var i = idx < 0 ? a.length + idx : idx; if (i < 0 || i >= a.length) throw new RangeError(); a[i] = val; return a; };"
+    "    var SP = Set.prototype;"
+    "    if (!SP.union) SP.union = function(o){ var r = new Set(this); for (var v of o) r.add(v); return r; };"
+    "    if (!SP.intersection) SP.intersection = function(o){ var r = new Set(); for (var v of this) if (o.has(v)) r.add(v); return r; };"
+    "    if (!SP.difference) SP.difference = function(o){ var r = new Set(this); for (var v of o) r.delete(v); return r; };"
+    "    if (!SP.isSubsetOf) SP.isSubsetOf = function(o){ for (var v of this) if (!o.has(v)) return false; return true; };"
+    "    if (!SP.isSupersetOf) SP.isSupersetOf = function(o){ for (var v of o) if (!this.has(v)) return false; return true; };"
+    "    if (!SP.isDisjointFrom) SP.isDisjointFrom = function(o){ for (var v of this) if (o.has(v)) return false; return true; };"
+    "    if (typeof Element === 'function' && !Element.prototype.checkVisibility) {"
+    "      Element.prototype.checkVisibility = function(){ var r = this.getBoundingClientRect(); return !!(r.width || r.height); };"
+    "    }"
+    "  } catch(e) {}"
+    "})();";
+
 static const char *AL_LAZY_IMAGES_JS =
     "(function(){"
     "  if (location.protocol === 'al:' || location.protocol === 'about:') return;"
     "  function mark(el){"
     "    if (!el || el.nodeType !== 1) return;"
+    "    var fold = (window.innerHeight || 600) * 1.25;"
     "    if (el.tagName === 'IMG'){"
-    "      if (!el.getAttribute('loading')) el.setAttribute('loading','lazy');"
     "      if (!el.getAttribute('decoding')) el.setAttribute('decoding','async');"
+    "      if (!el.getAttribute('loading')) {"
+    "        var r = el.getBoundingClientRect();"
+    "        if (r.top > fold) el.setAttribute('loading','lazy');"
+    "      }"
     "    } else if (el.querySelectorAll){"
-    "      var imgs = el.querySelectorAll('img:not([loading])');"
+    "      var imgs = el.querySelectorAll('img:not([decoding])');"
     "      for (var i = 0; i < imgs.length; i++){"
-    "        imgs[i].setAttribute('loading','lazy');"
     "        imgs[i].setAttribute('decoding','async');"
+    "        if (!imgs[i].getAttribute('loading')) {"
+    "          var r2 = imgs[i].getBoundingClientRect();"
+    "          if (r2.top > fold) imgs[i].setAttribute('loading','lazy');"
+    "        }"
     "      }"
     "    }"
     "  }"
     "  document.addEventListener('DOMContentLoaded', function(){ mark(document.documentElement); }, {once:true});"
-    "  try {"
-    "    var mo = new MutationObserver(function(muts){"
-    "      for (var i = 0; i < muts.length; i++){"
-    "        var added = muts[i].addedNodes;"
-    "        for (var j = 0; j < added.length; j++) mark(added[j]);"
-    "      }"
-    "    });"
-    "    mo.observe(document.documentElement, {childList:true, subtree:true});"
-    "  } catch(e) {}"
     "})();";
 
 static const char *AL_READER_MODE_JS =
@@ -304,6 +375,12 @@ void al_content_init(struct al_app *app)
         g_bytes_unref(font_bytes);
     }
 
+    app->compat_script = webkit_user_script_new(
+        AL_COMPAT_POLYFILL_JS,
+        WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+        NULL, NULL);
+
     app->lazy_img_script = webkit_user_script_new(
         AL_LAZY_IMAGES_JS,
         WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
@@ -325,6 +402,8 @@ void al_content_apply(struct al_app *app)
         webkit_user_content_manager_add_filter(app->ucm, app->filter_fonts);
 
     webkit_user_content_manager_remove_all_scripts(app->ucm);
+    if (app->compat_script)
+        webkit_user_content_manager_add_script(app->ucm, app->compat_script);
     if (app->cfg.lazy_images && app->lazy_img_script)
         webkit_user_content_manager_add_script(app->ucm, app->lazy_img_script);
 }
