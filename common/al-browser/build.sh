@@ -52,10 +52,13 @@ arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra -shared-libgcc \
     -I"$SYS/include/libsoup-3.0" \
     -I"$SCRIPT_DIR" \
     "$SCRIPT_DIR/al_browser.c" \
+    "$SCRIPT_DIR/al_profile.c" \
+    "$SCRIPT_DIR/al_content.c" \
+    "$SCRIPT_DIR/al_pages.c" \
     -o "$OUT/bin/al-browser" \
     -L"$WPE/lib" -L"$OUT/lib" -L"$DIST/lib" -L"$SYS/lib" \
     -Wl,-rpath-link,"$OUT/lib:$DIST/lib:$SYS/lib:$SDKLIB/lib:$SDKLIB/usr/lib" \
-    -lWPEWebKit-1.1 -lWPEBackend-al -lwpe-1.0 -lcairo -lgobject-2.0 -lglib-2.0 -lbps -lscreen -lsocket
+    -lWPEWebKit-1.1 -lWPEBackend-al -lwpe-1.0 -lcairo -lgio-2.0 -lgobject-2.0 -lglib-2.0 -lbps -lscreen -lsocket -lm
 
 echo "=== 3. Building al-launcher ==="
 arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra \
@@ -121,7 +124,7 @@ def build_bar(bar_path, platform):
             "Entry-Point-Type: Qnx/Elf",
             "Entry-Point: app/native/al-launcher",
             "Entry-Point-Orientation: portrait",
-            "Entry-Point-User-Actions: access_internet,run_native",
+            "Entry-Point-User-Actions: access_internet,read_geolocation,use_camera,record_audio,run_native",
             "Entry-Point-System-Actions: run_native",
             "",
         ]
@@ -156,7 +159,7 @@ def build_bar(bar_path, platform):
             "Entry-Point-Type: Qnx/Elf",
             "Entry-Point: app/native/al-launcher",
             "Entry-Point-Orientation: landscape",
-            "Entry-Point-User-Actions: access_internet,run_native",
+            "Entry-Point-User-Actions: access_internet,read_geolocation,use_camera,record_audio,run_native",
             "Entry-Point-System-Actions: run_native",
             "",
         ]
