@@ -1718,18 +1718,15 @@ int main(int argc, char **argv)
         "base-data-directory", data_dir,
         "base-cache-directory", cache_dir,
         NULL);
-    /* Start every launch with a clean memory/disk cache while preserving cookies,
-     * bookmarks, history, and settings. */
-    webkit_website_data_manager_clear(
-        app.data_mgr,
-        WEBKIT_WEBSITE_DATA_MEMORY_CACHE | WEBKIT_WEBSITE_DATA_DISK_CACHE,
-        0, NULL, NULL, NULL);
     app.web_ctx = WEBKIT_WEB_CONTEXT(g_object_new(
         WEBKIT_TYPE_WEB_CONTEXT,
         "website-data-manager", app.data_mgr,
         "memory-pressure-settings", mps,
         NULL));
     webkit_memory_pressure_settings_free(mps);
+    /* Start every launch with a clean memory/disk cache while preserving cookies,
+     * bookmarks, history, and settings. Must run after web_ctx attaches data_mgr. */
+    webkit_web_context_clear_cache(app.web_ctx);
     {
         static const char *const langs[] = { "en-US", "en", NULL };
         webkit_web_context_set_preferred_languages(app.web_ctx, langs);
