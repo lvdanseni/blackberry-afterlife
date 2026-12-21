@@ -104,17 +104,12 @@ static void append_header(GString *s, const struct al_app *app, const char *page
 }
 
 static void append_default_tile(GString *s, const char *name, const char *sub,
-                                const char *url, const char *badge)
+                                const char *url)
 {
     g_string_append(s, "<a class='tile' href='");
     append_escaped(s, url);
     g_string_append(s, "'>");
     append_escaped(s, name);
-    if (badge && badge[0]) {
-        g_string_append(s, "<span class='badge org' style='display:inline-block;margin-left:6px;'>");
-        append_escaped(s, badge);
-        g_string_append(s, "</span>");
-    }
     g_string_append(s, "<span>");
     append_escaped(s, sub);
     g_string_append(s, "</span></a>");
@@ -156,31 +151,30 @@ static char *render_home_html(const struct al_app *app)
         g_string_append(s, "</div>");
     }
 
-    /* Categorized mobile-friendly default bookmarks */
+    /* Categorized default bookmarks */
     g_string_append(s, "<h2>Search</h2><div class='grid'>");
-    append_default_tile(s, "DuckDuckGo Lite", "Fast no-JS search", "https://lite.duckduckgo.com/lite/", "Lite");
-    append_default_tile(s, "DuckDuckGo", "duckduckgo.com", "https://duckduckgo.com/", NULL);
-    append_default_tile(s, "Google", "www.google.com", "https://www.google.com/", NULL);
-    g_string_append(s, "</div>");
-
-    g_string_append(s, "<h2>Reading &amp; News</h2><div class='grid'>");
-    append_default_tile(s, "Wikipedia Mobile", "en.m.wikipedia.org", "https://en.m.wikipedia.org/", "Mobile");
-    append_default_tile(s, "CNN Lite", "Fast text news", "https://lite.cnn.com/", "Lite");
-    append_default_tile(s, "Old Reddit", "old.reddit.com", "https://old.reddit.com/", "Lite");
-    append_default_tile(s, "Hacker News", "news.ycombinator.com", "https://news.ycombinator.com/", NULL);
-    append_default_tile(s, "Internet Archive", "archive.org", "https://archive.org/", NULL);
+    append_default_tile(s, "DuckDuckGo Lite", "lite.duckduckgo.com", "https://lite.duckduckgo.com/lite/");
+    append_default_tile(s, "Google", "www.google.com", "https://www.google.com/");
     g_string_append(s, "</div>");
 
     g_string_append(s, "<h2>Social &amp; Media</h2><div class='grid'>");
-    append_default_tile(s, "Facebook Mobile", "m.facebook.com", "https://m.facebook.com/", "Mobile");
-    append_default_tile(s, "YouTube Mobile", "m.youtube.com", "https://m.youtube.com/", "Mobile");
-    append_default_tile(s, "Instagram", "instagram.com", "https://www.instagram.com/", "Mobile");
-    append_default_tile(s, "WhatsApp Web", "web.whatsapp.com", "https://web.whatsapp.com/", "Desktop UA");
+    append_default_tile(s, "YouTube", "m.youtube.com", "https://m.youtube.com/");
+    append_default_tile(s, "WhatsApp Web", "web.whatsapp.com", "https://web.whatsapp.com/");
+    append_default_tile(s, "Facebook", "m.facebook.com", "https://m.facebook.com/");
+    append_default_tile(s, "Instagram", "instagram.com", "https://www.instagram.com/");
+    g_string_append(s, "</div>");
+
+    g_string_append(s, "<h2>Reading &amp; News</h2><div class='grid'>");
+    append_default_tile(s, "Wikipedia", "en.m.wikipedia.org", "https://en.m.wikipedia.org/");
+    append_default_tile(s, "Hacker News", "news.ycombinator.com", "https://news.ycombinator.com/");
+    append_default_tile(s, "Reddit", "www.reddit.com", "https://www.reddit.com/");
+    append_default_tile(s, "CNN Lite", "lite.cnn.com", "https://lite.cnn.com/");
+    append_default_tile(s, "Internet Archive", "archive.org", "https://archive.org/");
     g_string_append(s, "</div>");
 
     g_string_append(s, "<h2>Diagnostics</h2><div class='grid'>");
-    append_default_tile(s, "How's My SSL?", "Check TLS 1.3 + cipher", "https://www.howsmyssl.com/", NULL);
-    append_default_tile(s, "Fast.com", "Internet speed test", "https://fast.com/", NULL);
+    append_default_tile(s, "How's My SSL?", "howsmyssl.com", "https://www.howsmyssl.com/");
+    append_default_tile(s, "Fast.com", "fast.com", "https://fast.com/");
     g_string_append(s, "</div>");
 
     g_string_append_printf(
