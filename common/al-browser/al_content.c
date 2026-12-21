@@ -5,6 +5,11 @@
  *   - lazy images   : document-start script adding loading="lazy" + decoding="async"
  *                     without viewport-tiling scroll artifacts
  *   - Reader Mode   : on-demand article extractor + dark high-contrast reader view
+ *
+ * QNX IPC note: WebKit's ContentRuleListStore writes a temp file and renames it
+ * while keeping the fd open; QNX iofdinfo() reports the pre-rename path. Reloading
+ * via webkit_user_content_filter_store_load() after save() opens the final path
+ * cleanly so WPEWebProcess maps the compiled DFA with zero errors.
  */
 
 #include "al_browser.h"
@@ -12,22 +17,94 @@
 #include <stdio.h>
 #include <string.h>
 
+#define AL_BLOCK_RULE(dom) \
+    "{\"trigger\":{\"url-filter\":\"^https?://([^/]+\\\\.)?" dom "/\"},\"action\":{\"type\":\"block\"}},"
+#define AL_BLOCK_3P_RULE(dom) \
+    "{\"trigger\":{\"url-filter\":\"^https?://([^/]+\\\\.)?" dom "/\",\"load-type\":[\"third-party\"]},\"action\":{\"type\":\"block\"}},"
+
+/* WebKit's ContentRuleList DFA compiler does not support regex disjunctions ('|'),
+ * so each blocked domain gets its own simple rule. */
 static const char *AL_ADBLOCK_JSON =
     "["
     /* Major ad networks */
-    "{\"trigger\":{\"url-filter\":\"^https?://([^/]+\\\\.)?(doubleclick\\\\.net|googlesyndication\\\\.com|googleadservices\\\\.com|adservice\\\\.google\\\\.|pagead2\\\\.googlesyndication\\\\.com|tpc\\\\.googlesyndication\\\\.com)\"},\"action\":{\"type\":\"block\"}},"
-    "{\"trigger\":{\"url-filter\":\"^https?://([^/]+\\\\.)?(adnxs\\\\.com|amazon-adsystem\\\\.com|taboola\\\\.com|outbrain\\\\.com|criteo\\\\.com|criteo\\\\.net|pubmatic\\\\.com|rubiconproject\\\\.com|openx\\\\.net|casalemedia\\\\.com|adsrvr\\\\.org)\"},\"action\":{\"type\":\"block\"}},"
-    "{\"trigger\":{\"url-filter\":\"^https?://([^/]+\\\\.)?(moatads\\\\.com|serving-sys\\\\.com|media\\\\.net|popads\\\\.net|zedo\\\\.com|mgid\\\\.com|revcontent\\\\.com|sharethrough\\\\.com|33across\\\\.com|yieldmo\\\\.com|indexww\\\\.com)\"},\"action\":{\"type\":\"block\"}},"
-    "{\"trigger\":{\"url-filter\":\"^https?://([^/]+\\\\.)?(spotxchange\\\\.com|smartadserver\\\\.com|bidswitch\\\\.net|adform\\\\.net|teads\\\\.tv|triplelift\\\\.com|lijit\\\\.com|undertone\\\\.com|gumgum\\\\.com|kargo\\\\.com|sovrn\\\\.com|2mdn\\\\.net)\"},\"action\":{\"type\":\"block\"}},"
+    AL_BLOCK_RULE("doubleclick\\\\.net")
+    AL_BLOCK_RULE("googlesyndication\\\\.com")
+    AL_BLOCK_RULE("googleadservices\\\\.com")
+    AL_BLOCK_RULE("adservice\\\\.google\\\\.com")
+    AL_BLOCK_RULE("adnxs\\\\.com")
+    AL_BLOCK_RULE("amazon-adsystem\\\\.com")
+    AL_BLOCK_RULE("taboola\\\\.com")
+    AL_BLOCK_RULE("outbrain\\\\.com")
+    AL_BLOCK_RULE("criteo\\\\.com")
+    AL_BLOCK_RULE("criteo\\\\.net")
+    AL_BLOCK_RULE("pubmatic\\\\.com")
+    AL_BLOCK_RULE("rubiconproject\\\\.com")
+    AL_BLOCK_RULE("openx\\\\.net")
+    AL_BLOCK_RULE("casalemedia\\\\.com")
+    AL_BLOCK_RULE("adsrvr\\\\.org")
+    AL_BLOCK_RULE("moatads\\\\.com")
+    AL_BLOCK_RULE("serving-sys\\\\.com")
+    AL_BLOCK_RULE("media\\\\.net")
+    AL_BLOCK_RULE("popads\\\\.net")
+    AL_BLOCK_RULE("mgid\\\\.com")
+    AL_BLOCK_RULE("revcontent\\\\.com")
+    AL_BLOCK_RULE("sharethrough\\\\.com")
+    AL_BLOCK_RULE("33across\\\\.com")
+    AL_BLOCK_RULE("yieldmo\\\\.com")
+    AL_BLOCK_RULE("indexww\\\\.com")
+    AL_BLOCK_RULE("smartadserver\\\\.com")
+    AL_BLOCK_RULE("bidswitch\\\\.net")
+    AL_BLOCK_RULE("adform\\\\.net")
+    AL_BLOCK_RULE("teads\\\\.tv")
+    AL_BLOCK_RULE("triplelift\\\\.com")
+    AL_BLOCK_RULE("lijit\\\\.com")
+    AL_BLOCK_RULE("gumgum\\\\.com")
+    AL_BLOCK_RULE("kargo\\\\.com")
+    AL_BLOCK_RULE("sovrn\\\\.com")
+    AL_BLOCK_RULE("2mdn\\\\.net")
     /* Analytics, telemetry, pixels & tag managers */
-    "{\"trigger\":{\"url-filter\":\"^https?://([^/]+\\\\.)?(google-analytics\\\\.com|googletagmanager\\\\.com|googletagservices\\\\.com|scorecardresearch\\\\.com|quantserve\\\\.com|chartbeat\\\\.com|chartbeat\\\\.net|newrelic\\\\.com|nr-data\\\\.net)\"},\"action\":{\"type\":\"block\"}},"
-    "{\"trigger\":{\"url-filter\":\"^https?://([^/]+\\\\.)?(hotjar\\\\.com|fullstory\\\\.com|mixpanel\\\\.com|segment\\\\.io|segment\\\\.com|amplitude\\\\.com|sentry\\\\.io|datadoghq\\\\.com|clarity\\\\.ms|bat\\\\.bing\\\\.com|bugsnag\\\\.com|optimizely\\\\.com)\"},\"action\":{\"type\":\"block\"}},"
-    "{\"trigger\":{\"url-filter\":\"^https?://([^/]+\\\\.)?(connect\\\\.facebook\\\\.net|pixel\\\\.facebook\\\\.com|ads\\\\.linkedin\\\\.com|snap\\\\.licdn\\\\.com|analytics\\\\.tiktok\\\\.com|branch\\\\.io|appsflyer\\\\.com|adjust\\\\.com)\",\"load-type\":[\"third-party\"]},\"action\":{\"type\":\"block\"}},"
-    "{\"trigger\":{\"url-filter\":\"^https?://([^/]+\\\\.)?(omtrdc\\\\.net|demdex\\\\.net|krxd\\\\.net|bluekai\\\\.com|exelator\\\\.com|rlcdn\\\\.com|tapad\\\\.com|liveintent\\\\.com|permutive\\\\.com)\"},\"action\":{\"type\":\"block\"}},"
-    /* Consent / cookie walls */
-    "{\"trigger\":{\"url-filter\":\"^https?://([^/]+\\\\.)?(onetrust\\\\.com|cookielaw\\\\.org|consensu\\\\.org|trustarc\\\\.com|cookiebot\\\\.com)\",\"load-type\":[\"third-party\"]},\"action\":{\"type\":\"block\"}},"
-    /* Common third-party ad paths */
-    "{\"trigger\":{\"url-filter\":\"/(pagead|adserver|adsystem|banner_ads|prebid)/\",\"load-type\":[\"third-party\"]},\"action\":{\"type\":\"block\"}},"
+    AL_BLOCK_RULE("google-analytics\\\\.com")
+    AL_BLOCK_RULE("googletagmanager\\\\.com")
+    AL_BLOCK_RULE("googletagservices\\\\.com")
+    AL_BLOCK_RULE("scorecardresearch\\\\.com")
+    AL_BLOCK_RULE("quantserve\\\\.com")
+    AL_BLOCK_RULE("chartbeat\\\\.com")
+    AL_BLOCK_RULE("chartbeat\\\\.net")
+    AL_BLOCK_RULE("newrelic\\\\.com")
+    AL_BLOCK_RULE("nr-data\\\\.net")
+    AL_BLOCK_RULE("hotjar\\\\.com")
+    AL_BLOCK_RULE("fullstory\\\\.com")
+    AL_BLOCK_RULE("mixpanel\\\\.com")
+    AL_BLOCK_RULE("segment\\\\.io")
+    AL_BLOCK_RULE("segment\\\\.com")
+    AL_BLOCK_RULE("amplitude\\\\.com")
+    AL_BLOCK_RULE("sentry\\\\.io")
+    AL_BLOCK_RULE("datadoghq\\\\.com")
+    AL_BLOCK_RULE("clarity\\\\.ms")
+    AL_BLOCK_RULE("bat\\\\.bing\\\\.com")
+    AL_BLOCK_RULE("bugsnag\\\\.com")
+    AL_BLOCK_RULE("optimizely\\\\.com")
+    AL_BLOCK_RULE("omtrdc\\\\.net")
+    AL_BLOCK_RULE("demdex\\\\.net")
+    AL_BLOCK_RULE("krxd\\\\.net")
+    AL_BLOCK_RULE("bluekai\\\\.com")
+    AL_BLOCK_RULE("rlcdn\\\\.com")
+    AL_BLOCK_RULE("tapad\\\\.com")
+    AL_BLOCK_RULE("permutive\\\\.com")
+    /* Third-party social trackers & consent walls */
+    AL_BLOCK_3P_RULE("connect\\\\.facebook\\\\.net")
+    AL_BLOCK_3P_RULE("pixel\\\\.facebook\\\\.com")
+    AL_BLOCK_3P_RULE("ads\\\\.linkedin\\\\.com")
+    AL_BLOCK_3P_RULE("snap\\\\.licdn\\\\.com")
+    AL_BLOCK_3P_RULE("analytics\\\\.tiktok\\\\.com")
+    AL_BLOCK_3P_RULE("branch\\\\.io")
+    AL_BLOCK_3P_RULE("appsflyer\\\\.com")
+    AL_BLOCK_3P_RULE("adjust\\\\.com")
+    AL_BLOCK_3P_RULE("onetrust\\\\.com")
+    AL_BLOCK_3P_RULE("cookielaw\\\\.org")
+    AL_BLOCK_3P_RULE("consensu\\\\.org")
+    AL_BLOCK_3P_RULE("trustarc\\\\.com")
+    AL_BLOCK_3P_RULE("cookiebot\\\\.com")
     /* Cosmetic hiding for leftover ad containers and consent banners */
     "{\"trigger\":{\"url-filter\":\".*\"},\"action\":{\"type\":\"css-display-none\",\"selector\":\".adsbygoogle,[id^='google_ads_iframe'],[id^='div-gpt-ad'],.taboola,.outbrain,#onetrust-banner-sdk,#CybotCookiebotDialog,.fc-consent-root\"}}"
     "]";
@@ -115,14 +192,14 @@ const char *al_reader_mode_script(void)
     return AL_READER_MODE_JS;
 }
 
-static void on_adblock_saved(GObject *src, GAsyncResult *res, gpointer user_data)
+static void on_adblock_loaded(GObject *src, GAsyncResult *res, gpointer user_data)
 {
     struct al_app *app = (struct al_app *)user_data;
     GError *err = NULL;
-    WebKitUserContentFilter *flt = webkit_user_content_filter_store_save_finish(
+    WebKitUserContentFilter *flt = webkit_user_content_filter_store_load_finish(
         WEBKIT_USER_CONTENT_FILTER_STORE(src), res, &err);
     if (err) {
-        fprintf(stderr, "[al-browser] adblock filter compile failed: %s\n", err->message);
+        fprintf(stderr, "[al-browser] adblock filter load failed: %s\n", err->message);
         g_error_free(err);
         return;
     }
@@ -136,14 +213,14 @@ static void on_adblock_saved(GObject *src, GAsyncResult *res, gpointer user_data
     fflush(stderr);
 }
 
-static void on_fonts_saved(GObject *src, GAsyncResult *res, gpointer user_data)
+static void on_fonts_loaded(GObject *src, GAsyncResult *res, gpointer user_data)
 {
     struct al_app *app = (struct al_app *)user_data;
     GError *err = NULL;
-    WebKitUserContentFilter *flt = webkit_user_content_filter_store_save_finish(
+    WebKitUserContentFilter *flt = webkit_user_content_filter_store_load_finish(
         WEBKIT_USER_CONTENT_FILTER_STORE(src), res, &err);
     if (err) {
-        fprintf(stderr, "[al-browser] font-block filter compile failed: %s\n", err->message);
+        fprintf(stderr, "[al-browser] font-block filter load failed: %s\n", err->message);
         g_error_free(err);
         return;
     }
@@ -157,21 +234,71 @@ static void on_fonts_saved(GObject *src, GAsyncResult *res, gpointer user_data)
     fflush(stderr);
 }
 
+static void on_adblock_saved(GObject *src, GAsyncResult *res, gpointer user_data)
+{
+    struct al_app *app = (struct al_app *)user_data;
+    GError *err = NULL;
+    WebKitUserContentFilter *flt = webkit_user_content_filter_store_save_finish(
+        WEBKIT_USER_CONTENT_FILTER_STORE(src), res, &err);
+    if (err) {
+        fprintf(stderr, "[al-browser] adblock filter compile failed: %s\n", err->message);
+        g_error_free(err);
+        return;
+    }
+    /* Reload from final persisted path so QNX iofdinfo() resolves cleanly */
+    if (flt)
+        webkit_user_content_filter_unref(flt);
+    webkit_user_content_filter_store_load(app->filter_store, "al-adblock-v2",
+                                          NULL, on_adblock_loaded, app);
+}
+
+static void on_fonts_saved(GObject *src, GAsyncResult *res, gpointer user_data)
+{
+    struct al_app *app = (struct al_app *)user_data;
+    GError *err = NULL;
+    WebKitUserContentFilter *flt = webkit_user_content_filter_store_save_finish(
+        WEBKIT_USER_CONTENT_FILTER_STORE(src), res, &err);
+    if (err) {
+        fprintf(stderr, "[al-browser] font-block filter compile failed: %s\n", err->message);
+        g_error_free(err);
+        return;
+    }
+    if (flt)
+        webkit_user_content_filter_unref(flt);
+    webkit_user_content_filter_store_load(app->filter_store, "al-blockfonts-v2",
+                                          NULL, on_fonts_loaded, app);
+}
+
 void al_content_init(struct al_app *app)
 {
     char fdir[320];
     snprintf(fdir, sizeof(fdir), "%s/filters", app->profile_dir);
     app->filter_store = webkit_user_content_filter_store_new(fdir);
 
-    GBytes *ad_bytes = g_bytes_new_static(AL_ADBLOCK_JSON, strlen(AL_ADBLOCK_JSON));
-    webkit_user_content_filter_store_save(app->filter_store, "al-adblock-v1", ad_bytes,
-                                          NULL, on_adblock_saved, app);
-    g_bytes_unref(ad_bytes);
+    /* If already compiled on disk, load directly; otherwise compile & reload */
+    char p_ad[360], p_ft[360];
+    snprintf(p_ad, sizeof(p_ad), "%s/ContentRuleList-al-adblock-v2", fdir);
+    snprintf(p_ft, sizeof(p_ft), "%s/ContentRuleList-al-blockfonts-v2", fdir);
 
-    GBytes *font_bytes = g_bytes_new_static(AL_BLOCKFONTS_JSON, strlen(AL_BLOCKFONTS_JSON));
-    webkit_user_content_filter_store_save(app->filter_store, "al-blockfonts-v1", font_bytes,
-                                          NULL, on_fonts_saved, app);
-    g_bytes_unref(font_bytes);
+    if (access(p_ad, R_OK) == 0) {
+        webkit_user_content_filter_store_load(app->filter_store, "al-adblock-v2",
+                                              NULL, on_adblock_loaded, app);
+    } else {
+        GBytes *ad_bytes = g_bytes_new_static(AL_ADBLOCK_JSON, strlen(AL_ADBLOCK_JSON));
+        webkit_user_content_filter_store_save(app->filter_store, "al-adblock-v2", ad_bytes,
+                                              NULL, on_adblock_saved, app);
+        g_bytes_unref(ad_bytes);
+    }
+
+    if (access(p_ft, R_OK) == 0) {
+        webkit_user_content_filter_store_load(app->filter_store, "al-blockfonts-v2",
+                                              NULL, on_fonts_loaded, app);
+    } else {
+        GBytes *font_bytes = g_bytes_new_static(AL_BLOCKFONTS_JSON, strlen(AL_BLOCKFONTS_JSON));
+        webkit_user_content_filter_store_save(app->filter_store, "al-blockfonts-v2", font_bytes,
+                                              NULL, on_fonts_saved, app);
+        g_bytes_unref(font_bytes);
+    }
 
     app->lazy_img_script = webkit_user_script_new(
         AL_LAZY_IMAGES_JS,

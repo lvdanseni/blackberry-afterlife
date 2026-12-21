@@ -506,8 +506,11 @@ void al_history_clear(struct al_app *app)
 void al_profile_init(struct al_app *app)
 {
     const char *env_prof = getenv("AL_PROFILE_DIR");
+    const char *xdg_data = getenv("XDG_DATA_HOME");
     if (env_prof && env_prof[0]) {
         g_strlcpy(app->profile_dir, env_prof, sizeof(app->profile_dir));
+    } else if (xdg_data && xdg_data[0] && access(xdg_data, W_OK) == 0) {
+        snprintf(app->profile_dir, sizeof(app->profile_dir), "%s/albrowser", xdg_data);
     } else if (access("/var/albrowser", W_OK) == 0) {
         g_strlcpy(app->profile_dir, "/var/albrowser/profile", sizeof(app->profile_dir));
     } else {

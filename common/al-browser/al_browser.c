@@ -227,7 +227,9 @@ void load_al_page(struct al_app *app, const char *page_url)
         al_tabs_save(app);
     }
     webkit_web_view_set_zoom_level(app->web_view, is_bb10_os() ? app->ui_scale : 1.0);
-    webkit_web_view_load_uri(app->web_view, page_url);
+    char *html = al_pages_render_html(app, page_url);
+    webkit_web_view_load_html(app->web_view, html, page_url);
+    g_free(html);
     app->bar_dirty = true;
 }
 
@@ -934,6 +936,31 @@ static void on_title_changed(WebKitWebView *view, GParamSpec *pspec, gpointer us
     }
 }
 
+static gboolean on_decide_policy(WebKitWebView *view,
+                                 WebKitPolicyDecision *decision,
+                                 WebKitPolicyDecisionType type,
+                                 gpointer user_data)
+{
+    (void)view;
+    struct al_app *app = (struct al_app *)user_data;
+    if (type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
+        WebKitNavigationPolicyDecision *nav_dec = WEBKIT_NAVIGATION_POLICY_DECISION(decision);
+        WebKitNavigationAction *act = webkit_navigation_policy_decision_get_navigation_action(nav_dec);
+        WebKitURIRequest *req = act ? webkit_navigation_action_get_request(act) : NULL;
+        const char *uri = req ? webkit_uri_request_get_uri(req) : NULL;
+        if (act && webkit_navigation_action_get_navigation_type(act) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED &&
+            uri && strncmp(uri, "al://", 5) == 0) {
+            /* Intercept internal al:// link taps and render directly via load_html */
+            char target[64];
+            g_strlcpy(target, uri, sizeof(target));
+            webkit_policy_decision_ignore(decision);
+            load_al_page(app, target);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static gboolean on_web_process_terminated(WebKitWebView *view,
                                           WebKitWebProcessTerminationReason reason,
                                           gpointer user_data)
@@ -1441,7 +1468,7 @@ int main(int argc, char **argv)
     sigaction(SIGSEGV, &sa, NULL);
     sigaction(SIGILL, &sa, NULL);
 
-    struct al_app app;
+    static struct al_app app;
     memset(&app, 0, sizeof(app));
     app.active_btn = -1;
     app.pending_switch_tab = -1;
@@ -1541,10 +1568,10 @@ int main(int argc, char **argv)
     webkit_memory_pressure_settings_set_poll_interval(mps, 5.0);
     webkit_website_data_manager_set_memory_pressure_settings(mps);
 
-    char data_dir[320], cache_dir[320], cookie_db[320];
+    char data_dir[320], cache_dir[320], cookie_file[320];
     snprintf(data_dir, sizeof(data_dir), "%s/data", app.profile_dir);
     snprintf(cache_dir, sizeof(cache_dir), "%s/cache", app.profile_dir);
-    snprintf(cookie_db, sizeof(cookie_db), "%s/cookies.sqlite", app.profile_dir);
+    snprintf(cookie_file, sizeof(cookie_file), "%s/cookies.txt", app.profile_dir);
 
     app.data_mgr = webkit_website_data_manager_new(
         "base-data-directory", data_dir,
@@ -1560,7 +1587,7 @@ int main(int argc, char **argv)
 
     WebKitCookieManager *cm = webkit_web_context_get_cookie_manager(app.web_ctx);
     if (cm)
-        webkit_cookie_manager_set_persistent_storage(cm, cookie_db, WEBKIT_COOKIE_PERSISTENT_STORAGE_SQLITE);
+        webkit_cookie_manager_set_persistent_storage(cm, cookie_file, WEBKIT_COOKIE_PERSISTENT_STORAGE_TEXT);
 
     app.geo_mgr = webkit_web_context_get_geolocation_manager(app.web_ctx);
     if (app.geo_mgr) {
@@ -1607,6 +1634,7 @@ int main(int argc, char **argv)
     g_signal_connect(app.web_view, "notify::uri", G_CALLBACK(on_uri_changed), &app);
     g_signal_connect(app.web_view, "notify::title", G_CALLBACK(on_title_changed), &app);
     g_signal_connect(app.web_view, "permission-request", G_CALLBACK(on_permission_request), &app);
+    g_signal_connect(app.web_view, "decide-policy", G_CALLBACK(on_decide_policy), &app);
     g_signal_connect(app.web_view, "web-process-terminated", G_CALLBACK(on_web_process_terminated), &app);
 
     app.bar_dirty = true;

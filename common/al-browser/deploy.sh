@@ -48,6 +48,10 @@ cp "$DIST/bin/WPENetworkProcess" "$STAGE/bin/WPENetworkProcess"
 cp "$OUT/lib/libWPEBackend-al.so" "$STAGE/lib/libWPEBackend-al.so"
 cp "$DIST/lib/gio/modules/libgioopenssl.so" "$STAGE/lib/gio/modules/"
 cp "$DIST/lib/gio/modules/giomodule.cache" "$STAGE/lib/gio/modules/"
+if [ -d "$DIST/lib/gstreamer-1.0" ]; then
+    mkdir -p "$STAGE/lib/gstreamer-1.0"
+    cp -a "$DIST/lib/gstreamer-1.0/"*.so "$STAGE/lib/gstreamer-1.0/"
+fi
 
 if [ "$PLATFORM" = "bb10" ]; then
     # BB10 QNX 8.0 ldqnx.so.2 misparses stripped ELF sonames on a few libs
@@ -123,7 +127,7 @@ if [ -d /base/usr/share/zoneinfo ]; then
 else
     ln -sf /usr/lib/libGLESv2.so.1 /var/albrowser/lib/libGLESv2.so.2
 fi
-for f in /var/albrowser/bin/* /var/albrowser/lib/*.so* /var/albrowser/lib/gio/modules/*.so; do
+for f in /var/albrowser/bin/* /var/albrowser/lib/*.so* /var/albrowser/lib/gio/modules/*.so /var/albrowser/lib/gstreamer-1.0/*.so; do
     if [ -f "$f" ] && [ ! -L "$f" ]; then
         chmod 755 "$f"
         [ -x /proc/boot/pathtrust ] && /proc/boot/pathtrust !"$f" 2>/dev/null || true

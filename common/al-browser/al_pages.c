@@ -385,27 +385,31 @@ static char *render_settings_html(const struct al_app *app)
     return g_string_free(s, FALSE);
 }
 
-static void on_al_uri_scheme(WebKitURISchemeRequest *req, gpointer user_data)
+char *al_pages_render_html(struct al_app *app, const char *page_url)
 {
-    struct al_app *app = (struct al_app *)user_data;
-    const char *uri = webkit_uri_scheme_request_get_uri(req);
     char *html = NULL;
-
-    if (uri && strncmp(uri, "al://tabs", 9) == 0)
+    if (page_url && strncmp(page_url, "al://tabs", 9) == 0)
         html = render_tabs_html(app);
-    else if (uri && strncmp(uri, "al://history", 12) == 0)
+    else if (page_url && strncmp(page_url, "al://history", 12) == 0)
         html = render_history_html(app);
-    else if (uri && strncmp(uri, "al://settings", 13) == 0)
+    else if (page_url && strncmp(page_url, "al://settings", 13) == 0)
         html = render_settings_html(app);
     else
         html = render_home_html(app);
 
     /* Clear one-shot status banner after rendering it */
     app->status_msg[0] = '\0';
+    return html;
+}
 
+static void on_al_uri_scheme(WebKitURISchemeRequest *req, gpointer user_data)
+{
+    struct al_app *app = (struct al_app *)user_data;
+    const char *uri = webkit_uri_scheme_request_get_uri(req);
+    char *html = al_pages_render_html(app, uri);
     gsize len = strlen(html);
     GInputStream *stream = g_memory_input_stream_new_from_data(html, (gssize)len, g_free);
-    webkit_uri_scheme_request_finish(req, stream, (gint64)len, "text/html; charset=utf-8");
+    webkit_uri_scheme_request_finish(req, stream, (gint64)len, "text/html");
     g_object_unref(stream);
 }
 

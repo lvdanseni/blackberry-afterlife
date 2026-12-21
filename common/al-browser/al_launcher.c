@@ -105,6 +105,17 @@ int main(int argc, char **argv)
     set_subdir_env(cwd, "tmp", "XDG_RUNTIME_DIR");
     set_subdir_env(cwd, "tmp", "TMPDIR");
 
+    /* GStreamer plugin discovery & in-process registry (no fork on QNX) */
+    char gst_dir[600], gst_reg[600];
+    snprintf(gst_dir, sizeof(gst_dir), "%s/lib/gstreamer-1.0", root);
+    snprintf(gst_reg, sizeof(gst_reg), "%s/cache/gst-registry.bin", cwd);
+    if (file_exists(gst_dir)) {
+        setenv("GST_PLUGIN_PATH_1_0", gst_dir, 1);
+        setenv("GST_PLUGIN_SYSTEM_PATH_1_0", "", 1);
+        setenv("GST_REGISTRY_FORK", "no", 1);
+        setenv("GST_REGISTRY", gst_reg, 1);
+    }
+
     snprintf(bin_path, sizeof(bin_path), "%s/bin/al-browser", root);
     argv[0] = bin_path;
     execv(bin_path, argv);

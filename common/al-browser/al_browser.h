@@ -198,5 +198,6 @@ const char *al_reader_mode_script(void);
 
 /* Internal al:// pages and JS bridge (al_pages.c) */
 void al_pages_register(struct al_app *app);
+char *al_pages_render_html(struct al_app *app, const char *page_url);
 
 #endif /* AL_BROWSER_H */
