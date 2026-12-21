@@ -248,7 +248,7 @@ static void on_adblock_saved(GObject *src, GAsyncResult *res, gpointer user_data
     /* Reload from final persisted path so QNX iofdinfo() resolves cleanly */
     if (flt)
         webkit_user_content_filter_unref(flt);
-    webkit_user_content_filter_store_load(app->filter_store, "al-adblock-v2",
+    webkit_user_content_filter_store_load(app->filter_store, "ad",
                                           NULL, on_adblock_loaded, app);
 }
 
@@ -265,37 +265,41 @@ static void on_fonts_saved(GObject *src, GAsyncResult *res, gpointer user_data)
     }
     if (flt)
         webkit_user_content_filter_unref(flt);
-    webkit_user_content_filter_store_load(app->filter_store, "al-blockfonts-v2",
+    webkit_user_content_filter_store_load(app->filter_store, "ft",
                                           NULL, on_fonts_loaded, app);
 }
 
 void al_content_init(struct al_app *app)
 {
+    /* Keep compiled filter paths well under QNX IPC's 127-char fd path limit
+     * even inside long /accounts/1000/appdata/<dname>/data/ sandbox paths. */
     char fdir[320];
-    snprintf(fdir, sizeof(fdir), "%s/filters", app->profile_dir);
+    snprintf(fdir, sizeof(fdir), "%s/f", app->profile_dir);
+    if (strlen(fdir) + 24 >= 126)
+        snprintf(fdir, sizeof(fdir), "/var/tmp/al-f-%u", (unsigned)getuid());
     app->filter_store = webkit_user_content_filter_store_new(fdir);
 
     /* If already compiled on disk, load directly; otherwise compile & reload */
     char p_ad[360], p_ft[360];
-    snprintf(p_ad, sizeof(p_ad), "%s/ContentRuleList-al-adblock-v2", fdir);
-    snprintf(p_ft, sizeof(p_ft), "%s/ContentRuleList-al-blockfonts-v2", fdir);
+    snprintf(p_ad, sizeof(p_ad), "%s/ContentRuleList-ad", fdir);
+    snprintf(p_ft, sizeof(p_ft), "%s/ContentRuleList-ft", fdir);
 
     if (access(p_ad, R_OK) == 0) {
-        webkit_user_content_filter_store_load(app->filter_store, "al-adblock-v2",
+        webkit_user_content_filter_store_load(app->filter_store, "ad",
                                               NULL, on_adblock_loaded, app);
     } else {
         GBytes *ad_bytes = g_bytes_new_static(AL_ADBLOCK_JSON, strlen(AL_ADBLOCK_JSON));
-        webkit_user_content_filter_store_save(app->filter_store, "al-adblock-v2", ad_bytes,
+        webkit_user_content_filter_store_save(app->filter_store, "ad", ad_bytes,
                                               NULL, on_adblock_saved, app);
         g_bytes_unref(ad_bytes);
     }
 
     if (access(p_ft, R_OK) == 0) {
-        webkit_user_content_filter_store_load(app->filter_store, "al-blockfonts-v2",
+        webkit_user_content_filter_store_load(app->filter_store, "ft",
                                               NULL, on_fonts_loaded, app);
     } else {
         GBytes *font_bytes = g_bytes_new_static(AL_BLOCKFONTS_JSON, strlen(AL_BLOCKFONTS_JSON));
-        webkit_user_content_filter_store_save(app->filter_store, "al-blockfonts-v2", font_bytes,
+        webkit_user_content_filter_store_save(app->filter_store, "ft", font_bytes,
                                               NULL, on_fonts_saved, app);
         g_bytes_unref(font_bytes);
     }
