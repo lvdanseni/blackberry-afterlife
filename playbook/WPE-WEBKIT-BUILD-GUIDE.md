@@ -124,8 +124,8 @@ Download the exact upstream source tarballs into `playbook/webkit/src/` and buil
 | 17 | `libepoxy-1.5.10` | Meson | `-Dglx=no -Dx11=false -Degl=yes -Dtests=false` |
 | 18 | `libwpe-1.14.2` | Meson | Default options; produces `libwpe-1.0.so`. |
 | 19 | `gstreamer-1.20.7` | Meson | Use `-include qnx_media_compat.h`. Disable introspection, tests, tools, examples, docs, benchmarks, gst-debug=enabled. |
-| 20 | `gst-plugins-base-1.20.7` | Meson | Enable `app`, `audioconvert`, `audioresample`, `audiotestsrc`, `gio`, `playback`, `typefind`, `videoconvert`, `videorate`, `videoscale`, `videotestsrc`, `volume`. Disable X11/GL/Wayland/Orc. |
-| 21 | `gst-plugins-good-1.20.7` | Meson | Enable `audioparsers`, `autodetect`, `deinterlace`, `flv`, `id3demux`, `isomp4`, `matroska`, `videofilter`, `wavparse`. |
+| 20 | `gst-plugins-base-1.20.7` | Meson | Enable `app`, `audioconvert`, `audiomixer`, `audioresample`, `audiotestsrc`, `gio`, `playback`, `typefind`, `videoconvert`, `videorate`, `videoscale`, `videotestsrc`, `volume`. Disable X11/GL/Wayland/Orc. |
+| 21 | `gst-plugins-good-1.20.7` | Meson | Enable `audiofx`, `audioparsers`, `autodetect`, `deinterlace`, `flv`, `id3demux`, `isomp4`, `matroska`, `videofilter`, `wavparse`. |
 | 22 | `gst-plugins-bad-1.20.7` | Meson | Enable `dash`, `hls`, `id3tag`, `mpegtsdemux`, `subenc`, `videoparsers`. |
 | 23 | `ffmpeg-5.1.4` | Configure (`--arch=arm --cpu=cortex-a9 --enable-neon`) | Shared decoder-only build (`h264`, `vp8`, `vp9`, `mpeg4`, `aac`, `mp3`, `opus`, `vorbis`, `flac`, `pcm*`). |
 | 24 | `gst-libav-1.20.7` | Meson | Links against `ffmpeg-5.1.4`, producing `libgstlibav.so`. |
