@@ -162,12 +162,57 @@ static void apply_view_mode_for_url(struct al_app *app, const char *target_url)
     WebKitSettings *settings = webkit_web_view_get_settings(app->web_view);
     if (settings)
         webkit_settings_set_user_agent(settings, select_ua_for_url(app->desktop_mode, uri));
-    /* Keep internal al:// pages at comfortable 1.0x (or ui_scale) zoom */
-    if (uri && strncmp(uri, "al://", 5) == 0)
+    /* Keep internal al:// pages and HTML5 fullscreen video at 1.0x zoom */
+    if (app->in_fullscreen)
+        webkit_web_view_set_zoom_level(app->web_view, 1.0);
+    else if (uri && strncmp(uri, "al://", 5) == 0)
         webkit_web_view_set_zoom_level(app->web_view, is_bb10_os() ? app->ui_scale : 1.0);
     else
         webkit_web_view_set_zoom_level(app->web_view, app->page_zoom);
     app->bar_dirty = true;
+}
+
+static gboolean finish_enter_fs_cb(gpointer user_data)
+{
+    struct al_app *app = (struct al_app *)user_data;
+    if (app && app->wpe_backend && app->in_fullscreen)
+        wpe_view_backend_dispatch_did_enter_fullscreen(app->wpe_backend);
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean finish_exit_fs_cb(gpointer user_data)
+{
+    struct al_app *app = (struct al_app *)user_data;
+    if (app && app->wpe_backend && !app->in_fullscreen)
+        wpe_view_backend_dispatch_did_exit_fullscreen(app->wpe_backend);
+    return G_SOURCE_REMOVE;
+}
+
+static bool on_wpe_fullscreen(void *userdata, bool enable)
+{
+    struct al_app *app = (struct al_app *)userdata;
+    if (!app || !app->wpe_backend)
+        return false;
+    app->in_fullscreen = enable;
+    if (enable) {
+        app->editing_url = false;
+        virtualkeyboard_hide();
+        al_wpe_view_set_geometry(app->wpe_backend, 0, 0,
+                                 (uint32_t)app->screen_w, (uint32_t)app->screen_h);
+        if (app->web_view)
+            webkit_web_view_set_zoom_level(app->web_view, 1.0);
+        g_idle_add(finish_enter_fs_cb, app);
+    } else {
+        al_wpe_view_set_geometry(app->wpe_backend, 0, app->top_bar_h,
+                                 (uint32_t)app->screen_w,
+                                 (uint32_t)(app->screen_h - app->top_bar_h));
+        apply_view_mode(app);
+        app->bar_dirty = true;
+        g_idle_add(finish_exit_fs_cb, app);
+    }
+    fprintf(stderr, "[al-browser] fullscreen=%d geom=%dx%d\n",
+            enable ? 1 : 0, app->screen_w, enable ? app->screen_h : (app->screen_h - app->top_bar_h));
+    return true;
 }
 
 void apply_view_mode(struct al_app *app)
@@ -253,6 +298,8 @@ static void apply_mode_for_target(struct al_app *app, const char *url, bool use_
 
 void load_al_page(struct al_app *app, const char *page_url)
 {
+    if (app->in_fullscreen)
+        on_wpe_fullscreen(app, false);
     app->editing_url = false;
     app->reader_active = false;
     virtualkeyboard_hide();
@@ -616,6 +663,8 @@ static void draw_button(cairo_t *cr, struct al_app *app, int x, int w,
 
 static void render_top_bar(struct al_app *app)
 {
+    if (app->in_fullscreen)
+        return;
     screen_buffer_t buf = NULL;
     if (screen_get_window_property_pv(app->win, SCREEN_PROPERTY_RENDER_BUFFERS, (void **)&buf) != 0 || !buf)
         return;
@@ -1224,7 +1273,8 @@ static void handle_screen_event(struct al_app *app, screen_event_t sev)
         }
 
         if (app->web_touch_active && id == app->web_touch_id) {
-            int32_t wy = pos[1] - app->top_bar_h;
+            int bar_h = app->in_fullscreen ? 0 : app->top_bar_h;
+            int32_t wy = pos[1] - bar_h;
             if (wy < 0)
                 wy = 0;
             app->touch_cur_x = pos[0];
@@ -1259,7 +1309,7 @@ static void handle_screen_event(struct al_app *app, screen_event_t sev)
         if (type != SCREEN_EVENT_MTOUCH_TOUCH)
             return;
 
-        if (pos[1] < app->top_bar_h) {
+        if (!app->in_fullscreen && pos[1] < app->top_bar_h) {
             app->bar_touch_active = true;
             app->bar_touch_id = id;
             handle_bar_tap(app, pos[0]);
@@ -1280,7 +1330,8 @@ static void handle_screen_event(struct al_app *app, screen_event_t sev)
             app->bar_dirty = true;
         }
 
-        int32_t wy = pos[1] - app->top_bar_h;
+        int bar_h = app->in_fullscreen ? 0 : app->top_bar_h;
+        int32_t wy = pos[1] - bar_h;
         app->web_touch_active = true;
         app->web_touch_id = id;
         app->web_dragging = false;
@@ -1397,10 +1448,15 @@ static gboolean poll_bps_cb(gpointer user_data)
                 g_main_loop_quit(app->loop);
                 return G_SOURCE_REMOVE;
             } else if (code == NAVIGATOR_BACK) {
-                if (webkit_web_view_can_go_back(app->web_view))
+                if (app->in_fullscreen && app->wpe_backend)
+                    wpe_view_backend_dispatch_request_exit_fullscreen(app->wpe_backend);
+                else if (webkit_web_view_can_go_back(app->web_view))
                     webkit_web_view_go_back(app->web_view);
             } else if (code == NAVIGATOR_SWIPE_DOWN) {
-                handle_bar_tap(app, app->url_x + 10);
+                if (app->in_fullscreen && app->wpe_backend)
+                    wpe_view_backend_dispatch_request_exit_fullscreen(app->wpe_backend);
+                else
+                    handle_bar_tap(app, app->url_x + 10);
             } else if (code == NAVIGATOR_LOW_MEMORY) {
                 if (app->web_ctx)
                     webkit_web_context_clear_cache(app->web_ctx);
@@ -1628,6 +1684,7 @@ int main(int argc, char **argv)
     }
 
     app.wpe_backend = wpe_view_backend_create();
+    wpe_view_backend_set_fullscreen_handler(app.wpe_backend, on_wpe_fullscreen, &app);
     al_wpe_view_set_window_group(app.wpe_backend, app.group_name, 0, app.top_bar_h,
                                  (uint32_t)app.screen_w, (uint32_t)(app.screen_h - app.top_bar_h));
 
@@ -1661,6 +1718,12 @@ int main(int argc, char **argv)
         "base-data-directory", data_dir,
         "base-cache-directory", cache_dir,
         NULL);
+    /* Start every launch with a clean memory/disk cache while preserving cookies,
+     * bookmarks, history, and settings. */
+    webkit_website_data_manager_clear(
+        app.data_mgr,
+        WEBKIT_WEBSITE_DATA_MEMORY_CACHE | WEBKIT_WEBSITE_DATA_DISK_CACHE,
+        0, NULL, NULL, NULL);
     app.web_ctx = WEBKIT_WEB_CONTEXT(g_object_new(
         WEBKIT_TYPE_WEB_CONTEXT,
         "website-data-manager", app.data_mgr,

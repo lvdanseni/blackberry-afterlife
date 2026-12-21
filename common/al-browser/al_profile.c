@@ -348,55 +348,19 @@ void al_bookmark_remove(struct al_app *app, int idx)
 
 static void al_tabs_load(struct al_app *app)
 {
-    app->tab_count = 0;
+    /* Always start on a fresh Home tab when launching AL Browser (no stale
+     * session restore across app close/reopen). In-session tabs still work
+     * normally while the app stays open. */
+    app->tab_count = 1;
     app->active_tab = 0;
+    g_strlcpy(app->tabs[0].url, "al://home", sizeof(app->tabs[0].url));
+    g_strlcpy(app->tabs[0].title, "Home", sizeof(app->tabs[0].title));
+    app->tabs[0].scroll_y = 0;
+    app->tabs[0].desktop_mode = app->cfg.default_desktop;
+
     char path[320];
     snprintf(path, sizeof(path), "%s/tabs.tsv", app->profile_dir);
-    FILE *fp = fopen(path, "r");
-    if (fp) {
-        char line[1500];
-        while (fgets(line, sizeof(line), fp) && app->tab_count < AL_MAX_TABS) {
-            size_t len = strlen(line);
-            while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
-                line[--len] = '\0';
-            char *f1 = strchr(line, '\t');
-            if (!f1) continue;
-            *f1++ = '\0';
-            char *f2 = strchr(f1, '\t');
-            if (!f2) continue;
-            *f2++ = '\0';
-            char *f3 = strchr(f2, '\t');
-            if (!f3) continue;
-            *f3++ = '\0';
-            char *f4 = strchr(f3, '\t');
-            if (!f4) continue;
-            *f4++ = '\0';
-
-            if (!f4[0])
-                continue;
-            int idx = app->tab_count++;
-            if (atoi(line) != 0)
-                app->active_tab = idx;
-            app->tabs[idx].desktop_mode = (atoi(f1) != 0);
-            app->tabs[idx].scroll_y = atoi(f2);
-            if (app->tabs[idx].scroll_y < 0)
-                app->tabs[idx].scroll_y = 0;
-            g_strlcpy(app->tabs[idx].title, f3[0] ? f3 : "Tab", sizeof(app->tabs[0].title));
-            g_strlcpy(app->tabs[idx].url, f4, sizeof(app->tabs[0].url));
-        }
-        fclose(fp);
-    }
-
-    if (app->tab_count == 0) {
-        app->tab_count = 1;
-        app->active_tab = 0;
-        g_strlcpy(app->tabs[0].url, "al://home", sizeof(app->tabs[0].url));
-        g_strlcpy(app->tabs[0].title, "Home", sizeof(app->tabs[0].title));
-        app->tabs[0].scroll_y = 0;
-        app->tabs[0].desktop_mode = app->cfg.default_desktop;
-    }
-    if (app->active_tab >= app->tab_count)
-        app->active_tab = 0;
+    unlink(path);
 }
 
 void al_tabs_save(const struct al_app *app)

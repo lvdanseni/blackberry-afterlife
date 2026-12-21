@@ -84,6 +84,7 @@ struct al_app {
     double ui_scale;
     double page_zoom;
     bool desktop_mode;
+    bool in_fullscreen;
     bool reader_active;
     bool bg_cleared;
 

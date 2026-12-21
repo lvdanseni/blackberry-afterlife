@@ -466,6 +466,8 @@ static void apply_window_geometry(struct al_egl_target *t)
     int size[2] = { (int)t->width, (int)t->height };
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_POSITION, pos);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SIZE, size);
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_SIZE, size);
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_BUFFER_SIZE, size);
     screen_flush_context(t->backend->screen_ctx, 0);
 }
 
