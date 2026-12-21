@@ -30,7 +30,7 @@ The browser UI, QNX `libscreen` + EGL backend, launcher `.bar` packaging, and de
 ### Intentional limitations (for 1 GB RAM stability)
 - Only the active tab stays live in `WPEWebProcess` (background tabs freeze to URL + scroll offset, using ~0 RAM).
 - WebGL, WebRTC, and WebAssembly are disabled at build time to keep binary size and RAM low.
-- Video decoding uses ARMv7 NEON software decoding via FFmpeg 5.1.4 (360p/480p recommended on PlayBook's dual-core 1 GHz Cortex-A9).
+- H.264 video on PlayBook uses **Ducati IVA-HD hardware decoding** (`qnxducatih264dec` via `/usr/lib/libdce.so.1` + `/usr/lib/libmemmgr.so.1`) with ARMv7 NEON direct `BGRx` conversion into Cairo; VP8/VP9 and BB10 H.264 use ARMv7 NEON FFmpeg 5.1.4 software decoding.
 - Requires a rooted device (see [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) or [../leap/README.md](../leap/README.md)) because the ~99 MB shared runtime lives in `/var/albrowser/` and the unsigned launcher `.bar` is installed via the developer/PPS installer.
 
 ---
@@ -129,7 +129,7 @@ Download the exact upstream source tarballs into `playbook/webkit/src/` and buil
 | 22 | `gst-plugins-bad-1.20.7` | Meson | Enable `dash`, `hls`, `id3tag`, `mpegtsdemux`, `subenc`, `videoparsers`. |
 | 23 | `ffmpeg-5.1.4` | Configure (`--arch=arm --cpu=cortex-a9 --enable-neon`) | Shared decoder-only build (`h264`, `vp8`, `vp9`, `mpeg4`, `aac`, `mp3`, `opus`, `vorbis`, `flac`, `pcm*`). |
 | 24 | `gst-libav-1.20.7` | Meson | Links against `ffmpeg-5.1.4`, producing `libgstlibav.so`. |
-| 25 | `common/al-browser/gst_qnx_media.c` | GCC shared library | Native QNX GStreamer plugin `libgstqnxmedia.so` (`qnxaudiosink`, `qnxaudiosrc`, `qnxcamerasrc`, `qnxdeviceprovider`) linking `-lasound -lcamapi`. |
+| 25 | `common/al-browser/gst_qnx_media.c` + `gst_qnx_ducati.c` | GCC shared library | Native QNX GStreamer plugin `libgstqnxmedia.so` (`qnxaudiosink`, `qnxaudiosrc`, `qnxcamerasrc`, `qnxdeviceprovider`, plus PlayBook Ducati IVA-HD `qnxducatih264dec` via `dlopen`) linking `-lasound -lcamapi`. |
 
 ### Build the ICU-71-backed `libsqlite3.so.1`
 **Do not use the PlayBook's system `/usr/lib/libsqlite3.so.1`** (it pulls in ICU 46 and Dinkumware `libcpp-ne.so.4`, which crashes GCC 9 `libstdc++.so.6` at startup). Instead, build a clean shared `libsqlite3.so.1` from the SDK's static `libsqlite3S.a` plus our ICU 71 shim:

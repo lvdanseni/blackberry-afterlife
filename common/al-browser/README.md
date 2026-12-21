@@ -19,6 +19,7 @@ It replaces aging 2012-era stock BlackBerry browsers with a native QNX browser t
 - **Instant halt and page jettison:** Tapping the address bar immediately stops active downloads and JS timers so the CPU is free while you type. Navigating, switching tabs, or toggling view mode flushes WebKit's in-memory cache cleanly.
 - **In-browser Media, Camera, Microphone, and GPS:**
   - HTML5 `<video>` and `<audio>` (H.264, VP8, VP9, MPEG-4, AAC, MP3, Opus, Vorbis, FLAC), MSE (`MediaSource`), and WebAudio (`AudioContext` / `OfflineAudioContext`).
+  - **PlayBook Ducati IVA-HD Hardware H.264 Decoding (`qnxducatih264dec`):** Automatically uses PlayBook's native OMAP4430 IVA-HD DSP (`/usr/lib/libdce.so.1` + `/usr/lib/libmemmgr.so.1`) with ARMv7 NEON TILER NV12-to-`BGRx` conversion straight into WebKit's Cairo video sink (zero `videoconvert` CPU overhead, 2x anti-aliased NEON half-scaling for >540p to fit the 1024x600 screen). Falls back seamlessly to FFmpeg NEON `avdec_h264` on BB10 or unsupported streams.
   - Native QNX GStreamer plugin (`libgstqnxmedia.so`) bridging QNX `libasound` (`qnxaudiosink`, `qnxaudiosrc`) and BlackBerry `libcamapi` (`qnxcamerasrc`, `qnxdeviceprovider`) for `navigator.mediaDevices.getUserMedia()`.
   - BlackBerry BPS GPS geolocation bridge (`<bps/geolocation.h>` -> `WebKitGeolocationManager`), opt-in under Settings.
 - **Native integration:** Virtual and physical BlackBerry keyboards, smooth 60 fps momentum scrolling, top-bezel swipe to focus the URL bar, and proper Home Screen launcher `.bar` packages.
@@ -31,7 +32,7 @@ It replaces aging 2012-era stock BlackBerry browsers with a native QNX browser t
 | `al_profile.c` | Atomic persistent storage for `settings.ini`, `bookmarks.tsv`, `tabs.tsv`, `history.tsv`, and per-site `sites.tsv` |
 | `al_content.c` | Native WebKit DFA ad/tracker + web-font blockers, document-start lazy-image script, and on-demand Reader Mode script |
 | `al_pages.c` | Built-in `al://home`, `al://tabs`, `al://history`, and `al://settings` pages plus trusted-origin JS-to-C bridge |
-| `gst_qnx_media.c` | Native QNX 6.5 / BB10 GStreamer 1.0 plugin (`qnxaudiosink`, `qnxaudiosrc`, `qnxcamerasrc`, `qnxdeviceprovider`) |
+| `gst_qnx_media.c`, `gst_qnx_ducati.c` | Native QNX 6.5 / BB10 GStreamer 1.0 plugin (`qnxaudiosink`, `qnxaudiosrc`, `qnxcamerasrc`, `qnxdeviceprovider`, plus PlayBook Ducati IVA-HD hardware H.264 decoder `qnxducatih264dec`) |
 | `wpe_backend_qnx.c`, `al_wpe_backend.h` | Minimal QNX `libscreen` + EGL `libwpe` backend (zero `SCM_RIGHTS`, `dlopen RTLD_GLOBAL` for QNX 6.5 and QNX 8.0 EGL/GLESv2) |
 | `al_launcher.c` | Tiny native `.bar` entry-point stub that auto-detects BB10 vs PlayBook, sets runtime/GStreamer/profile env vars, and `execv()`s in-place |
 | `make_icon.py` | Pure-Python generator for crisp anti-aliased 86/110/144 px PNG launcher icons |

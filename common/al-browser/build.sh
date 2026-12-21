@@ -65,6 +65,26 @@ arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra \
     "$SCRIPT_DIR/al_launcher.c" \
     -o "$OUT/bin/al-launcher"
 
+if [ -d "$SYS/include/gstreamer-1.0" ] && [ -f "$PB_ROOT/webkit/qnx-compat/qnx_media_compat.h" ]; then
+    echo "=== 3b. Building libgstqnxmedia.so (QNX audio/mic/camera + PlayBook Ducati IVA-HD) ==="
+    mkdir -p "$SYS/lib/gstreamer-1.0" "$DIST/lib/gstreamer-1.0"
+    arm-blackberry-qnx8eabi-gcc -O2 -march=armv7-a -mtune=cortex-a9 -mfpu=neon -mfloat-abi=softfp \
+        -Wall -Wextra -fPIC -shared -shared-libgcc \
+        -include "$PB_ROOT/webkit/qnx-compat/qnx_media_compat.h" \
+        -I"$SYS/include/gstreamer-1.0" \
+        -I"$SYS/include/glib-2.0" \
+        -I"$SYS/lib/glib-2.0/include" \
+        "$SCRIPT_DIR/gst_qnx_media.c" \
+        "$SCRIPT_DIR/gst_qnx_ducati.c" \
+        -o "$SYS/lib/gstreamer-1.0/libgstqnxmedia.so" \
+        -L"$SYS/lib" -lgstaudio-1.0 -lgstvideo-1.0 -lgstbase-1.0 -lgstreamer-1.0 \
+        -lgobject-2.0 -lglib-2.0 -lasound -lcamapi -lm \
+        -Wl,-rpath-link,"$SYS/lib:$SDKLIB/lib:$SDKLIB/usr/lib" \
+        -Wl,--allow-shlib-undefined
+    cp -f "$SYS/lib/gstreamer-1.0/libgstqnxmedia.so" "$DIST/lib/gstreamer-1.0/libgstqnxmedia.so"
+    arm-blackberry-qnx8eabi-strip --strip-unneeded "$DIST/lib/gstreamer-1.0/libgstqnxmedia.so"
+fi
+
 echo "=== 4. Generating icons ==="
 python3 "$SCRIPT_DIR/make_icon.py" "$OUT/icons"
 

@@ -789,6 +789,8 @@ static void gst_qnx_device_provider_class_init(GstQnxDeviceProviderClass *klass)
  * Plugin entry point
  * ========================================================================= */
 
+extern gboolean gst_qnx_ducati_register(GstPlugin *plugin);
+
 static gboolean plugin_init(GstPlugin *plugin)
 {
     gboolean ok = TRUE;
@@ -797,6 +799,7 @@ static gboolean plugin_init(GstPlugin *plugin)
     ok &= gst_element_register(plugin, "qnxcamerasrc", GST_RANK_PRIMARY, GST_TYPE_QNX_CAMERA_SRC);
     ok &= gst_device_provider_register(plugin, "qnxdeviceprovider", GST_RANK_PRIMARY,
                                        GST_TYPE_QNX_DEVICE_PROVIDER);
+    ok &= gst_qnx_ducati_register(plugin);
     return ok;
 }
 
