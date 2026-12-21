@@ -165,8 +165,12 @@ static void apply_view_mode_for_url(struct al_app *app, const char *target_url)
         return;
     const char *uri = (target_url && target_url[0]) ? target_url : webkit_web_view_get_uri(app->web_view);
     WebKitSettings *settings = webkit_web_view_get_settings(app->web_view);
-    if (settings)
-        webkit_settings_set_user_agent(settings, select_ua_for_url(app->desktop_mode, uri));
+    if (settings) {
+        const char *want_ua = select_ua_for_url(app->desktop_mode, uri);
+        const char *cur_ua = webkit_settings_get_user_agent(settings);
+        if (!cur_ua || strcmp(cur_ua, want_ua) != 0)
+            webkit_settings_set_user_agent(settings, want_ua);
+    }
     /* Keep internal al:// pages and HTML5 fullscreen video at 1.0x zoom */
     if (app->in_fullscreen)
         webkit_web_view_set_zoom_level(app->web_view, 1.0);
@@ -247,7 +251,8 @@ static void init_fs_exit_overlay(struct al_app *app)
     }
     screen_join_window_group(app->fs_btn_win, app->group_name);
 
-    int usage = SCREEN_USAGE_WRITE | SCREEN_USAGE_NATIVE;
+    int usage = SCREEN_USAGE_WRITE | SCREEN_USAGE_NATIVE |
+                (is_bb10_os() ? SCREEN_USAGE_ROTATION : 0);
     int format = SCREEN_FORMAT_RGBA8888;
     int transp = SCREEN_TRANSPARENCY_SOURCE_OVER;
     int zorder = 10;
@@ -338,11 +343,15 @@ static void init_fs_exit_overlay(struct al_app *app)
     screen_flush_context(app->screen_ctx, 0);
 }
 
+static void render_top_bar(struct al_app *app);
+
 static bool on_wpe_fullscreen(void *userdata, bool enable)
 {
     struct al_app *app = (struct al_app *)userdata;
     if (!app || !app->wpe_backend)
         return false;
+    if (app->in_fullscreen == enable)
+        return true;
     app->in_fullscreen = enable;
     if (enable) {
         app->editing_url = false;
@@ -365,6 +374,8 @@ static bool on_wpe_fullscreen(void *userdata, bool enable)
         apply_view_mode(app);
         app->bg_cleared = false;
         app->bar_dirty = true;
+        render_top_bar(app);
+        screen_flush_context(app->screen_ctx, 0);
         g_idle_add(finish_exit_fs_cb, app);
     }
     fprintf(stderr, "[al-browser] fullscreen=%d geom=%dx%d\n",
@@ -818,7 +829,7 @@ static void draw_button(cairo_t *cr, struct al_app *app, int x, int w,
 
 static void render_top_bar(struct al_app *app)
 {
-    if (app->in_fullscreen)
+    if (app->in_fullscreen && app->bg_cleared)
         return;
     screen_buffer_t buf = NULL;
     if (screen_get_window_property_pv(app->win, SCREEN_PROPERTY_RENDER_BUFFERS, (void **)&buf) != 0 || !buf)
@@ -834,6 +845,22 @@ static void render_top_bar(struct al_app *app)
     cairo_surface_t *surf = cairo_image_surface_create_for_data(
         (unsigned char *)ptr, CAIRO_FORMAT_ARGB32, app->screen_w, app->screen_h, stride);
     cairo_t *cr = cairo_create(surf);
+
+    if (app->in_fullscreen) {
+        /* Keep app->win realized and freshly posted after orientation buffer
+         * recreation or Active Frame restore so BB10 navigator never detaches
+         * the display layer or stalls hdcovers_wait_for_post for 6 seconds. */
+        cairo_set_source_rgb(cr, 0.0, 0.0, 0.0);
+        cairo_rectangle(cr, 0, 0, app->screen_w, app->screen_h);
+        cairo_fill(cr);
+        cairo_destroy(cr);
+        cairo_surface_destroy(surf);
+        int full[4] = { 0, 0, app->screen_w, app->screen_h };
+        screen_post_window(app->win, buf, 1, full, 0);
+        app->bg_cleared = true;
+        app->bar_dirty = false;
+        return;
+    }
 
     double s = app->ui_scale;
     double pad_y = 6.0 * s;
@@ -1677,20 +1704,31 @@ static void handle_orientation_change(struct al_app *app, int angle)
     compute_layout(app);
 
     int size[2] = { app->screen_w, app->screen_h };
-    screen_destroy_window_buffers(app->win);
+    int src_pos[2] = { 0, 0 };
+    /* app->win is created with SCREEN_USAGE_ROTATION on BB10 so QNX Screen
+     * reconfigures the existing backing buffer in-place without destroying or
+     * reallocating WFD images (zero memory leak, zero unrealize). */
     screen_set_window_property_iv(app->win, SCREEN_PROPERTY_ROTATION, &angle);
     screen_set_window_property_iv(app->win, SCREEN_PROPERTY_SIZE, size);
     screen_set_window_property_iv(app->win, SCREEN_PROPERTY_BUFFER_SIZE, size);
-    screen_create_window_buffers(app->win, 1);
+    screen_set_window_property_iv(app->win, SCREEN_PROPERTY_SOURCE_POSITION, src_pos);
+    screen_set_window_property_iv(app->win, SCREEN_PROPERTY_SOURCE_SIZE, size);
 
     if (app->fs_btn_win) {
         int margin = (int)(14.0 * app->ui_scale + 0.5);
         app->fs_btn_x = app->screen_w - app->fs_btn_w - margin;
         app->fs_btn_y = margin;
         int fpos[2] = { app->fs_btn_x, app->fs_btn_y };
-        screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_ROTATION, &angle);
+        /* fs_btn_win is a SCREEN_CHILD_WINDOW and inherits app->win's rotation */
         screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_POSITION, fpos);
     }
+
+    /* Post app->win immediately before resizing WPE so app->win is always
+     * realized in the new orientation right away. */
+    app->bg_cleared = false;
+    app->bar_dirty = true;
+    render_top_bar(app);
+    screen_flush_context(app->screen_ctx, 0);
 
     if (app->wpe_backend) {
         if (app->in_fullscreen)
@@ -1703,10 +1741,6 @@ static void handle_orientation_change(struct al_app *app, int angle)
     }
 
     apply_view_mode(app);
-    app->bg_cleared = false;
-    app->bar_dirty = true;
-    render_top_bar(app);
-    screen_flush_context(app->screen_ctx, 0);
     fprintf(stderr, "[al-browser] orientation=%d geom=%dx%d fs=%d zoom=%.2f\n",
             angle, app->screen_w, app->screen_h, app->in_fullscreen ? 1 : 0, app->page_zoom);
 }
@@ -1751,6 +1785,15 @@ static gboolean poll_bps_cb(gpointer user_data)
             } else if (code == NAVIGATOR_ORIENTATION) {
                 handle_orientation_change(app, navigator_event_get_orientation_angle(ev));
                 navigator_done_orientation(ev);
+            } else if (code == NAVIGATOR_WINDOW_ACTIVE ||
+                       (code == NAVIGATOR_WINDOW_STATE &&
+                        navigator_event_get_window_state(ev) == NAVIGATOR_WINDOW_FULLSCREEN)) {
+                /* Re-post app->win right away when restored from an Active Frame
+                 * so BB10 navigator's hdcovers_wait_for_post completes instantly. */
+                app->bg_cleared = false;
+                app->bar_dirty = true;
+                render_top_bar(app);
+                screen_flush_context(app->screen_ctx, 0);
             }
         }
     }
@@ -1964,7 +2007,8 @@ int main(int argc, char **argv)
     setenv("AL_WPE_GROUP", app.group_name, 1);
     screen_create_window_group(app.win, app.group_name);
 
-    int usage = SCREEN_USAGE_WRITE | SCREEN_USAGE_NATIVE;
+    int usage = SCREEN_USAGE_WRITE | SCREEN_USAGE_NATIVE |
+                (is_bb10_os() ? SCREEN_USAGE_ROTATION : 0);
     int format = SCREEN_FORMAT_RGBA8888;
     int size[2] = { app.screen_w, app.screen_h };
     int sens = SCREEN_SENSITIVITY_ALWAYS;
@@ -1974,11 +2018,10 @@ int main(int argc, char **argv)
         screen_set_window_property_iv(app.win, SCREEN_PROPERTY_ROTATION, &app.orientation);
     screen_set_window_property_iv(app.win, SCREEN_PROPERTY_SIZE, size);
     screen_set_window_property_iv(app.win, SCREEN_PROPERTY_BUFFER_SIZE, size);
+    screen_set_window_property_iv(app.win, SCREEN_PROPERTY_SOURCE_SIZE, size);
     screen_set_window_property_iv(app.win, SCREEN_PROPERTY_SENSITIVITY, &sens);
     screen_create_window_buffers(app.win, 1);
     init_fs_exit_overlay(&app);
-    if (app.fs_btn_win && app.orientation != 0)
-        screen_set_window_property_iv(app.fs_btn_win, SCREEN_PROPERTY_ROTATION, &app.orientation);
 
     screen_request_events(app.screen_ctx);
     navigator_request_events(0);
@@ -2003,10 +2046,13 @@ int main(int argc, char **argv)
     WebKitWebViewBackend *wk_backend = webkit_web_view_backend_new(
         app.wpe_backend, (GDestroyNotify)wpe_view_backend_destroy, app.wpe_backend);
 
-    guint mem_limit = is_bb10_os() ? 360 : 220;
+    /* On 2 GB BB10 devices (Leap/Z10/Z30/Classic), BB10 + Android Runtime
+     * leave ~370-420 MB free and MemoryMonitor terminates the foreground app
+     * below 150 MB free; keep WPE's soft/strict GC thresholds below that. */
+    guint mem_limit = 220;
     const char *env_ram = getenv("PHY_RAM_SIZE_KB");
     if (env_ram && atoi(env_ram) >= 2800000)
-        mem_limit = 512;
+        mem_limit = 380;
     const char *env_mem = getenv("AL_MEM_LIMIT_MB");
     if (env_mem && atoi(env_mem) >= 128)
         mem_limit = (guint)atoi(env_mem);

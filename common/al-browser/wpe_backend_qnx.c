@@ -503,6 +503,8 @@ struct al_egl_target {
     uint32_t height;
     int32_t rotation;
     int is_playbook;
+    uint32_t native_short;
+    uint32_t native_long;
     uint32_t buf_w;
     uint32_t buf_h;
 };
@@ -539,34 +541,43 @@ static void apply_window_geometry_locked(struct al_egl_target *t, bool recreate_
     if (!t->win || !t->backend || !t->backend->screen_ctx)
         return;
 
-    int rot = t->rotation;
     if (recreate_buffers && !t->is_playbook) {
         /* Called from egl_target_resize() on the Compositor thread while
          * GLContextEGL has released the EGLSurface (patch 0008). Recreate the
          * QNX Screen buffers at the new full orientation size so BB10 Adreno
-         * keeps exact screen-sized EGL buffers with zero fillrate penalty. */
-        uint32_t full_w = t->width;
-        uint32_t full_h = t->height + (t->y > 0 ? (uint32_t)t->y : 0u);
-        int pos[2] = { t->x, t->y };
+         * keeps exact screen-sized EGL buffers with zero fillrate penalty.
+         * Note: t->win is a SCREEN_CHILD_WINDOW and inherits parent app->win's
+         * SCREEN_PROPERTY_ROTATION, so do NOT set ROTATION on t->win (doing so
+         * double-rotates the child window sideways!).
+         * Derive full_w/full_h and pos_y from native screen dimensions rather
+         * than t->y so an out-of-order AL_CMD_RESIZE can never miscompute the
+         * buffer size or y offset. */
+        bool landscape = (t->width > t->height);
+        uint32_t full_w = landscape ? t->native_long : t->native_short;
+        uint32_t full_h = landscape ? t->native_short : t->native_long;
+        if (full_w < t->width) full_w = t->width;
+        if (full_h < t->height) full_h = t->height;
+        int32_t pos_y = (full_h > t->height) ? (int32_t)(full_h - t->height) : 0;
+        int pos[2] = { t->x, pos_y };
         int size[2] = { (int)t->width, (int)t->height };
-        int src_pos[2] = { 0, (int)(full_h > t->height ? (full_h - t->height) : 0) };
+        int src_pos[2] = { 0, pos_y };
         int bsize[2] = { (int)full_w, (int)full_h };
 
-        screen_destroy_window_buffers(t->win);
-        screen_set_window_property_iv(t->win, SCREEN_PROPERTY_ROTATION, &rot);
+        /* t->win is created with SCREEN_USAGE_ROTATION on BB10 so QNX Screen
+         * reconfigures its existing 3 EGL buffers in-place on BUFFER_SIZE
+         * change (matching BB10 native apps like sys.keyboard): zero WFD
+         * buffer reallocation, zero screen memory leak, zero EFAULT races. */
+        int brc = screen_set_window_property_iv(t->win, SCREEN_PROPERTY_BUFFER_SIZE, bsize);
+        if (brc != 0)
+            fprintf(stderr, "[al-wpe] SCREEN_PROPERTY_BUFFER_SIZE(%ux%u) failed: %s\n",
+                    full_w, full_h, strerror(errno));
         screen_set_window_property_iv(t->win, SCREEN_PROPERTY_POSITION, pos);
         screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SIZE, size);
         screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_POSITION, src_pos);
         screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_SIZE, size);
-        screen_set_window_property_iv(t->win, SCREEN_PROPERTY_BUFFER_SIZE, bsize);
-        if (screen_create_window_buffers(t->win, 3) != 0 &&
-            screen_create_window_buffers(t->win, 2) != 0) {
-            fprintf(stderr, "[al-wpe] screen_create_window_buffers(rotate %ux%u) failed: %s\n",
-                    full_w, full_h, strerror(errno));
-        } else {
-            t->buf_w = full_w;
-            t->buf_h = full_h;
-        }
+        t->buf_w = full_w;
+        t->buf_h = full_h;
+        t->y = pos_y;
         screen_flush_context(t->backend->screen_ctx, 0);
         return;
     }
@@ -575,11 +586,12 @@ static void apply_window_geometry_locked(struct al_egl_target *t, bool recreate_
      * BUFFER_SIZE: crop via SOURCE_POSITION/SOURCE_SIZE to match glViewport. */
     uint32_t sw = t->width > t->buf_w ? t->buf_w : t->width;
     uint32_t sh = t->height > t->buf_h ? t->buf_h : t->height;
-    int pos[2] = { t->x, t->y };
+    int32_t pos_y = (t->buf_h > sh) ? (int32_t)(t->buf_h - sh) : 0;
+    int pos[2] = { t->x, pos_y };
     int size[2] = { (int)sw, (int)sh };
-    int src_pos[2] = { 0, (int)(t->buf_h > sh ? (t->buf_h - sh) : 0) };
+    int src_pos[2] = { 0, pos_y };
     int src_size[2] = { (int)sw, (int)sh };
-    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_ROTATION, &rot);
+    t->y = pos_y;
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_POSITION, pos);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SIZE, size);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_POSITION, src_pos);
@@ -594,9 +606,12 @@ static gboolean target_io_cb(GIOChannel *src, GIOCondition cond, gpointer user_d
     if (cond & (G_IO_HUP | G_IO_ERR | G_IO_NVAL))
         return G_SOURCE_REMOVE;
 
+    /* Drain IPC only; never call libscreen from the main thread because
+     * t->backend->screen_ctx and t->win are owned by the Compositor thread
+     * (egl_target_resize + Adreno EGL). Every geometry/fullscreen/rotation
+     * change triggers wpe_view_backend_dispatch_set_size -> egl_target_resize. */
     pthread_mutex_lock(&t->lock);
-    if (drain_ipc_locked(t) && !target_needs_buf_resize_locked(t))
-        apply_window_geometry_locked(t, false);
+    drain_ipc_locked(t);
     pthread_mutex_unlock(&t->lock);
     return G_SOURCE_CONTINUE;
 }
@@ -730,15 +745,16 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
     t->is_playbook = (access("/usr/lib/graphics/omap4430", F_OK) == 0);
     t->buf_w = t->width;
     t->buf_h = t->height + (t->y > 0 ? (uint32_t)t->y : 0u);
+    t->native_short = t->buf_w < t->buf_h ? t->buf_w : t->buf_h;
+    t->native_long = t->buf_w > t->buf_h ? t->buf_w : t->buf_h;
 
-    int usage = SCREEN_USAGE_OPENGL_ES2;
+    int usage = SCREEN_USAGE_OPENGL_ES2 | (t->is_playbook ? 0 : SCREEN_USAGE_ROTATION);
     /* PlayBook's OMAP4430 io-winmgr alpha-blends RGBA8888 windows on the GPU
      * (~62 ms/frame); RGBX8888 marks the opaque WebKit viewport for direct
      * scanout (~16 ms/frame) while triple buffering avoids double-buffer
      * stalls between SGX540 and io-winmgr. Keep RGBA8888 on BB10 where we
      * have not verified RGBX8888 against Adreno's EGL config matching. */
     int format = t->is_playbook ? SCREEN_FORMAT_RGBX8888 : SCREEN_FORMAT_RGBA8888;
-    int rot = t->rotation;
     int interval = 1;
     int zorder = 5;
     int sens = SCREEN_SENSITIVITY_NEVER;
@@ -749,7 +765,6 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
 
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_USAGE, &usage);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_FORMAT, &format);
-    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_ROTATION, &rot);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SWAP_INTERVAL, &interval);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_ZORDER, &zorder);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SENSITIVITY, &sens);
