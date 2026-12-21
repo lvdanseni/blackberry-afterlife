@@ -42,9 +42,41 @@ static const char *AL_UA_MOBILE =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
 
+/* YouTube disables adaptive DASH/MSE for iPhone Safari UA and fails on videos
+ * lacking legacy muxed streams; Android Chrome UA enables H.264+AAC MSE. */
+static const char *AL_UA_MOBILE_YT =
+    "Mozilla/5.0 (Linux; Android 13; Pixel 7) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36";
+
 static const char *AL_UA_DESKTOP =
     "Mozilla/5.0 (X11; Linux armv7l) "
     "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Safari/605.1.15";
+
+static bool is_youtube_url(const char *url)
+{
+    if (!url)
+        return false;
+    const char *p = strstr(url, "://");
+    if (!p)
+        return false;
+    p += 3;
+    const char *end = p;
+    while (*end && *end != '/' && *end != ':' && *end != '?' && *end != '#')
+        end++;
+    size_t len = (size_t)(end - p);
+    if (len == 11 && g_ascii_strncasecmp(p, "youtube.com", 11) == 0) return true;
+    if (len > 12 && g_ascii_strncasecmp(end - 12, ".youtube.com", 12) == 0) return true;
+    if (len == 8 && g_ascii_strncasecmp(p, "youtu.be", 8) == 0) return true;
+    if (len > 9 && g_ascii_strncasecmp(end - 9, ".youtu.be", 9) == 0) return true;
+    return false;
+}
+
+static const char *select_ua_for_url(bool desktop_mode, const char *url)
+{
+    if (desktop_mode)
+        return AL_UA_DESKTOP;
+    return is_youtube_url(url) ? AL_UA_MOBILE_YT : AL_UA_MOBILE;
+}
 
 static uint32_t now_ms(void)
 {
@@ -121,21 +153,26 @@ static void compute_layout(struct al_app *app)
         app->url_w = 110;
 }
 
-void apply_view_mode(struct al_app *app)
+static void apply_view_mode_for_url(struct al_app *app, const char *target_url)
 {
     app->page_zoom = compute_zoom_for_mode(app);
     if (!app->web_view)
         return;
+    const char *uri = (target_url && target_url[0]) ? target_url : webkit_web_view_get_uri(app->web_view);
     WebKitSettings *settings = webkit_web_view_get_settings(app->web_view);
     if (settings)
-        webkit_settings_set_user_agent(settings, app->desktop_mode ? AL_UA_DESKTOP : AL_UA_MOBILE);
+        webkit_settings_set_user_agent(settings, select_ua_for_url(app->desktop_mode, uri));
     /* Keep internal al:// pages at comfortable 1.0x (or ui_scale) zoom */
-    const char *uri = webkit_web_view_get_uri(app->web_view);
     if (uri && strncmp(uri, "al://", 5) == 0)
         webkit_web_view_set_zoom_level(app->web_view, is_bb10_os() ? app->ui_scale : 1.0);
     else
         webkit_web_view_set_zoom_level(app->web_view, app->page_zoom);
     app->bar_dirty = true;
+}
+
+void apply_view_mode(struct al_app *app)
+{
+    apply_view_mode_for_url(app, NULL);
 }
 
 void apply_settings_live(struct al_app *app)
@@ -211,7 +248,7 @@ static void apply_mode_for_target(struct al_app *app, const char *url, bool use_
         app->desktop_mode = tab_mode;
     else
         app->desktop_mode = app->cfg.default_desktop;
-    apply_view_mode(app);
+    apply_view_mode_for_url(app, url);
 }
 
 void load_al_page(struct al_app *app, const char *page_url)
@@ -956,6 +993,20 @@ static gboolean on_decide_policy(WebKitWebView *view,
             webkit_policy_decision_ignore(decision);
             load_al_page(app, target);
             return TRUE;
+        }
+        if (act && webkit_navigation_action_get_navigation_type(act) == WEBKIT_NAVIGATION_TYPE_LINK_CLICKED &&
+            uri && (strncmp(uri, "https://", 8) == 0 || strncmp(uri, "http://", 7) == 0)) {
+            WebKitSettings *settings = webkit_web_view_get_settings(view);
+            const char *cur_ua = settings ? webkit_settings_get_user_agent(settings) : NULL;
+            const char *want_ua = select_ua_for_url(app->desktop_mode, uri);
+            if (settings && (!cur_ua || strcmp(cur_ua, want_ua) != 0)) {
+                char target[1024];
+                g_strlcpy(target, uri, sizeof(target));
+                webkit_settings_set_user_agent(settings, want_ua);
+                webkit_policy_decision_ignore(decision);
+                webkit_web_view_load_uri(view, target);
+                return TRUE;
+            }
         }
     } else if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
         WebKitNavigationPolicyDecision *nav_dec = WEBKIT_NAVIGATION_POLICY_DECISION(decision);

@@ -111,7 +111,9 @@ typedef struct {
 #define DUC_MAX_SLOTS 16
 
 static pthread_mutex_t g_duc_lock = PTHREAD_MUTEX_INITIALIZER;
-static int g_duc_loaded = 0;
+static pthread_cond_t  g_duc_cond = PTHREAD_COND_INITIALIZER;
+static int g_duc_loaded = 0;   /* 0=unloaded, 1=loaded, -1=unavailable */
+static int g_duc_state  = 0;   /* 0=idle, 1=opening, 2=ready, -1=failed, -2=timed_out */
 static void *g_duc_engine = NULL;
 
 static void   *(*p_Engine_open)(char *, void *, int *) = NULL;
@@ -127,6 +129,78 @@ static void    *(*p_MemMgr_Alloc)(DucMemAllocBlock *, int) = NULL;
 static int      (*p_MemMgr_Free)(void *) = NULL;
 static uint32_t (*p_TilerMem_VirtToPhys)(void *) = NULL;
 
+static void *duc_engine_open_thread(void *arg)
+{
+    int reopen = (int)(intptr_t)arg;
+    if (reopen) {
+        void *old_eng = NULL;
+        pthread_mutex_lock(&g_duc_lock);
+        old_eng = g_duc_engine;
+        g_duc_engine = NULL;
+        pthread_mutex_unlock(&g_duc_lock);
+        if (old_eng && p_Engine_close)
+            p_Engine_close(old_eng);
+    }
+
+    int ec = 0;
+    void *eng = p_Engine_open ? p_Engine_open((char *)"ivahd_vidsvr", NULL, &ec) : NULL;
+
+    pthread_mutex_lock(&g_duc_lock);
+    g_duc_engine = eng;
+    g_duc_state = (eng != NULL) ? 2 : -1;
+    pthread_cond_broadcast(&g_duc_cond);
+    pthread_mutex_unlock(&g_duc_lock);
+    return NULL;
+}
+
+static int duc_open_engine_locked(int reopen)
+{
+    /* Wait up to 1.5s for Engine_open("ivahd_vidsvr"). On PlayBook QNX 6.5,
+     * syslink can wedge after an Ipu_pm.c M3 hibernation error, making
+     * Engine_open block indefinitely; timing out lets GStreamer fall back
+     * cleanly to NEON avdec_h264 instead of hanging every video at 0:00. */
+    if (!reopen && g_duc_state == 2 && g_duc_engine)
+        return 0;
+    if (g_duc_state == -2)
+        return -1; /* Previous Engine_open thread is still blocked inside syslink */
+
+    if (g_duc_state != 1) {
+        g_duc_state = 1;
+        pthread_attr_t attr;
+        pthread_t th;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&th, &attr, duc_engine_open_thread, (void *)(intptr_t)reopen) != 0) {
+            pthread_attr_destroy(&attr);
+            g_duc_state = -1;
+            return -1;
+        }
+        pthread_attr_destroy(&attr);
+    }
+
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    ts.tv_sec += 1;
+    ts.tv_nsec += 500000000L;
+    if (ts.tv_nsec >= 1000000000L) {
+        ts.tv_sec += 1;
+        ts.tv_nsec -= 1000000000L;
+    }
+
+    while (g_duc_state == 1) {
+        int rc = pthread_cond_timedwait(&g_duc_cond, &g_duc_lock, &ts);
+        if (rc != 0)
+            break;
+    }
+    if (g_duc_state == 1) {
+        g_duc_state = -2;
+        fprintf(stderr, "[ducati] Engine_open(ivahd_vidsvr) timed out (syslink busy/wedged); falling back to software H.264\n");
+        fflush(stderr);
+        return -1;
+    }
+    return (g_duc_state == 2 && g_duc_engine != NULL) ? 0 : -1;
+}
+
 static int duc_ensure_engine(void)
 {
     pthread_mutex_lock(&g_duc_lock);
@@ -135,6 +209,7 @@ static int duc_ensure_engine(void)
         void *hmem = dlopen("/usr/lib/libmemmgr.so.1", RTLD_NOW | RTLD_LOCAL);
         if (!hdce || !hmem) {
             g_duc_loaded = -1;
+            g_duc_state = -1;
             pthread_mutex_unlock(&g_duc_lock);
             return -1;
         }
@@ -154,11 +229,7 @@ static int duc_ensure_engine(void)
                         p_VIDDEC3_process && p_VIDDEC3_delete &&
                         p_MemMgr_Alloc && p_MemMgr_Free && p_TilerMem_VirtToPhys) ? 1 : -1;
     }
-    if (g_duc_loaded == 1 && !g_duc_engine) {
-        int ec = 0;
-        g_duc_engine = p_Engine_open((char *)"ivahd_vidsvr", NULL, &ec);
-    }
-    int ok = (g_duc_loaded == 1 && g_duc_engine != NULL) ? 0 : -1;
+    int ok = (g_duc_loaded == 1) ? duc_open_engine_locked(0) : -1;
     pthread_mutex_unlock(&g_duc_lock);
     return ok;
 }
@@ -170,12 +241,7 @@ static int duc_reopen_engine(void)
         pthread_mutex_unlock(&g_duc_lock);
         return -1;
     }
-    if (g_duc_engine && p_Engine_close)
-        p_Engine_close(g_duc_engine);
-    g_duc_engine = NULL;
-    int ec = 0;
-    g_duc_engine = p_Engine_open((char *)"ivahd_vidsvr", NULL, &ec);
-    int ok = (g_duc_engine != NULL) ? 0 : -1;
+    int ok = duc_open_engine_locked(1);
     pthread_mutex_unlock(&g_duc_lock);
     return ok;
 }
@@ -574,6 +640,12 @@ typedef struct {
 
     int       frames_decoded;
     int       consec_errs;
+
+    int       is_avc;
+    int       nal_len_size;
+    uint8_t   sps_pps_annexb[2048];
+    uint32_t  sps_pps_len;
+    int       sent_sps_pps;
 } GstQnxDucatiH264Dec;
 
 typedef struct {
@@ -589,7 +661,7 @@ static GstStaticPadTemplate duc_sink_tmpl = GST_STATIC_PAD_TEMPLATE(
     GST_PAD_ALWAYS,
     GST_STATIC_CAPS(
         "video/x-h264, "
-        "stream-format = (string) byte-stream, "
+        "stream-format = (string) { byte-stream, avc, avc3 }, "
         "alignment = (string) au, "
         "width = (int) [ 64, 1920 ], "
         "height = (int) [ 64, 1088 ]"));
@@ -637,6 +709,116 @@ static void duc_teardown(GstQnxDucatiH264Dec *self)
     if (self->dce_outArgs) { p_dce_free(self->dce_outArgs); self->dce_outArgs = NULL; }
     self->codec_w = 0;
     self->codec_h = 0;
+    self->frames_decoded = 0;
+    self->consec_errs = 0;
+    self->sent_sps_pps = 0;
+}
+
+static void duc_parse_avcc_codec_data(GstQnxDucatiH264Dec *self, GstBuffer *codec_data)
+{
+    self->nal_len_size = 4;
+    self->sps_pps_len = 0;
+    self->sent_sps_pps = 0;
+    if (!codec_data)
+        return;
+
+    GstMapInfo map;
+    if (!gst_buffer_map(codec_data, &map, GST_MAP_READ))
+        return;
+    const uint8_t *d = map.data;
+    size_t sz = map.size;
+    if (sz >= 7 && d[0] == 1) {
+        self->nal_len_size = (d[4] & 3) + 1;
+        size_t pos = 5;
+        int num_sps = d[pos++] & 0x1f;
+        uint32_t out = 0;
+        for (int i = 0; i < num_sps && pos + 2 <= sz; i++) {
+            uint16_t nlen = (uint16_t)((d[pos] << 8) | d[pos + 1]);
+            pos += 2;
+            if (pos + nlen > sz) break;
+            if (out + 4 + nlen <= sizeof(self->sps_pps_annexb)) {
+                self->sps_pps_annexb[out++] = 0;
+                self->sps_pps_annexb[out++] = 0;
+                self->sps_pps_annexb[out++] = 0;
+                self->sps_pps_annexb[out++] = 1;
+                memcpy(self->sps_pps_annexb + out, d + pos, nlen);
+                out += nlen;
+            }
+            pos += nlen;
+        }
+        if (pos < sz) {
+            int num_pps = d[pos++];
+            for (int i = 0; i < num_pps && pos + 2 <= sz; i++) {
+                uint16_t nlen = (uint16_t)((d[pos] << 8) | d[pos + 1]);
+                pos += 2;
+                if (pos + nlen > sz) break;
+                if (out + 4 + nlen <= sizeof(self->sps_pps_annexb)) {
+                    self->sps_pps_annexb[out++] = 0;
+                    self->sps_pps_annexb[out++] = 0;
+                    self->sps_pps_annexb[out++] = 0;
+                    self->sps_pps_annexb[out++] = 1;
+                    memcpy(self->sps_pps_annexb + out, d + pos, nlen);
+                    out += nlen;
+                }
+                pos += nlen;
+            }
+        }
+        self->sps_pps_len = out;
+    }
+    gst_buffer_unmap(codec_data, &map);
+}
+
+static uint32_t duc_convert_avc_to_annexb(GstQnxDucatiH264Dec *self,
+                                          const uint8_t *src, size_t src_len,
+                                          uint8_t *dst, uint32_t dst_cap)
+{
+    int nls = self->nal_len_size;
+    if (nls < 1 || nls > 4) nls = 4;
+
+    /* Scan once to check if this AU contains an IDR slice (NAL type 5) or SPS (7) */
+    int has_idr = 0, has_sps = 0;
+    size_t p = 0;
+    while (p + (size_t)nls <= src_len) {
+        uint32_t nlen = 0;
+        for (int k = 0; k < nls; k++)
+            nlen = (nlen << 8) | src[p + (size_t)k];
+        p += (size_t)nls;
+        if (nlen == 0 || p + nlen > src_len)
+            break;
+        int ntype = src[p] & 0x1f;
+        if (ntype == 5) has_idr = 1;
+        if (ntype == 7) has_sps = 1;
+        p += nlen;
+    }
+
+    uint32_t out = 0;
+    if (self->sps_pps_len > 0 && !has_sps && (!self->sent_sps_pps || has_idr)) {
+        if (self->sps_pps_len <= dst_cap) {
+            memcpy(dst, self->sps_pps_annexb, self->sps_pps_len);
+            out += self->sps_pps_len;
+            self->sent_sps_pps = 1;
+        }
+    }
+
+    p = 0;
+    while (p + (size_t)nls <= src_len) {
+        uint32_t nlen = 0;
+        for (int k = 0; k < nls; k++)
+            nlen = (nlen << 8) | src[p + (size_t)k];
+        p += (size_t)nls;
+        if (nlen == 0 || p + nlen > src_len)
+            break;
+        if (out + 4 + nlen > dst_cap)
+            break;
+        dst[out++] = 0;
+        dst[out++] = 0;
+        dst[out++] = 0;
+        dst[out++] = 1;
+        memcpy(dst + out, src + p, nlen);
+        out += nlen;
+        p += nlen;
+    }
+    return out;
 }
 
 static int duc_setup_codec(GstQnxDucatiH264Dec *self, int w, int h, const DucSpsInfo *sps)
@@ -783,6 +965,9 @@ static int duc_setup_codec(GstQnxDucatiH264Dec *self, int w, int h, const DucSps
     self->codec_h = h;
     self->pad_w = pad_w;
     self->pad_h = pad_h;
+    fprintf(stderr, "[ducati] IVA-HD ready: in=%dx%d -> out=%dx%d fmt=%s half=%d pad=%dx%d slots=%d\n",
+            w, h, self->out_w, self->out_h, gst_video_format_to_string(self->out_fmt),
+            self->half_scale, pad_w, pad_h, self->num_slots);
     GST_WARNING_OBJECT(self, "Ducati IVA-HD ready: %dx%d -> out=%dx%d fmt=%s pad=%dx%d slots=%d",
                        w, h, self->out_w, self->out_h, gst_video_format_to_string(self->out_fmt),
                        pad_w, pad_h, self->num_slots);
@@ -914,8 +1099,22 @@ static gboolean duc_set_format(GstVideoDecoder *decoder, GstVideoCodecState *sta
         self->output_state->info.colorimetry.primaries = GST_VIDEO_COLOR_PRIMARIES_BT709;
     }
 
-    GST_WARNING_OBJECT(self, "set_format: in=%dx%d -> out=%dx%d fmt=%s half=%d",
-                       w, h, self->out_w, self->out_h, gst_video_format_to_string(fmt), self->half_scale);
+    self->is_avc = 0;
+    self->nal_len_size = 4;
+    self->sps_pps_len = 0;
+    self->sent_sps_pps = 0;
+    if (state->caps) {
+        const GstStructure *in_st = gst_caps_get_structure(state->caps, 0);
+        const char *sf = in_st ? gst_structure_get_string(in_st, "stream-format") : NULL;
+        if (sf && (strcmp(sf, "avc") == 0 || strcmp(sf, "avc3") == 0)) {
+            self->is_avc = 1;
+            duc_parse_avcc_codec_data(self, state->codec_data);
+        }
+    }
+
+    GST_WARNING_OBJECT(self, "set_format: in=%dx%d -> out=%dx%d fmt=%s half=%d avc=%d sps_pps=%u",
+                       w, h, self->out_w, self->out_h, gst_video_format_to_string(fmt),
+                       self->half_scale, self->is_avc, self->sps_pps_len);
     duc_teardown(self);
     return gst_video_decoder_negotiate(decoder);
 }
@@ -937,11 +1136,16 @@ static GstFlowReturn duc_handle_frame(GstVideoDecoder *decoder, GstVideoCodecFra
 
     if (!self->codec) {
         DucSpsInfo sps;
-        int has_sps = duc_parse_sps(map.data, (uint32_t)(map.size < 2048 ? map.size : 2048), &sps);
+        int has_sps = 0;
+        if (self->is_avc && self->sps_pps_len > 0)
+            has_sps = duc_parse_sps(self->sps_pps_annexb, self->sps_pps_len, &sps);
+        else
+            has_sps = duc_parse_sps(map.data, (uint32_t)(map.size < 2048 ? map.size : 2048), &sps);
         int w = has_sps ? sps.width : (self->input_state ? GST_VIDEO_INFO_WIDTH(&self->input_state->info) : 640);
         int h = has_sps ? sps.height : (self->input_state ? GST_VIDEO_INFO_HEIGHT(&self->input_state->info) : 360);
         int rc = duc_setup_codec(self, w, h, has_sps ? &sps : NULL);
         if (rc != 0) {
+            fprintf(stderr, "[ducati] duc_setup_codec FAILED rc=%d (%dx%d has_sps=%d)\n", rc, w, h, has_sps);
             gst_buffer_unmap(frame->input_buffer, &map);
             gst_video_decoder_drop_frame(decoder, frame);
             return GST_FLOW_ERROR;
@@ -960,9 +1164,19 @@ static GstFlowReturn duc_handle_frame(GstVideoDecoder *decoder, GstVideoCodecFra
         slot = 0;
     }
 
-    uint32_t copy_len = (uint32_t)(map.size < self->tiler_in_size ? map.size : self->tiler_in_size);
-    memcpy(self->tiler_in_virt, map.data, copy_len);
+    uint32_t copy_len = 0;
+    if (self->is_avc) {
+        copy_len = duc_convert_avc_to_annexb(self, map.data, map.size,
+                                             self->tiler_in_virt, self->tiler_in_size);
+    } else {
+        copy_len = (uint32_t)(map.size < self->tiler_in_size ? map.size : self->tiler_in_size);
+        memcpy(self->tiler_in_virt, map.data, copy_len);
+    }
     gst_buffer_unmap(frame->input_buffer, &map);
+    if (copy_len == 0) {
+        gst_video_decoder_drop_frame(decoder, frame);
+        return GST_FLOW_OK;
+    }
     duc_clamp_sps_level(self->tiler_in_virt, copy_len, 41);
 
     self->slot_in_use[slot] = 1;
@@ -1004,10 +1218,14 @@ static GstFlowReturn duc_handle_frame(GstVideoDecoder *decoder, GstVideoCodecFra
     double dec_ms = (ts1.tv_sec - ts0.tv_sec) * 1000.0 + (ts1.tv_nsec - ts0.tv_nsec) / 1e6;
     int32_t *oa32 = (int32_t *)self->dce_outArgs;
     if (err != 0) {
-        if (self->consec_errs < 5)
+        if (self->consec_errs < 5) {
+            fprintf(stderr, "[ducati] VIDDEC3_process err=%d extErr=0x%x consumed=%d/%u frames=%d\n",
+                    err, self->dce_outArgs->extendedError,
+                    self->dce_outArgs->bytesConsumed, copy_len, self->frames_decoded);
             GST_WARNING_OBJECT(self, "VIDDEC3_process err=%d extErr=0x%x consumed=%d/%u",
                                err, self->dce_outArgs->extendedError,
                                self->dce_outArgs->bytesConsumed, copy_len);
+        }
         if (oa32[106] == 0)
             self->slot_in_use[slot] = 0;
         self->consec_errs++;
@@ -1021,7 +1239,9 @@ static GstFlowReturn duc_handle_frame(GstVideoDecoder *decoder, GstVideoCodecFra
 
     int prev_dec = self->frames_decoded;
     GstFlowReturn ret = duc_emit_outputs(decoder, self, self->dce_outArgs);
-    if (self->frames_decoded != prev_dec && (self->frames_decoded == 1 || (self->frames_decoded % 15) == 0)) {
+    if (self->frames_decoded != prev_dec && self->frames_decoded == 1)
+        fprintf(stderr, "[ducati] first frame decoded: ducati_dsp=%.1fms\n", dec_ms);
+    if (self->frames_decoded != prev_dec && (self->frames_decoded == 1 || (self->frames_decoded % 30) == 0)) {
         GST_INFO_OBJECT(self, "frame #%d ducati_dsp=%.1fms", self->frames_decoded, dec_ms);
     }
     return ret;
@@ -1075,6 +1295,17 @@ static gboolean duc_stop(GstVideoDecoder *decoder)
     return TRUE;
 }
 
+static GstStateChangeReturn duc_change_state(GstElement *element, GstStateChange transition)
+{
+    if (transition == GST_STATE_CHANGE_NULL_TO_READY) {
+        /* Fail NULL->READY cleanly if Ducati syslink is unavailable/wedged so
+         * decodebin3 immediately skips qnxducatih264dec and selects avdec_h264. */
+        if (duc_ensure_engine() != 0)
+            return GST_STATE_CHANGE_FAILURE;
+    }
+    return GST_ELEMENT_CLASS(gst_qnx_ducati_h264_dec_parent_class)->change_state(element, transition);
+}
+
 static void gst_qnx_ducati_h264_dec_init(GstQnxDucatiH264Dec *self)
 {
     self->codec = NULL;
@@ -1096,9 +1327,11 @@ static void gst_qnx_ducati_h264_dec_class_init(GstQnxDucatiH264DecClass *klass)
     gst_element_class_add_static_pad_template(ec, &duc_sink_tmpl);
     gst_element_class_add_static_pad_template(ec, &duc_src_tmpl);
 
+    ec->change_state = duc_change_state;
     vc->set_format = duc_set_format;
     vc->handle_frame = duc_handle_frame;
     vc->finish = duc_finish;
+    vc->drain = duc_finish;
     vc->flush = duc_flush;
     vc->stop = duc_stop;
 }
