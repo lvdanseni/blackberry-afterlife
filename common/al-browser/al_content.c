@@ -184,6 +184,9 @@ static const char *AL_COMPAT_POLYFILL_JS =
     "    if (typeof Element === 'function' && !Element.prototype.checkVisibility) {"
     "      Element.prototype.checkVisibility = function(){ var r = this.getBoundingClientRect(); return !!(r.width || r.height); };"
     "    }"
+    "    if (/(^|\\.)youtube\\.com$/i.test(location.hostname) && typeof window.setImmediate !== 'function') {"
+    "      window.setImmediate = function(fn) { Promise.resolve().then(fn); };"
+    "    }"
     "    if (typeof MediaSource === 'function' && MediaSource.isTypeSupported) {"
     "      var _origMSE = MediaSource.isTypeSupported.bind(MediaSource);"
     "      MediaSource.isTypeSupported = function(t) {"
@@ -418,6 +421,48 @@ void al_content_apply(struct al_app *app)
     webkit_user_content_manager_remove_all_scripts(app->ucm);
     if (app->compat_script)
         webkit_user_content_manager_add_script(app->ucm, app->compat_script);
+
+    if (app->media_cap_script) {
+        webkit_user_script_unref(app->media_cap_script);
+        app->media_cap_script = NULL;
+    }
+    {
+        char cap_js[1280];
+        snprintf(
+            cap_js, sizeof(cap_js),
+            "(function(){"
+            "  if (location.protocol === 'al:' || location.protocol === 'about:') return;"
+            "  var maxH = %d;"
+            "  var badCodec = /vp8|vp9|vp09|av01|av1|webm/i;"
+            "  try {"
+            "    var mc = navigator.mediaCapabilities;"
+            "    if (!mc) { mc = {}; try { Object.defineProperty(navigator, 'mediaCapabilities', { value: mc, configurable: true }); } catch(e) {} }"
+            "    var origDI = (typeof mc.decodingInfo === 'function') ? mc.decodingInfo.bind(mc) : null;"
+            "    mc.decodingInfo = function(cfg) {"
+            "      try {"
+            "        var v = cfg && cfg.video;"
+            "        if (v) {"
+            "          var ct = String(v.contentType || '');"
+            "          if (badCodec.test(ct)) return Promise.resolve({ supported: false, smooth: false, powerEfficient: false });"
+            "          if (maxH > 0 && ((v.height && v.height > maxH) || (v.framerate && v.framerate > 31)))"
+            "            return Promise.resolve({ supported: false, smooth: false, powerEfficient: false });"
+            "        }"
+            "      } catch(e) {}"
+            "      if (origDI) return origDI(cfg);"
+            "      return Promise.resolve({ supported: true, smooth: true, powerEfficient: true });"
+            "    };"
+            "  } catch(e) {}"
+            "})();",
+            app->cfg.max_video_res);
+        app->media_cap_script = webkit_user_script_new(
+            cap_js,
+            WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+            NULL, NULL);
+        if (app->media_cap_script)
+            webkit_user_content_manager_add_script(app->ucm, app->media_cap_script);
+    }
+
     if (app->cfg.lazy_images && app->lazy_img_script)
         webkit_user_content_manager_add_script(app->ucm, app->lazy_img_script);
 }

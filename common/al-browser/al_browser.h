@@ -37,6 +37,7 @@ struct al_settings {
     int cookie_policy;    /* enum al_cookie_policy */
     bool allow_gps;       /* Allow Geolocation via BPS GPS (OFF by default) */
     bool allow_media;     /* Allow camera/mic permission (OFF by default) */
+    int max_video_res;    /* Max video height cap: 360, 480, 720, or 0 (Auto) */
 };
 
 struct al_tab {
@@ -96,6 +97,7 @@ struct al_app {
     WebKitUserContentFilter *filter_adblock;
     WebKitUserContentFilter *filter_fonts;
     WebKitUserScript *compat_script;
+    WebKitUserScript *media_cap_script;
     WebKitUserScript *lazy_img_script;
     WebKitGeolocationManager *geo_mgr;
     WebKitWebView *web_view;

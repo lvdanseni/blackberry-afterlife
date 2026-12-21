@@ -99,6 +99,7 @@ static void al_settings_defaults(struct al_settings *cfg)
     cfg->cookie_policy = AL_COOKIE_NO_THIRD_PARTY;
     cfg->allow_gps = false;      /* Opt-in GPS for privacy */
     cfg->allow_media = false;    /* Opt-in camera/mic for privacy */
+    cfg->max_video_res = is_bb10_os() ? 720 : 480;
 }
 
 static void al_settings_load(struct al_app *app)
@@ -142,6 +143,10 @@ static void al_settings_load(struct al_app *app)
             app->cfg.allow_gps = (atoi(val) != 0);
         } else if (strcmp(line, "allow_media") == 0) {
             app->cfg.allow_media = (atoi(val) != 0);
+        } else if (strcmp(line, "max_video_res") == 0) {
+            int v = atoi(val);
+            if (v == 0 || v == 360 || v == 480 || v == 720)
+                app->cfg.max_video_res = v;
         }
     }
     fclose(fp);
@@ -163,7 +168,8 @@ void al_settings_save(const struct al_app *app)
             "javascript=%d\n"
             "cookie_policy=%d\n"
             "allow_gps=%d\n"
-            "allow_media=%d\n",
+            "allow_media=%d\n"
+            "max_video_res=%d\n",
             app->cfg.search_engine,
             app->cfg.adblock ? 1 : 0,
             app->cfg.block_fonts ? 1 : 0,
@@ -172,7 +178,8 @@ void al_settings_save(const struct al_app *app)
             app->cfg.javascript ? 1 : 0,
             app->cfg.cookie_policy,
             app->cfg.allow_gps ? 1 : 0,
-            app->cfg.allow_media ? 1 : 0);
+            app->cfg.allow_media ? 1 : 0,
+            app->cfg.max_video_res);
     commit_atomic(fp, tmp, path);
 }
 

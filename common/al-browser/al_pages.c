@@ -322,6 +322,20 @@ static char *render_settings_html(const struct al_app *app)
     append_toggle_row(s, "JavaScript",
                       "Turn OFF for maximum speed on text-only sites",
                       "javascript", app->cfg.javascript, false);
+    g_string_append_printf(
+        s,
+        "<div class='set-row'><div><div class='set-lbl'>Max Video Quality</div>"
+        "<div class='set-desc'>Signals preferred max H.264 resolution &amp; 30fps cap to video sites (PlayBook Ducati excels at 360p-480p)</div></div>"
+        "<div class='segs'>"
+        "<button class='seg%s' onclick=\"alCmd('set:max_video_res=360')\">360p</button>"
+        "<button class='seg%s' onclick=\"alCmd('set:max_video_res=480')\">480p</button>"
+        "<button class='seg%s' onclick=\"alCmd('set:max_video_res=720')\">720p</button>"
+        "<button class='seg%s' onclick=\"alCmd('set:max_video_res=0')\">Auto</button>"
+        "</div></div>",
+        app->cfg.max_video_res == 360 ? " on" : "",
+        app->cfg.max_video_res == 480 ? " on" : "",
+        app->cfg.max_video_res == 720 ? " on" : "",
+        app->cfg.max_video_res == 0 ? " on-org" : "");
     g_string_append(s, "</div>");
 
     g_string_append(s, "<h2>Search &amp; View</h2><div class='list'>");
@@ -500,6 +514,11 @@ static void on_al_script_message(WebKitUserContentManager *ucm,
         } else if (strncmp(kv, "cookies=", 8) == 0)    app->cfg.cookie_policy = atoi(kv + 8);
         else if (strncmp(kv, "gps=", 4) == 0)          app->cfg.allow_gps = (atoi(kv + 4) != 0);
         else if (strncmp(kv, "media=", 6) == 0)        app->cfg.allow_media = (atoi(kv + 6) != 0);
+        else if (strncmp(kv, "max_video_res=", 14) == 0) {
+            int v = atoi(kv + 14);
+            if (v == 0 || v == 360 || v == 480 || v == 720)
+                app->cfg.max_video_res = v;
+        }
 
         al_settings_save(app);
         apply_settings_live(app);
