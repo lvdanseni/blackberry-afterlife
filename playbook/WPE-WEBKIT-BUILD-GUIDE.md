@@ -25,7 +25,7 @@ The browser UI, QNX `libscreen` + EGL backend, launcher `.bar` packaging, and de
 - `al://home`: Categorized mobile-first home page, saved bookmarks, active DFA ad/tracker + web-font blocker status, zero-RAM tabs.
 - `https://www.howsmyssl.com/`: TLS 1.3 Good, Post-Quantum Key Agreement Good.
 - `https://lite.duckduckgo.com/lite/`, `https://en.m.wikipedia.org/`, `https://m.youtube.com/`, `https://m.facebook.com/`: Mobile-first layout, persistent `cookies.txt` and `history.tsv`, smooth scrolling.
-- In-browser media (PlayBook): HTML5 `<video>` H.264+AAC MP4 playback (verified real decoded frames via canvas readback + `qnxaudiosink` PCM output), MSE (`H.264` + `VP9`), `WebAudio` (`OfflineAudioContext` 440 Hz peak = 1.000), and `getUserMedia({ audio: true })` via `qnxaudiosrc` (`QNX Microphone`).
+- In-browser media (PlayBook): HTML5 `<video>` H.264+AAC MP4 playback (verified real decoded frames via canvas readback + `qnxaudiosink` PCM output), MSE (`H.264` + `VP9`), `WebAudio` (`OfflineAudioContext` 440 Hz peak = 1.000), `getUserMedia({ audio: true })` via `qnxaudiosrc` (`QNX Microphone`), and `getUserMedia({ video: true })` via `qnxcamerasrc` (`BlackBerry Front Camera`, `640x480` live frames verified via canvas readback).
 
 ### Intentional limitations (for 1 GB RAM stability)
 - Only the active tab stays live in `WPEWebProcess` (background tabs freeze to URL + scroll offset, using ~0 RAM).

@@ -417,38 +417,78 @@ static void qnx_camera_vf_cb(camera_handle_t handle, camera_buffer_t *buf, void 
 {
     (void)handle;
     GstQnxCameraSrc *self = (GstQnxCameraSrc *)arg;
-    if (!buf || !buf->framebuf || buf->framesize == 0)
+    if (!buf || !buf->framebuf)
         return;
 
-    size_t expected = (size_t)self->width * (size_t)self->height * 3 / 2;
-    size_t copy_sz = buf->framesize < expected ? (size_t)buf->framesize : expected;
+    size_t dst_w = (size_t)self->width;
+    size_t dst_h = (size_t)self->height;
+    size_t expected = dst_w * dst_h * 3 / 2;
 
     pthread_mutex_lock(&self->lock);
-    if (!self->unlocking && self->latest_frame) {
-        if (buf->frametype == CAMERA_FRAMETYPE_NV12) {
-            uint32_t w = buf->framedesc.nv12.width;
-            uint32_t h = buf->framedesc.nv12.height;
-            uint32_t y_stride = buf->framedesc.nv12.stride;
-            uint32_t uv_stride = buf->framedesc.nv12.uv_stride;
-            int64_t uv_off = buf->framedesc.nv12.uv_offset;
-            if ((int)w == self->width && (int)h == self->height && y_stride >= w && uv_stride >= w) {
-                uint8_t *dst_y = self->latest_frame;
+    /* Skip copying if previous frame is still unread by GStreamer */
+    if (self->unlocking || !self->latest_frame || self->has_frame) {
+        pthread_mutex_unlock(&self->lock);
+        return;
+    }
+
+    if (buf->frametype == CAMERA_FRAMETYPE_NV12) {
+        uint32_t w = buf->framedesc.nv12.width;
+        uint32_t h = buf->framedesc.nv12.height;
+        uint32_t y_stride = buf->framedesc.nv12.stride;
+        uint32_t uv_stride = buf->framedesc.nv12.uv_stride;
+        int64_t uv_off = buf->framedesc.nv12.uv_offset;
+        if (uv_stride == 0)
+            uv_stride = y_stride;
+        if (w > 0 && h > 0 && y_stride >= w && uv_stride >= w && uv_off > 0) {
+            uint8_t *dst_y = self->latest_frame;
+            uint8_t *dst_uv = dst_y + dst_w * dst_h;
+            const uint8_t *src_uv = buf->framebuf + uv_off;
+
+            if (w == dst_w && h == dst_h) {
                 for (uint32_t r = 0; r < h; r++)
-                    memcpy(dst_y + r * w, buf->framebuf + r * y_stride, w);
-                uint8_t *dst_uv = dst_y + (size_t)w * (size_t)h;
-                const uint8_t *src_uv = buf->framebuf + uv_off;
+                    memcpy(dst_y + r * dst_w, buf->framebuf + r * y_stride, dst_w);
                 for (uint32_t r = 0; r < h / 2; r++)
-                    memcpy(dst_uv + r * w, src_uv + r * uv_stride, w);
-                self->latest_size = expected;
-                self->has_frame = true;
+                    memcpy(dst_uv + r * dst_w, src_uv + r * uv_stride, dst_w);
+            } else if (w <= 2048 && dst_w <= 1024) {
+                /* Precompute x lookup tables (zero divisions in pixel loop) and
+                 * burst-memcpy each source row out of uncached camera TILER memory. */
+                uint16_t xmap_y[1024];
+                uint16_t xmap_uv[512];
+                uint8_t row_buf[2048];
+                for (size_t dx = 0; dx < dst_w; dx++)
+                    xmap_y[dx] = (uint16_t)((dx * w) / dst_w);
+                for (size_t dx = 0; dx < dst_w / 2; dx++)
+                    xmap_uv[dx] = (uint16_t)(((dx * (w / 2)) / (dst_w / 2)) * 2);
+
+                for (size_t dy = 0; dy < dst_h; dy++) {
+                    size_t sy = (dy * h) / dst_h;
+                    memcpy(row_buf, buf->framebuf + sy * y_stride, w);
+                    uint8_t *drow = dst_y + dy * dst_w;
+                    for (size_t dx = 0; dx < dst_w; dx++)
+                        drow[dx] = row_buf[xmap_y[dx]];
+                }
+                for (size_t dy = 0; dy < dst_h / 2; dy++) {
+                    size_t sy = (dy * (h / 2)) / (dst_h / 2);
+                    memcpy(row_buf, src_uv + sy * uv_stride, w);
+                    uint8_t *drow = dst_uv + dy * dst_w;
+                    for (size_t dx = 0; dx < dst_w / 2; dx++) {
+                        uint16_t sx = xmap_uv[dx];
+                        drow[dx * 2]     = row_buf[sx];
+                        drow[dx * 2 + 1] = row_buf[sx + 1];
+                    }
+                }
             }
-        } else {
-            memcpy(self->latest_frame, buf->framebuf, copy_sz);
-            self->latest_size = copy_sz;
+            self->latest_size = expected;
             self->has_frame = true;
         }
-        pthread_cond_signal(&self->cond);
+    } else if (buf->framesize > 0) {
+        size_t copy_sz = buf->framesize < expected ? (size_t)buf->framesize : expected;
+        memcpy(self->latest_frame, buf->framebuf, copy_sz);
+        self->latest_size = copy_sz;
+        self->has_frame = true;
     }
+    if (self->has_frame)
+        pthread_cond_signal(&self->cond);
     pthread_mutex_unlock(&self->lock);
 }
 
@@ -476,12 +516,11 @@ static gboolean qnx_camera_src_start(GstBaseSrc *bsrc)
         return FALSE;
     }
 
+    /* Request 640x480 NV12 without a native Screen window; ignore EINVAL and scale whatever native size arrives */
+    camera_set_photovf_property(self->handle, CAMERA_IMGPROP_CREATEWINDOW, 0);
     camera_set_photovf_property(self->handle,
-                                CAMERA_IMGPROP_CREATEWINDOW, 0,
-                                CAMERA_IMGPROP_FORMAT, CAMERA_FRAMETYPE_NV12,
                                 CAMERA_IMGPROP_WIDTH, self->width,
-                                CAMERA_IMGPROP_HEIGHT, self->height,
-                                CAMERA_IMGPROP_FRAMERATE, 15.0);
+                                CAMERA_IMGPROP_HEIGHT, self->height);
 
     err = camera_start_photo_viewfinder(self->handle, qnx_camera_vf_cb, NULL, self);
     if (err != CAMERA_EOK) {
