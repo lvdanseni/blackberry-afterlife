@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <EGL/egl.h>
@@ -628,7 +629,13 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
     t->buf_h = t->height + (t->y > 0 ? (uint32_t)t->y : 0u);
 
     int usage = SCREEN_USAGE_OPENGL_ES2;
-    int format = SCREEN_FORMAT_RGBA8888;
+    /* PlayBook's OMAP4430 io-winmgr alpha-blends RGBA8888 windows on the GPU
+     * (~62 ms/frame); RGBX8888 marks the opaque WebKit viewport for direct
+     * scanout (~16 ms/frame) while triple buffering avoids double-buffer
+     * stalls between SGX540 and io-winmgr. Keep RGBA8888 on BB10 where we
+     * have not verified RGBX8888 against Adreno's EGL config matching. */
+    int format = (access("/usr/lib/graphics/omap4430", F_OK) == 0)
+        ? SCREEN_FORMAT_RGBX8888 : SCREEN_FORMAT_RGBA8888;
     int interval = 1;
     int zorder = 5;
     int sens = SCREEN_SENSITIVITY_NEVER;
@@ -648,7 +655,8 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_SIZE, size);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_BUFFER_SIZE, bsize);
 
-    if (screen_create_window_buffers(t->win, 2) != 0)
+    if (screen_create_window_buffers(t->win, 3) != 0 &&
+        screen_create_window_buffers(t->win, 2) != 0)
         fprintf(stderr, "[al-wpe] screen_create_window_buffers failed: %s\n", strerror(errno));
     screen_flush_context(b->screen_ctx, 0);
 }
@@ -671,14 +679,55 @@ static void egl_target_resize(void *data, uint32_t width, uint32_t height)
     apply_window_geometry(t);
 }
 
+static struct timespec g_will_ts = {0, 0};
+static struct timespec g_done_ts = {0, 0};
+static double g_render_sum = 0.0;
+static double g_gap_sum = 0.0;
+
 static void egl_target_frame_will_render(void *data)
 {
     (void)data;
+    clock_gettime(CLOCK_MONOTONIC, &g_will_ts);
+    if (g_done_ts.tv_sec != 0) {
+        g_gap_sum += (g_will_ts.tv_sec - g_done_ts.tv_sec) * 1000.0 +
+                     (g_will_ts.tv_nsec - g_done_ts.tv_nsec) / 1e6;
+    }
 }
 
 static void egl_target_frame_rendered(void *data)
 {
     struct al_egl_target *t = (struct al_egl_target *)data;
+    static int fps_init = 0;
+    static int fps_log = 0;
+    static int fps_cnt = 0;
+    static struct timespec fps_t0 = {0, 0};
+    if (!fps_init) {
+        const char *env = getenv("AL_WPE_FPS_LOG");
+        fps_log = (env && env[0] == '1');
+        fps_init = 1;
+        if (fps_log)
+            clock_gettime(CLOCK_MONOTONIC, &fps_t0);
+    }
+    if (fps_log) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (g_will_ts.tv_sec != 0) {
+            g_render_sum += (now.tv_sec - g_will_ts.tv_sec) * 1000.0 +
+                            (now.tv_nsec - g_will_ts.tv_nsec) / 1e6;
+        }
+        g_done_ts = now;
+        fps_cnt++;
+        double dt = (now.tv_sec - fps_t0.tv_sec) + (now.tv_nsec - fps_t0.tv_nsec) / 1e9;
+        if (dt >= 2.0) {
+            fprintf(stderr, "[al-wpe] swap_fps=%.1f (%d frames in %.2fs, avg_render=%.1fms, avg_gap=%.1fms)\n",
+                    fps_cnt / dt, fps_cnt, dt, g_render_sum / fps_cnt, g_gap_sum / fps_cnt);
+            fflush(stderr);
+            fps_cnt = 0;
+            g_render_sum = 0.0;
+            g_gap_sum = 0.0;
+            fps_t0 = now;
+        }
+    }
     if (t->fd >= 0) {
         uint8_t b = AL_CMD_FRAME;
         write_all_nonfatal(t->fd, &b, 1);

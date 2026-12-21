@@ -75,6 +75,7 @@ The browser UI, QNX `libscreen` + EGL backend, launcher `.bar` packaging, and de
   - `0003-glib-2.74.7-qnx65.patch`: NULL-safe `vasnprintf` `strnlen` guard and `calloc` + QNX `EBUSY` retry in `gthread-posix.c`.
   - `0004-libsoup-3.2.3-http2-qnx65.patch`: HTTP/2 NULL-query `printf` fix and graceful `GOAWAY(NO_ERROR)` fix.
   - `0005-wpewebkit-2.36.8-qnx-media-cmake4.patch`: CMake 4.x `WebKitMacros.cmake` quoting fix, `CanvasCaptureMediaStreamTrack.cpp` header fix for `ENABLE_MEDIA_STREAM=ON` without WebRTC, and 32-bit ARM `GStreamerVideoCapturer.cpp` `average-period` `uint64` varargs crash fix.
+  - `0006-wpewebkit-2.36.8-compositor-video-repaint.patch`: Decouples fallback `webkitVideoSink` frame uploads (`TextureMapperGL`) from the WebKit main thread (uploading and swapping directly on the compositor thread) and raises `webkitVideoSink` `max-lateness` from `5 ms` to `60 ms` so hardware-decoded frames are not dropped at the sink for normal decode/upload jitter.
 - `playbook/webkit/qnx-compat/qnx_media_compat.h`: Force-included header for GStreamer 1.20.7 + FFmpeg 5.1.4 builds (`#define NULL ((void *)0)` for GLib/GStreamer sentinel macros and `strnlen` inline for QNX 6.5 `libc.so.3`).
 
 ---
@@ -157,6 +158,7 @@ cd "$PB_ROOT/webkit/wpewebkit-2.36.8"
 patch -p1 < ../patches/0001-PlayBook-QNX-6.5-ARMv7-port-JSCOnly-builds-with-GCC-.patch
 patch -p1 < ../patches/0002-wpewebkit-2.36.8-playbook-browser-runtime.patch
 patch -p1 < ../patches/0005-wpewebkit-2.36.8-qnx-media-cmake4.patch
+patch -p1 < ../patches/0006-wpewebkit-2.36.8-compositor-video-repaint.patch
 ```
 
 2. Configure with CMake and build with Ninja (~15-20 minutes on a multi-core Linux host; set `ENABLE_VIDEO`, `ENABLE_WEB_AUDIO`, `ENABLE_MEDIA_SOURCE`, `ENABLE_MEDIA_STREAM` to `ON` with `ENABLE_WEB_RTC=OFF` and `USE_GSTREAMER_GL=OFF` for the media build):

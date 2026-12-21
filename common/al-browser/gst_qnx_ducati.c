@@ -644,6 +644,7 @@ typedef struct {
     int       frames_dropped;
     int       consec_drops;
     int       consec_errs;
+    GstClockTime qos_clock_rt;
 
     int       is_avc;
     int       nal_len_size;
@@ -1117,19 +1118,29 @@ static GstFlowReturn duc_emit_outputs(GstVideoDecoder *decoder, GstQnxDucatiH264
         if (!out_frame)
             continue;
 
-        /* Graceful QoS catch-up: if this output frame is already past GStreamer's
-         * earliest_time deadline, skip output buffer allocation and NEON conversion
-         * while keeping Ducati's DPB intact (GstVideoDecoder::clip_and_push_buf
-         * would drop it immediately anyway). */
-        if (self->frames_decoded > 0) {
-            GstClockTimeDiff deadline = gst_video_decoder_get_max_decode_time(decoder, out_frame);
-            if (deadline < 0) {
-                self->frames_dropped++;
-                self->consec_drops++;
-                ret = gst_video_decoder_drop_frame(decoder, out_frame);
-                if (ret != GST_FLOW_OK)
-                    break;
-                continue;
+        /* Graceful QoS catch-up against true sink running time (40ms grace):
+         * skip output allocation & NEON conversion for genuinely late frames
+         * while keeping Ducati's DPB intact. Cap consecutive drops at 4 so a
+         * fresh frame always reaches webkitVideoSink (do_qos=FALSE prevents
+         * GstVideoDecoder's 2*diff blackout) and refreshes qos_clock_rt. */
+        if (self->frames_decoded > 0 && self->consec_drops < 4 &&
+            GST_CLOCK_TIME_IS_VALID(out_frame->pts)) {
+            GstClockTime clock_rt;
+            GST_OBJECT_LOCK(decoder);
+            clock_rt = self->qos_clock_rt;
+            GST_OBJECT_UNLOCK(decoder);
+            if (GST_CLOCK_TIME_IS_VALID(clock_rt)) {
+                GstClockTime frame_rt = gst_segment_to_running_time(
+                    &decoder->output_segment, GST_FORMAT_TIME, out_frame->pts);
+                if (GST_CLOCK_TIME_IS_VALID(frame_rt) &&
+                    frame_rt + (60 * GST_MSECOND) < clock_rt) {
+                    self->frames_dropped++;
+                    self->consec_drops++;
+                    ret = gst_video_decoder_drop_frame(decoder, out_frame);
+                    if (ret != GST_FLOW_OK)
+                        break;
+                    continue;
+                }
             }
         }
         self->consec_drops = 0;
@@ -1251,6 +1262,7 @@ static gboolean duc_set_format(GstVideoDecoder *decoder, GstVideoCodecState *sta
     GST_WARNING_OBJECT(self, "set_format: in=%dx%d -> out=%dx%d fmt=%s half=%d avc=%d sps_pps=%u",
                        w, h, self->out_w, self->out_h, gst_video_format_to_string(fmt),
                        self->half_scale, self->is_avc, self->sps_pps_len);
+    self->qos_clock_rt = GST_CLOCK_TIME_NONE;
     duc_teardown(self);
     return gst_video_decoder_negotiate(decoder);
 }
@@ -1409,9 +1421,39 @@ static GstFlowReturn duc_finish(GstVideoDecoder *decoder)
     return GST_FLOW_OK;
 }
 
+static gboolean duc_src_event(GstVideoDecoder *decoder, GstEvent *event)
+{
+    GstQnxDucatiH264Dec *self = (GstQnxDucatiH264Dec *)decoder;
+    if (GST_EVENT_TYPE(event) == GST_EVENT_QOS) {
+        GstQOSType type;
+        gdouble proportion;
+        GstClockTimeDiff diff;
+        GstClockTime timestamp;
+        gst_event_parse_qos(event, &type, &proportion, &diff, &timestamp);
+        GST_OBJECT_LOCK(decoder);
+        if (GST_CLOCK_TIME_IS_VALID(timestamp)) {
+            if (diff > 0)
+                self->qos_clock_rt = timestamp + (GstClockTime)diff;
+            else if ((GstClockTime)(-diff) < timestamp)
+                self->qos_clock_rt = timestamp - (GstClockTime)(-diff);
+            else
+                self->qos_clock_rt = 0;
+        } else {
+            self->qos_clock_rt = GST_CLOCK_TIME_NONE;
+        }
+        GST_OBJECT_UNLOCK(decoder);
+        /* Forward QoS upstream without chaining to GstVideoDecoder::src_event,
+         * which computes earliest_time = timestamp + 2*diff and blanks video
+         * for 10+ seconds after a single brief page-load hiccup. */
+        return gst_pad_push_event(GST_VIDEO_DECODER_SINK_PAD(decoder), event);
+    }
+    return GST_VIDEO_DECODER_CLASS(gst_qnx_ducati_h264_dec_parent_class)->src_event(decoder, event);
+}
+
 static gboolean duc_flush(GstVideoDecoder *decoder)
 {
     GstQnxDucatiH264Dec *self = (GstQnxDucatiH264Dec *)decoder;
+    self->qos_clock_rt = GST_CLOCK_TIME_NONE;
     duc_teardown(self);
     return TRUE;
 }
@@ -1419,6 +1461,7 @@ static gboolean duc_flush(GstVideoDecoder *decoder)
 static gboolean duc_stop(GstVideoDecoder *decoder)
 {
     GstQnxDucatiH264Dec *self = (GstQnxDucatiH264Dec *)decoder;
+    self->qos_clock_rt = GST_CLOCK_TIME_NONE;
     duc_neon_stop_worker(self);
     duc_teardown(self);
     if (self->input_state) {
@@ -1447,6 +1490,7 @@ static void gst_qnx_ducati_h264_dec_init(GstQnxDucatiH264Dec *self)
 {
     self->codec = NULL;
     self->out_fmt = GST_VIDEO_FORMAT_BGRx;
+    self->qos_clock_rt = GST_CLOCK_TIME_NONE;
     gst_video_decoder_set_packetized(GST_VIDEO_DECODER(self), TRUE);
 }
 
@@ -1471,6 +1515,7 @@ static void gst_qnx_ducati_h264_dec_class_init(GstQnxDucatiH264DecClass *klass)
     vc->drain = duc_finish;
     vc->flush = duc_flush;
     vc->stop = duc_stop;
+    vc->src_event = duc_src_event;
 }
 
 gboolean gst_qnx_ducati_register(GstPlugin *plugin)

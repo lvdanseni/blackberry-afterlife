@@ -1,0 +1,174 @@
+# WPE WebKit 2.36.8 compositor-thread video repaint + sink lateness fix (USE_GSTREAMER_GL=OFF):
+#   1. In MediaPlayerPrivateGStreamer::triggerRepaint(), when using the fallback
+#      webkitVideoSink with TextureMapperGL, schedule pushTextureToCompositor()
+#      plus proxy.swapBuffer() directly on the compositor thread without blocking
+#      the GStreamer thread on m_drawCondition (m_sample is ref-counted and
+#      scheduleUpdateOnCompositorThread() coalesces pending updates), and release
+#      m_sampleMutex before GL texture upload so Ducati decode + NEON conversion
+#      runs in parallel with SGX540 upload + eglSwapBuffers. Also add a safe
+#      compositor barrier in ~MediaPlayerPrivateGStreamer() so no in-flight
+#      lambda can outlive the player.
+#   2. In VideoSinkGStreamer.cpp, raise max-lateness from GstVideoSink's tight
+#      5 ms default to 60 ms (well within A/V lip-sync tolerance) so hardware
+#      decoded frames on 1 GHz ARMv7 devices are not discarded at the sink for
+#      normal 10-25 ms decode+upload jitter.
+--- a/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/MediaPlayerPrivateGStreamer.cpp
+@@ -246,6 +246,39 @@
+     if (m_pipeline)
+         gst_element_set_state(m_pipeline.get(), GST_STATE_NULL);
+ 
++#if USE(TEXTURE_MAPPER_GL)
++    if (m_isUsingFallbackVideoSink) {
++        // Ensure any in-flight compositor-thread pushTextureToCompositor() lambda
++        // finishes before this MediaPlayerPrivateGStreamer is destroyed.
++        struct Barrier {
++            Lock lock;
++            Condition cond;
++            bool done { false };
++        };
++        auto barrier = std::make_shared<Barrier>();
++        auto waitProxy = [&barrier](TextureMapperPlatformLayerProxyGL& proxy) {
++            bool scheduled = proxy.scheduleUpdateOnCompositorThread([barrier] {
++                Locker locker { barrier->lock };
++                barrier->done = true;
++                barrier->cond.notifyAll();
++            });
++            if (scheduled) {
++                Locker locker { barrier->lock };
++                barrier->cond.waitFor(barrier->lock, 200_ms, [&] {
++                    return barrier->done;
++                });
++            }
++        };
++#if USE(NICOSIA)
++        auto& proxy = downcast<Nicosia::ContentLayerTextureMapperImpl>(m_nicosiaLayer->impl()).proxy();
++        waitProxy(downcast<TextureMapperPlatformLayerProxyGL>(proxy));
++#else
++        if (m_platformLayerProxy)
++            waitProxy(*m_platformLayerProxy);
++#endif
++    }
++#endif
++
+     m_player = nullptr;
+     m_notifier->invalidate();
+ }
+@@ -2912,11 +2945,14 @@
+ 
+ void MediaPlayerPrivateGStreamer::pushTextureToCompositor()
+ {
+-    Locker sampleLocker { m_sampleMutex };
+-    if (!GST_IS_SAMPLE(m_sample.get()))
+-        return;
+-
+-    ++m_sampleCount;
++    GRefPtr<GstSample> sample;
++    {
++        Locker sampleLocker { m_sampleMutex };
++        if (!GST_IS_SAMPLE(m_sample.get()))
++            return;
++        sample = m_sample;
++        ++m_sampleCount;
++    }
+ 
+     auto internalCompositingOperation = [this](TextureMapperPlatformLayerProxyGL& proxy, std::unique_ptr<GstVideoFrameHolder>&& frameHolder) {
+         std::unique_ptr<TextureMapperPlatformLayerBuffer> layerBuffer;
+@@ -2940,14 +2976,14 @@
+ 
+ #if USE(WPE_VIDEO_PLANE_DISPLAY_DMABUF)
+     auto proxyOperation =
+-        [this, internalCompositingOperation](TextureMapperPlatformLayerProxyGL& proxy)
++        [this, internalCompositingOperation, &sample](TextureMapperPlatformLayerProxyGL& proxy)
+         {
+             Locker locker { proxy.lock() };
+ 
+             if (!proxy.isActive())
+                 return;
+ 
+-            auto frameHolder = makeUnique<GstVideoFrameHolder>(m_sample.get(), m_videoDecoderPlatform, m_textureMapperFlags, !m_isUsingFallbackVideoSink);
++            auto frameHolder = makeUnique<GstVideoFrameHolder>(sample.get(), m_videoDecoderPlatform, m_textureMapperFlags, !m_isUsingFallbackVideoSink);
+             if (frameHolder->hasDMABuf()) {
+                 auto layerBuffer = makeUnique<TextureMapperPlatformLayerBuffer>(0, m_size, TextureMapperGL::ShouldNotBlend, GL_DONT_CARE);
+                 auto holePunchClient = makeUnique<GStreamerDMABufHolePunchClient>(WTFMove(frameHolder), m_wpeVideoPlaneDisplayDmaBuf.get());
+@@ -2958,14 +2994,14 @@
+         };
+ #else
+     auto proxyOperation =
+-        [this, internalCompositingOperation](TextureMapperPlatformLayerProxyGL& proxy)
++        [this, internalCompositingOperation, &sample](TextureMapperPlatformLayerProxyGL& proxy)
+         {
+             Locker locker { proxy.lock() };
+ 
+             if (!proxy.isActive())
+                 return;
+ 
+-            auto frameHolder = makeUnique<GstVideoFrameHolder>(m_sample.get(), m_videoDecoderPlatform, m_textureMapperFlags, !m_isUsingFallbackVideoSink);
++            auto frameHolder = makeUnique<GstVideoFrameHolder>(sample.get(), m_videoDecoderPlatform, m_textureMapperFlags, !m_isUsingFallbackVideoSink);
+             internalCompositingOperation(proxy, WTFMove(frameHolder));
+         };
+ #endif // USE(WPE_VIDEO_PLANE_DISPLAY_DMABUF)
+@@ -3168,22 +3204,33 @@
+ #if USE(TEXTURE_MAPPER_GL)
+     if (m_isUsingFallbackVideoSink) {
+         Locker locker { m_drawLock };
++        if (m_isBeingDestroyed)
++            return;
+         auto proxyOperation =
+             [this](TextureMapperPlatformLayerProxyGL& proxy)
+             {
+-                return proxy.scheduleUpdateOnCompositorThread([this] { this->pushTextureToCompositor(); });
++                return proxy.scheduleUpdateOnCompositorThread([this] {
++                    this->pushTextureToCompositor();
++#if USE(NICOSIA)
++                    downcast<Nicosia::ContentLayerTextureMapperImpl>(m_nicosiaLayer->impl()).proxy().swapBuffer();
++#else
++                    if (m_platformLayerProxy)
++                        m_platformLayerProxy->swapBuffer();
++#endif
++                });
+             };
++        bool scheduled = false;
+ #if USE(NICOSIA)
+         auto& proxy = downcast<Nicosia::ContentLayerTextureMapperImpl>(m_nicosiaLayer->impl()).proxy();
+         ASSERT(is<TextureMapperPlatformLayerProxyGL>(proxy));
+-        if (!proxyOperation(downcast<TextureMapperPlatformLayerProxyGL>(proxy)))
+-            return;
++        scheduled = proxyOperation(downcast<TextureMapperPlatformLayerProxyGL>(proxy));
+ #else
+-        if (!proxyOperation(*m_platformLayerProxy))
+-            return;
++        scheduled = proxyOperation(*m_platformLayerProxy);
+ #endif
+-        m_drawTimer.startOneShot(0_s);
+-        m_drawCondition.wait(m_drawLock);
++        if (!scheduled) {
++            if (!m_drawTimer.isActive())
++                m_drawTimer.startOneShot(0_s);
++        }
+     } else
+         pushTextureToCompositor();
+ #endif // USE(TEXTURE_MAPPER_GL)
+@@ -3208,7 +3255,7 @@
+         Locker locker { m_drawLock };
+         m_drawTimer.stop();
+         m_isBeingDestroyed = destroying;
+-        m_drawCondition.notifyOne();
++        m_drawCondition.notifyAll();
+     }
+ }
+ 
+--- a/Source/WebCore/platform/graphics/gstreamer/VideoSinkGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/VideoSinkGStreamer.cpp
+@@ -146,7 +146,10 @@
+ 
+ static void webkitVideoSinkConstructed(GObject* object)
+ {
+-    g_object_set(GST_BASE_SINK(object), "enable-last-sample", FALSE, nullptr);
++    g_object_set(GST_BASE_SINK(object),
++        "enable-last-sample", FALSE,
++        "max-lateness", static_cast<gint64>(60 * GST_MSECOND),
++        nullptr);
+ }
+ 
+ static void webkitVideoSinkRepaintRequested(WebKitVideoSink* sink, GstSample* sample)
