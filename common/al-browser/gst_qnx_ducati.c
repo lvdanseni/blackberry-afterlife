@@ -639,6 +639,8 @@ typedef struct {
     guint32   slot_frame_num[DUC_MAX_SLOTS];
 
     int       frames_decoded;
+    int       frames_dropped;
+    int       consec_drops;
     int       consec_errs;
 
     int       is_avc;
@@ -710,6 +712,8 @@ static void duc_teardown(GstQnxDucatiH264Dec *self)
     self->codec_w = 0;
     self->codec_h = 0;
     self->frames_decoded = 0;
+    self->frames_dropped = 0;
+    self->consec_drops = 0;
     self->consec_errs = 0;
     self->sent_sps_pps = 0;
 }
@@ -998,6 +1002,23 @@ static GstFlowReturn duc_emit_outputs(GstVideoDecoder *decoder, GstQnxDucatiH264
             out_frame = gst_video_decoder_get_oldest_frame(decoder);
         if (!out_frame)
             continue;
+
+        /* Graceful QoS catch-up: if this output frame is already past its
+         * deadline, skip output allocation and NEON NV12->BGRx copy while
+         * keeping Ducati's DPB intact (no reference corruption). Cap
+         * consecutive drops at 8 so the display always stays alive. */
+        if (self->frames_decoded > 0 && self->consec_drops < 8) {
+            GstClockTimeDiff deadline = gst_video_decoder_get_max_decode_time(decoder, out_frame);
+            if (deadline < 0) {
+                self->frames_dropped++;
+                self->consec_drops++;
+                ret = gst_video_decoder_drop_frame(decoder, out_frame);
+                if (ret != GST_FLOW_OK)
+                    break;
+                continue;
+            }
+        }
+        self->consec_drops = 0;
 
         ret = gst_video_decoder_allocate_output_frame(decoder, out_frame);
         if (ret != GST_FLOW_OK) {
