@@ -82,6 +82,9 @@ struct al_app {
     char profile_dir[256];
 
     /* Dynamic display and toolbar geometry */
+    int native_w;
+    int native_h;
+    int orientation;
     int screen_w;
     int screen_h;
     int top_bar_h;
@@ -134,6 +137,8 @@ struct al_app {
     int site_count;
 
     char status_msg[160];
+    char crashed_url[1024];
+    int crashed_reason;
 
     int kb_height;
     bool editing_url;

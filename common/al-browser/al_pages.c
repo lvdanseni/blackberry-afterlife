@@ -402,10 +402,38 @@ static char *render_settings_html(const struct al_app *app)
     return g_string_free(s, FALSE);
 }
 
+static char *render_crashed_html(struct al_app *app)
+{
+    GString *s = g_string_sized_new(2048);
+    append_header(s, app, "Page Crashed", "");
+    g_string_append(s, "<div style='margin-top:20px;padding:18px;border-radius:12px;"
+                       "background:#1f2937;border:1px solid #374151'>");
+    if (app->crashed_reason == WEBKIT_WEB_PROCESS_EXCEEDED_MEMORY_LIMIT)
+        g_string_append(s, "<h2 style='color:#f59e0b;margin:0 0 8px 0;font-size:20px'>Page Ran Out of Memory</h2>");
+    else
+        g_string_append(s, "<h2 style='color:#f59e0b;margin:0 0 8px 0;font-size:20px'>Page Crashed</h2>");
+    g_string_append(s, "<p style='color:#9ca3af;font-size:14px;margin:0 0 14px 0'>"
+                       "The web renderer stopped unexpectedly. Your bookmarks and settings are intact.</p>");
+    if (app->crashed_url[0]) {
+        g_string_append(s, "<div style='background:#111827;border:1px solid #374151;border-radius:8px;"
+                           "padding:10px 12px;font-size:13px;color:#cbd5e1;word-break:break-all;margin-bottom:16px'>");
+        append_escaped(s, app->crashed_url);
+        g_string_append(s, "</div>");
+    }
+    g_string_append(s, "<div style='display:flex;gap:10px;flex-wrap:wrap'>");
+    if (app->crashed_url[0] && strncmp(app->crashed_url, "al://", 5) != 0)
+        g_string_append(s, "<button class='btn' onclick=\"alCmd('reload_crashed')\">Reload Page</button>");
+    g_string_append(s, "<a class='btn sec' style='text-decoration:none;display:inline-block' href='al://home'>Go Home</a>");
+    g_string_append(s, "</div></div></body></html>");
+    return g_string_free(s, FALSE);
+}
+
 char *al_pages_render_html(struct al_app *app, const char *page_url)
 {
     char *html = NULL;
-    if (page_url && strncmp(page_url, "al://tabs", 9) == 0)
+    if (page_url && strncmp(page_url, "al://crashed", 12) == 0)
+        html = render_crashed_html(app);
+    else if (page_url && strncmp(page_url, "al://tabs", 9) == 0)
         html = render_tabs_html(app);
     else if (page_url && strncmp(page_url, "al://history", 12) == 0)
         html = render_history_html(app);
@@ -464,6 +492,11 @@ static void on_al_script_message(WebKitUserContentManager *ucm,
 
     if (strncmp(cmd, "search:", 7) == 0) {
         navigate_to_text(app, cmd + 7);
+    } else if (strcmp(cmd, "reload_crashed") == 0) {
+        if (app->crashed_url[0] && is_safe_nav_url(app->crashed_url))
+            navigate_to_url(app, app->crashed_url);
+        else
+            load_al_page(app, "al://home");
     } else if (strncmp(cmd, "open:", 5) == 0) {
         if (is_safe_nav_url(cmd + 5))
             navigate_to_url(app, cmd + 5);

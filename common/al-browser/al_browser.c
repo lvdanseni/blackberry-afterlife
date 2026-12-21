@@ -110,8 +110,11 @@ static double compute_zoom_for_mode(const struct al_app *app)
         return z;
     }
 
-    /* Mobile mode: ~390 CSS px on phones, ~640 CSS px on landscape PlayBook */
-    double target_css = (!is_bb10_os() && app->screen_w >= 1000) ? 640.0 : 390.0;
+    /* Mobile mode: ~390 CSS px on portrait phones, ~680 CSS px on BB10
+     * landscape phones, ~640 CSS px on landscape PlayBook. */
+    double target_css = 390.0;
+    if (app->screen_w >= 1000)
+        target_css = is_bb10_os() ? 680.0 : 640.0;
     double z = (double)app->screen_w / target_css;
     if (z < 1.0) z = 1.0;
     if (z > 3.5) z = 3.5;
@@ -1229,13 +1232,40 @@ static gboolean on_decide_policy(WebKitWebView *view,
     return FALSE;
 }
 
+static gboolean show_crashed_page_cb(gpointer user_data)
+{
+    struct al_app *app = (struct al_app *)user_data;
+    if (!app || !app->web_view)
+        return G_SOURCE_REMOVE;
+    char *html = al_pages_render_html(app, "al://crashed");
+    webkit_web_view_set_zoom_level(app->web_view, is_bb10_os() ? app->ui_scale : 1.0);
+    webkit_web_view_load_html(app->web_view, html, "al://crashed");
+    g_free(html);
+    /* Keep crashed URL in the address bar so the toolbar Reload button retries it */
+    if (app->crashed_url[0])
+        g_strlcpy(app->url_buf, app->crashed_url, sizeof(app->url_buf));
+    app->is_loading = false;
+    app->bar_dirty = true;
+    return G_SOURCE_REMOVE;
+}
+
 static gboolean on_web_process_terminated(WebKitWebView *view,
                                           WebKitWebProcessTerminationReason reason,
                                           gpointer user_data)
 {
     (void)view;
-    (void)user_data;
+    struct al_app *app = (struct al_app *)user_data;
     fprintf(stderr, "[al-browser] WebProcess terminated (reason=%d)\n", (int)reason);
+    if (app && reason != WEBKIT_WEB_PROCESS_TERMINATED_BY_API) {
+        if (app->in_fullscreen)
+            on_wpe_fullscreen(app, false);
+        app->crashed_reason = (int)reason;
+        if (app->url_buf[0] && strncmp(app->url_buf, "al://crashed", 12) != 0)
+            g_strlcpy(app->crashed_url, app->url_buf, sizeof(app->crashed_url));
+        app->is_loading = false;
+        app->bar_dirty = true;
+        g_idle_add(show_crashed_page_cb, app);
+    }
     return FALSE;
 }
 
@@ -1270,8 +1300,13 @@ static void handle_bar_tap(struct al_app *app, int x)
         if (app->is_loading) {
             halt_current_page(app, false);
         } else {
-            halt_current_page(app, false);
-            webkit_web_view_reload(app->web_view);
+            const char *cur = webkit_web_view_get_uri(app->web_view);
+            if (cur && strncmp(cur, "al://crashed", 12) == 0 && app->crashed_url[0]) {
+                navigate_to_url(app, app->crashed_url);
+            } else {
+                halt_current_page(app, false);
+                webkit_web_view_reload(app->web_view);
+            }
         }
     } else if (x >= app->home_x) {
         app->active_btn = 3;
@@ -1658,6 +1693,14 @@ static gboolean poll_bps_cb(gpointer user_data)
             } else if (code == NAVIGATOR_LOW_MEMORY) {
                 if (app->web_ctx)
                     webkit_web_context_clear_cache(app->web_ctx);
+            } else if (code == NAVIGATOR_ORIENTATION_CHECK) {
+                /* Keep locked to launch orientation: both PlayBook SGX540 and
+                 * BB10 Adreno require destroying/recreating WebKit's EGLSurface
+                 * to change SCREEN_PROPERTY_BUFFER_SIZE, and a square 1280x1280
+                 * buffer drops Adreno 225 fillrate 2.75x (41 -> 15 fps). */
+                navigator_orientation_check_response(ev, false);
+            } else if (code == NAVIGATOR_ORIENTATION) {
+                navigator_done_orientation(ev);
             }
         }
     }
@@ -1842,19 +1885,30 @@ int main(int argc, char **argv)
         screen_get_display_property_iv(disp, SCREEN_PROPERTY_SIZE, disp_size);
 
     if (disp_size[0] > 0 && disp_size[1] > 0) {
-        app.screen_w = disp_size[0];
-        app.screen_h = disp_size[1];
+        app.native_w = disp_size[0];
+        app.native_h = disp_size[1];
     } else if (is_bb10_os()) {
-        app.screen_w = 720;
-        app.screen_h = 1280;
+        app.native_w = 720;
+        app.native_h = 1280;
     } else {
-        app.screen_w = 1024;
-        app.screen_h = 600;
+        app.native_w = 1024;
+        app.native_h = 600;
     }
+    app.orientation = 0;
+    if (is_bb10_os()) {
+        const char *env_ori = getenv("ORIENTATION");
+        if (env_ori && env_ori[0]) {
+            int ang = ((atoi(env_ori) % 360) + 360) % 360;
+            if (ang == 0 || ang == 90 || ang == 180 || ang == 270)
+                app.orientation = ang;
+        }
+    }
+    app.screen_w = (app.orientation == 90 || app.orientation == 270) ? app.native_h : app.native_w;
+    app.screen_h = (app.orientation == 90 || app.orientation == 270) ? app.native_w : app.native_h;
     compute_layout(&app);
-    fprintf(stderr, "[al-browser] build=%s display=%dx%d bar=%d btn=%d scale=%.2f zoom=%.2f profile=%s\n",
-            AL_BROWSER_BUILD_DATE, app.screen_w, app.screen_h, app.top_bar_h, app.btn_w, app.ui_scale, app.page_zoom,
-            app.profile_dir);
+    fprintf(stderr, "[al-browser] build=%s display=%dx%d ori=%d bar=%d btn=%d scale=%.2f zoom=%.2f profile=%s\n",
+            AL_BROWSER_BUILD_DATE, app.screen_w, app.screen_h, app.orientation,
+            app.top_bar_h, app.btn_w, app.ui_scale, app.page_zoom, app.profile_dir);
 
     snprintf(app.group_name, sizeof(app.group_name), "al-wpe-%d", (int)getpid());
     setenv("AL_WPE_GROUP", app.group_name, 1);
@@ -1866,11 +1920,15 @@ int main(int argc, char **argv)
     int sens = SCREEN_SENSITIVITY_ALWAYS;
     screen_set_window_property_iv(app.win, SCREEN_PROPERTY_USAGE, &usage);
     screen_set_window_property_iv(app.win, SCREEN_PROPERTY_FORMAT, &format);
+    if (app.orientation != 0)
+        screen_set_window_property_iv(app.win, SCREEN_PROPERTY_ROTATION, &app.orientation);
     screen_set_window_property_iv(app.win, SCREEN_PROPERTY_SIZE, size);
     screen_set_window_property_iv(app.win, SCREEN_PROPERTY_BUFFER_SIZE, size);
     screen_set_window_property_iv(app.win, SCREEN_PROPERTY_SENSITIVITY, &sens);
     screen_create_window_buffers(app.win, 1);
     init_fs_exit_overlay(&app);
+    if (app.fs_btn_win && app.orientation != 0)
+        screen_set_window_property_iv(app.fs_btn_win, SCREEN_PROPERTY_ROTATION, &app.orientation);
 
     screen_request_events(app.screen_ctx);
     navigator_request_events(0);
@@ -1886,6 +1944,9 @@ int main(int argc, char **argv)
     wpe_view_backend_set_fullscreen_handler(app.wpe_backend, on_wpe_fullscreen, &app);
     al_wpe_view_set_window_group(app.wpe_backend, app.group_name, 0, app.top_bar_h,
                                  (uint32_t)app.screen_w, (uint32_t)(app.screen_h - app.top_bar_h));
+    if (app.orientation != 0)
+        al_wpe_view_set_orientation(app.wpe_backend, app.orientation, 0, app.top_bar_h,
+                                    (uint32_t)app.screen_w, (uint32_t)(app.screen_h - app.top_bar_h));
 
     WebKitWebViewBackend *wk_backend = webkit_web_view_backend_new(
         app.wpe_backend, (GDestroyNotify)wpe_view_backend_destroy, app.wpe_backend);

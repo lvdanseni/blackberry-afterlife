@@ -40,6 +40,7 @@ struct al_ipc_msg {
     int32_t y;
     uint32_t width;
     uint32_t height;
+    int32_t rotation;
     char group_name[64];
 };
 
@@ -146,6 +147,7 @@ struct al_view_backend {
     int32_t y;
     uint32_t width;
     uint32_t height;
+    int32_t rotation;
     char group_name[64];
     char sock_path[104];
     char tok_path[128];
@@ -163,6 +165,7 @@ static void view_send_init(struct al_view_backend *v)
     msg.y = v->y;
     msg.width = v->width;
     msg.height = v->height;
+    msg.rotation = v->rotation;
     snprintf(msg.group_name, sizeof(msg.group_name), "%s", v->group_name);
     write_all_nonfatal(v->host_fd, &msg, sizeof(msg));
     v->sent_init = true;
@@ -348,6 +351,7 @@ void al_wpe_view_set_window_group(struct wpe_view_backend *backend,
         msg.y = y;
         msg.width = width;
         msg.height = height;
+        msg.rotation = v->rotation;
         snprintf(msg.group_name, sizeof(msg.group_name), "%s", v->group_name);
         write_all_nonfatal(v->host_fd, &msg, sizeof(msg));
         v->sent_init = true;
@@ -379,6 +383,40 @@ void al_wpe_view_set_geometry(struct wpe_view_backend *backend,
         msg.y = y;
         msg.width = width;
         msg.height = height;
+        msg.rotation = v->rotation;
+        snprintf(msg.group_name, sizeof(msg.group_name), "%s", v->group_name);
+        write_all_nonfatal(v->host_fd, &msg, sizeof(msg));
+    }
+}
+
+void al_wpe_view_set_orientation(struct wpe_view_backend *backend,
+                                 int32_t rotation,
+                                 int32_t x, int32_t y,
+                                 uint32_t width, uint32_t height)
+{
+    if (!backend)
+        return;
+    struct wpe_view_backend_base *base = (struct wpe_view_backend_base *)backend;
+    struct al_view_backend *v = (struct al_view_backend *)base->interface_data;
+    if (!v)
+        return;
+
+    v->rotation = rotation;
+    v->x = x;
+    v->y = y;
+    v->width = width;
+    v->height = height;
+    wpe_view_backend_dispatch_set_size(backend, width, height);
+
+    if (v->host_fd >= 0 && v->sent_init) {
+        struct al_ipc_msg msg;
+        memset(&msg, 0, sizeof(msg));
+        msg.cmd = AL_CMD_RESIZE;
+        msg.x = x;
+        msg.y = y;
+        msg.width = width;
+        msg.height = height;
+        msg.rotation = rotation;
         snprintf(msg.group_name, sizeof(msg.group_name), "%s", v->group_name);
         write_all_nonfatal(v->host_fd, &msg, sizeof(msg));
     }
@@ -457,6 +495,8 @@ struct al_egl_target {
     int32_t y;
     uint32_t width;
     uint32_t height;
+    int32_t rotation;
+    int is_playbook;
     uint32_t buf_w;
     uint32_t buf_h;
 };
@@ -465,18 +505,20 @@ static void apply_window_geometry(struct al_egl_target *t)
 {
     if (!t->win || !t->backend || !t->backend->screen_ctx)
         return;
-    /* PlayBook SGX540 wsegl-screen.so does not support changing
-     * SCREEN_PROPERTY_BUFFER_SIZE on an active EGL window ("screen wsegl
-     * resize not supported", freezing eglSwapBuffers forever). Keep the EGL
-     * buffer allocated once at full display size (buf_w x buf_h) and crop via
-     * SCREEN_PROPERTY_SOURCE_POSITION/SOURCE_SIZE to match WebKit's
-     * glViewport(0, 0, width, height) at the bottom-left of the GL surface. */
+    /* Neither PlayBook SGX540 nor BB10 Adreno supports changing
+     * SCREEN_PROPERTY_BUFFER_SIZE on an active EGL window without recreating
+     * the EGLSurface (SGX540 freezes; Adreno returns EGL_FALSE from
+     * eglSwapBuffers). Keep the EGL buffer allocated once at startup full
+     * screen size (width x (height + y)) and crop via SOURCE_POSITION/SIZE
+     * to match WebKit's glViewport(0, 0, width, height) at bottom-left. */
     uint32_t sw = t->width > t->buf_w ? t->buf_w : t->width;
     uint32_t sh = t->height > t->buf_h ? t->buf_h : t->height;
+    int rot = t->rotation;
     int pos[2] = { t->x, t->y };
     int size[2] = { (int)sw, (int)sh };
     int src_pos[2] = { 0, (int)(t->buf_h > sh ? (t->buf_h - sh) : 0) };
     int src_size[2] = { (int)sw, (int)sh };
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_ROTATION, &rot);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_POSITION, pos);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SIZE, size);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_POSITION, src_pos);
@@ -498,6 +540,7 @@ static gboolean target_io_cb(GIOChannel *src, GIOCondition cond, gpointer user_d
         t->y = msg.y;
         t->width = msg.width > 0 ? msg.width : 1;
         t->height = msg.height > 0 ? msg.height : 1;
+        t->rotation = msg.rotation;
         apply_window_geometry(t);
     }
     return G_SOURCE_CONTINUE;
@@ -596,6 +639,7 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
             t->y = msg.y;
             if (msg.width > 0) t->width = msg.width;
             if (msg.height > 0) t->height = msg.height;
+            t->rotation = msg.rotation;
             if (msg.group_name[0])
                 snprintf(group_name, sizeof(group_name), "%s", msg.group_name);
         }
@@ -623,8 +667,10 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
                     group_name, strerror(errno));
     }
 
-    /* Allocate EGL buffers once at full screen size (width x (height + y)) so
-     * entering/exiting HTML5 fullscreen never changes BUFFER_SIZE on SGX540. */
+    /* Allocate EGL buffers at exact full screen size (width x (height + y)) so
+     * entering/exiting fullscreen never resizes BUFFER_SIZE, without wasting
+     * fillrate on an oversized square buffer. */
+    t->is_playbook = (access("/usr/lib/graphics/omap4430", F_OK) == 0);
     t->buf_w = t->width;
     t->buf_h = t->height + (t->y > 0 ? (uint32_t)t->y : 0u);
 
@@ -634,8 +680,8 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
      * scanout (~16 ms/frame) while triple buffering avoids double-buffer
      * stalls between SGX540 and io-winmgr. Keep RGBA8888 on BB10 where we
      * have not verified RGBX8888 against Adreno's EGL config matching. */
-    int format = (access("/usr/lib/graphics/omap4430", F_OK) == 0)
-        ? SCREEN_FORMAT_RGBX8888 : SCREEN_FORMAT_RGBA8888;
+    int format = t->is_playbook ? SCREEN_FORMAT_RGBX8888 : SCREEN_FORMAT_RGBA8888;
+    int rot = t->rotation;
     int interval = 1;
     int zorder = 5;
     int sens = SCREEN_SENSITIVITY_NEVER;
@@ -646,6 +692,7 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
 
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_USAGE, &usage);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_FORMAT, &format);
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_ROTATION, &rot);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SWAP_INTERVAL, &interval);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_ZORDER, &zorder);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SENSITIVITY, &sens);
