@@ -178,21 +178,44 @@ grep -E "^(result|actual_dname)::" "$JOB" 2>/dev/null || true
 rm -f "$JOB"
 EOF
 else
-    P=/pps/system/installer/upd/current/external_albrowser
-    rm -f "$P"
-    touch "$P" && chmod 666 "$P"
-    cat > "$P" << "EOF"
+    pb_upd_job() {
+        P=/pps/system/installer/upd/current/external_albrowser
+        rm -f "$P"
+        touch "$P" && chmod 666 "$P"
+        cat > "$P"
+        i=0
+        while [ "$i" -lt 20 ]; do
+            grep -q "^result::" "$P" 2>/dev/null && break
+            sleep 1; i=$((i+1))
+        done
+        cat "$P"
+        rm -f "$P"
+    }
+    RES=$(pb_upd_job << "EOF"
 action::install
 package_location::/var/tmp/al-browser.bar
 extras::source::developer
 EOF
-    i=0
-    while [ "$i" -lt 20 ]; do
-        grep -q "^result::" "$P" 2>/dev/null && break
-        sleep 1; i=$((i+1))
-    done
-    grep -E "^(result|actual_dname|error_message)::" "$P" 2>/dev/null || true
-    rm -f "$P"
+)
+    echo "$RES" | grep -E "^(result|actual_dname|error_message)::" || true
+    # On PlayBook, upgrading a BAR whose permissions changed can fail with
+    # 550 ApplicationModeMismatchError and leave navigator with disableAppIcon set.
+    # Cleanly uninstall and reinstall in that case.
+    if echo "$RES" | grep -q "ApplicationModeMismatchError"; then
+        echo "PlayBook 550 ApplicationModeMismatchError: uninstalling previous AL Browser BAR and reinstalling..."
+        pb_upd_job << "EOF" >/dev/null
+action::uninstall
+dname::com.afterlife.browser.testEAlBrowserWpe2368ArmV7a
+extras::source::developer
+EOF
+        RES2=$(pb_upd_job << "EOF"
+action::install
+package_location::/var/tmp/al-browser.bar
+extras::source::developer
+EOF
+)
+        echo "$RES2" | grep -E "^(result|actual_dname|error_message)::" || true
+    fi
 fi
 rm -f /var/tmp/al-browser.bar
 FOUND=0
