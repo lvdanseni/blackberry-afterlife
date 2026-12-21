@@ -957,6 +957,20 @@ static gboolean on_decide_policy(WebKitWebView *view,
             load_al_page(app, target);
             return TRUE;
         }
+    } else if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
+        WebKitNavigationPolicyDecision *nav_dec = WEBKIT_NAVIGATION_POLICY_DECISION(decision);
+        WebKitNavigationAction *act = webkit_navigation_policy_decision_get_navigation_action(nav_dec);
+        WebKitURIRequest *req = act ? webkit_navigation_action_get_request(act) : NULL;
+        const char *uri = req ? webkit_uri_request_get_uri(req) : NULL;
+        webkit_policy_decision_ignore(decision);
+        /* Open user-tapped target="_blank" links in place; drop background ad popups */
+        if (act && webkit_navigation_action_is_user_gesture(act) &&
+            uri && (strncmp(uri, "https://", 8) == 0 || strncmp(uri, "http://", 7) == 0)) {
+            char target[1024];
+            g_strlcpy(target, uri, sizeof(target));
+            navigate_to_url(app, target);
+        }
+        return TRUE;
     }
     return FALSE;
 }
@@ -1420,6 +1434,8 @@ static void print_addr(const char *tag, uintptr_t ip)
 }
 
 static GMainLoop *g_quit_loop = NULL;
+static screen_context_t g_crash_screen_ctx = NULL;
+static screen_window_t g_crash_win = NULL;
 
 static void on_term_signal(int sig)
 {
@@ -1431,6 +1447,19 @@ static void on_term_signal(int sig)
 static void on_crash_signal(int sig, siginfo_t *si, void *uctx)
 {
     (void)si;
+    /* Destroy the top-level QNX Screen window first so PlayBook /sbin/screen
+     * never leaves a frozen full-screen AL Browser window stuck above Home. */
+    if (g_crash_win) {
+        int vis = 0;
+        screen_set_window_property_iv(g_crash_win, SCREEN_PROPERTY_VISIBLE, &vis);
+        screen_destroy_window(g_crash_win);
+        g_crash_win = NULL;
+    }
+    if (g_crash_screen_ctx) {
+        screen_flush_context(g_crash_screen_ctx, 0);
+        screen_destroy_context(g_crash_screen_ctx);
+        g_crash_screen_ctx = NULL;
+    }
     ucontext_t *uc = (ucontext_t *)uctx;
     uintptr_t pc = uc->uc_mcontext.cpu.gpr[15];
     uintptr_t lr = uc->uc_mcontext.cpu.gpr[14];
@@ -1499,6 +1528,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "[al-browser] screen_create_window failed: %s\n", strerror(errno));
         return 1;
     }
+    g_crash_screen_ctx = app.screen_ctx;
+    g_crash_win = app.win;
 
     screen_display_t disp = NULL;
     int disp_size[2] = {0, 0};
@@ -1572,6 +1603,8 @@ int main(int argc, char **argv)
     snprintf(data_dir, sizeof(data_dir), "%s/data", app.profile_dir);
     snprintf(cache_dir, sizeof(cache_dir), "%s/cache", app.profile_dir);
     snprintf(cookie_file, sizeof(cookie_file), "%s/cookies.txt", app.profile_dir);
+
+    setenv("WPE_DISABLE_PSON", "1", 0);
 
     app.data_mgr = webkit_website_data_manager_new(
         "base-data-directory", data_dir,
@@ -1655,12 +1688,21 @@ int main(int argc, char **argv)
 
     if (app.geo_active)
         geolocation_stop_events(0);
-    if (app.web_view)
+    if (app.web_view) {
         webkit_web_view_terminate_web_process(app.web_view);
+        usleep(120000);
+    }
     g_main_loop_unref(app.loop);
     virtualkeyboard_hide();
     screen_stop_events(app.screen_ctx);
+    g_crash_win = NULL;
+    g_crash_screen_ctx = NULL;
+    {
+        int vis = 0;
+        screen_set_window_property_iv(app.win, SCREEN_PROPERTY_VISIBLE, &vis);
+    }
     screen_destroy_window(app.win);
+    screen_flush_context(app.screen_ctx, 0);
     screen_destroy_context(app.screen_ctx);
     bps_shutdown();
     {

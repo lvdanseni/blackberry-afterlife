@@ -711,17 +711,33 @@ static void egl_offscreen_initialize(void *data, void *backend_data)
     if (!b || !b->screen_ctx)
         return;
 
-    if (screen_create_window(&o->win, b->screen_ctx) != 0) {
+    /* Create as an invisible SCREEN_CHILD_WINDOW joined to AL_WPE_GROUP so
+     * PlayBook sys.navigator never mistakes the offscreen EGL dummy for a
+     * second top-level app window (which desyncs navigator on exit/crash). */
+    const char *env_group = getenv("AL_WPE_GROUP");
+    if (!env_group || !env_group[0])
+        env_group = getenv("PB_WPE_GROUP");
+    int rc = (env_group && env_group[0])
+        ? screen_create_window_type(&o->win, b->screen_ctx, SCREEN_CHILD_WINDOW)
+        : screen_create_window(&o->win, b->screen_ctx);
+    if (rc != 0) {
         o->win = NULL;
         return;
     }
+    if (env_group && env_group[0])
+        screen_join_window_group(o->win, env_group);
+
     int usage = SCREEN_USAGE_OPENGL_ES2;
     int format = SCREEN_FORMAT_RGBA8888;
     int visible = 0;
+    int sens = SCREEN_SENSITIVITY_NEVER;
+    int zorder = -10;
     int size[2] = { 1, 1 };
     screen_set_window_property_iv(o->win, SCREEN_PROPERTY_USAGE, &usage);
     screen_set_window_property_iv(o->win, SCREEN_PROPERTY_FORMAT, &format);
     screen_set_window_property_iv(o->win, SCREEN_PROPERTY_VISIBLE, &visible);
+    screen_set_window_property_iv(o->win, SCREEN_PROPERTY_SENSITIVITY, &sens);
+    screen_set_window_property_iv(o->win, SCREEN_PROPERTY_ZORDER, &zorder);
     screen_set_window_property_iv(o->win, SCREEN_PROPERTY_SIZE, size);
     screen_set_window_property_iv(o->win, SCREEN_PROPERTY_BUFFER_SIZE, size);
     screen_create_window_buffers(o->win, 1);

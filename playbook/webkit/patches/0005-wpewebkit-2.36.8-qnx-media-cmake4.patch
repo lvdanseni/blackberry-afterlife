@@ -3,6 +3,8 @@
 #   2. Include CanvasRenderingContext.h when ENABLE_MEDIA_STREAM=ON + ENABLE_WEB_RTC=OFF
 #   3. Fix 32-bit ARM varargs crash in GStreamerVideoCapturer.cpp (average-period is uint64)
 #      and fix upstream typo gst_structure_has_name -> gst_structure_has_field for format
+#   4. Allow WPE apps to disable PSON and WebProcessCache via WPE_DISABLE_PSON=1
+#      (prevents multi-process GL context teardown SIGSEGVs on memory-constrained QNX)
 --- a/Source/cmake/WebKitMacros.cmake
 +++ b/Source/cmake/WebKitMacros.cmake
 @@ -282,7 +282,7 @@
@@ -53,3 +55,17 @@
                          selector->format = gst_structure_get_string(structure, "format");
                      else
                          return TRUE;
+--- a/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
++++ b/Source/WebKit/UIProcess/API/glib/WebKitWebContext.cpp
+@@ -407,6 +407,11 @@
+ #if !USE(GTK4)
+     configuration.setUseSystemAppearanceForScrollbars(priv->useSystemAppearanceForScrollbars);
+ #endif
++#elif PLATFORM(WPE)
++    if (getenv("WPE_DISABLE_PSON")) {
++        configuration.setProcessSwapsOnNavigation(false);
++        configuration.setUsesWebProcessCache(false);
++    }
+ #endif
+     if (priv->memoryPressureSettings) {
+         configuration.setMemoryPressureHandlerConfiguration(webkitMemoryPressureSettingsGetMemoryPressureHandlerConfiguration(priv->memoryPressureSettings));
