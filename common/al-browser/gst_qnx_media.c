@@ -34,7 +34,10 @@
 
 typedef struct {
     GstAudioSink parent;
+    pthread_mutex_t pcm_lock;
     snd_pcm_t *pcm;
+    gint resetting;
+    guint last_delay;
     int frag_size;
     int rate;
     int channels;
@@ -61,21 +64,29 @@ static GstStaticPadTemplate qnx_audio_sink_tmpl = GST_STATIC_PAD_TEMPLATE(
 static gboolean qnx_audio_sink_open(GstAudioSink *asink)
 {
     GstQnxAudioSink *self = (GstQnxAudioSink *)asink;
+    pthread_mutex_lock(&self->pcm_lock);
     int card = 0, dev = 0;
     int rc = snd_pcm_open_preferred(&self->pcm, &card, &dev, SND_PCM_OPEN_PLAYBACK);
     if (rc < 0) {
         GST_ERROR_OBJECT(self, "snd_pcm_open_preferred(PLAYBACK) failed: %s", snd_strerror(rc));
         self->pcm = NULL;
+        pthread_mutex_unlock(&self->pcm_lock);
         return FALSE;
     }
+    g_atomic_int_set(&self->resetting, 0);
+    g_atomic_int_set((gint *)&self->last_delay, 0);
+    pthread_mutex_unlock(&self->pcm_lock);
     return TRUE;
 }
 
 static gboolean qnx_audio_sink_prepare(GstAudioSink *asink, GstAudioRingBufferSpec *spec)
 {
     GstQnxAudioSink *self = (GstQnxAudioSink *)asink;
-    if (!self->pcm)
+    pthread_mutex_lock(&self->pcm_lock);
+    if (!self->pcm) {
+        pthread_mutex_unlock(&self->pcm_lock);
         return FALSE;
+    }
 
     snd_pcm_channel_params_t pp;
     memset(&pp, 0, sizeof(pp));
@@ -99,6 +110,7 @@ static gboolean qnx_audio_sink_prepare(GstAudioSink *asink, GstAudioRingBufferSp
         rc = snd_pcm_plugin_params(self->pcm, &pp);
         if (rc < 0) {
             GST_ERROR_OBJECT(self, "snd_pcm_plugin_params failed: %s", snd_strerror(rc));
+            pthread_mutex_unlock(&self->pcm_lock);
             return FALSE;
         }
     }
@@ -106,49 +118,74 @@ static gboolean qnx_audio_sink_prepare(GstAudioSink *asink, GstAudioRingBufferSp
     rc = snd_pcm_plugin_prepare(self->pcm, SND_PCM_CHANNEL_PLAYBACK);
     if (rc < 0) {
         GST_ERROR_OBJECT(self, "snd_pcm_plugin_prepare failed: %s", snd_strerror(rc));
+        pthread_mutex_unlock(&self->pcm_lock);
         return FALSE;
     }
 
     snd_pcm_channel_setup_t setup;
     memset(&setup, 0, sizeof(setup));
     setup.channel = SND_PCM_CHANNEL_PLAYBACK;
-    if (snd_pcm_plugin_setup(self->pcm, &setup) == 0 && setup.buf.block.frag_size > 0)
-        self->frag_size = setup.buf.block.frag_size;
+    int bpf = pp.format.voices * 2;
+    if (bpf <= 0)
+        bpf = 4;
+    if (snd_pcm_plugin_setup(self->pcm, &setup) == 0 && setup.buf.block.frag_size >= bpf)
+        self->frag_size = (setup.buf.block.frag_size / bpf) * bpf;
     else
-        self->frag_size = 4096;
+        self->frag_size = (4096 / bpf) * bpf;
 
     self->rate = pp.format.rate;
     self->channels = pp.format.voices;
+    g_atomic_int_set(&self->resetting, 0);
+    g_atomic_int_set((gint *)&self->last_delay, 0);
     spec->segsize = self->frag_size;
     spec->segtotal = 6;
+    pthread_mutex_unlock(&self->pcm_lock);
     return TRUE;
 }
 
 static gboolean qnx_audio_sink_unprepare(GstAudioSink *asink)
 {
     GstQnxAudioSink *self = (GstQnxAudioSink *)asink;
+    g_atomic_int_set(&self->resetting, 1);
+    pthread_mutex_lock(&self->pcm_lock);
     if (self->pcm)
         snd_pcm_plugin_flush(self->pcm, SND_PCM_CHANNEL_PLAYBACK);
+    g_atomic_int_set((gint *)&self->last_delay, 0);
+    pthread_mutex_unlock(&self->pcm_lock);
     return TRUE;
 }
 
 static gboolean qnx_audio_sink_close(GstAudioSink *asink)
 {
     GstQnxAudioSink *self = (GstQnxAudioSink *)asink;
+    g_atomic_int_set(&self->resetting, 1);
+    pthread_mutex_lock(&self->pcm_lock);
     if (self->pcm) {
         snd_pcm_close(self->pcm);
         self->pcm = NULL;
     }
+    g_atomic_int_set((gint *)&self->last_delay, 0);
+    pthread_mutex_unlock(&self->pcm_lock);
     return TRUE;
 }
 
 static gint qnx_audio_sink_write(GstAudioSink *asink, gpointer data, guint length)
 {
     GstQnxAudioSink *self = (GstQnxAudioSink *)asink;
-    if (!self->pcm)
+    if (g_atomic_int_get(&self->resetting))
+        return 0;
+
+    pthread_mutex_lock(&self->pcm_lock);
+    if (!self->pcm) {
+        pthread_mutex_unlock(&self->pcm_lock);
         return -1;
+    }
+    if (g_atomic_int_get(&self->resetting)) {
+        pthread_mutex_unlock(&self->pcm_lock);
+        return 0;
+    }
     ssize_t w = snd_pcm_plugin_write(self->pcm, data, length);
-    if (w < 0) {
+    if (w < 0 && !g_atomic_int_get(&self->resetting)) {
         snd_pcm_channel_status_t st;
         memset(&st, 0, sizeof(st));
         st.channel = SND_PCM_CHANNEL_PLAYBACK;
@@ -158,41 +195,71 @@ static gint qnx_audio_sink_write(GstAudioSink *asink, gpointer data, guint lengt
             w = snd_pcm_plugin_write(self->pcm, data, length);
         }
     }
+    pthread_mutex_unlock(&self->pcm_lock);
     return (gint)w;
 }
 
 static guint qnx_audio_sink_delay(GstAudioSink *asink)
 {
     GstQnxAudioSink *self = (GstQnxAudioSink *)asink;
-    if (!self->pcm || self->channels <= 0)
+    if (g_atomic_int_get(&self->resetting))
         return 0;
-    snd_pcm_channel_status_t st;
-    memset(&st, 0, sizeof(st));
-    st.channel = SND_PCM_CHANNEL_PLAYBACK;
-    if (snd_pcm_plugin_status(self->pcm, &st) == 0 && st.count > 0)
-        return (guint)(st.count / (self->channels * 2));
-    return 0;
+    /* QNX libasound snd_pcm_plugin_* is not thread-safe: never call
+     * snd_pcm_plugin_status concurrently with snd_pcm_plugin_write/flush.
+     * Use trylock so audio clock queries never stall on a blocked write. */
+    if (pthread_mutex_trylock(&self->pcm_lock) != 0)
+        return (guint)g_atomic_int_get((gint *)&self->last_delay);
+
+    guint d = 0;
+    if (self->pcm && self->channels > 0) {
+        snd_pcm_channel_status_t st;
+        memset(&st, 0, sizeof(st));
+        st.channel = SND_PCM_CHANNEL_PLAYBACK;
+        if (snd_pcm_plugin_status(self->pcm, &st) == 0 && st.count > 0)
+            d = (guint)(st.count / (self->channels * 2));
+    }
+    g_atomic_int_set((gint *)&self->last_delay, (gint)d);
+    pthread_mutex_unlock(&self->pcm_lock);
+    return d;
 }
 
 static void qnx_audio_sink_reset(GstAudioSink *asink)
 {
     GstQnxAudioSink *self = (GstQnxAudioSink *)asink;
+    g_atomic_int_set(&self->resetting, 1);
+    pthread_mutex_lock(&self->pcm_lock);
     if (self->pcm) {
         snd_pcm_plugin_flush(self->pcm, SND_PCM_CHANNEL_PLAYBACK);
         snd_pcm_plugin_prepare(self->pcm, SND_PCM_CHANNEL_PLAYBACK);
     }
+    g_atomic_int_set((gint *)&self->last_delay, 0);
+    g_atomic_int_set(&self->resetting, 0);
+    pthread_mutex_unlock(&self->pcm_lock);
+}
+
+static void gst_qnx_audio_sink_finalize(GObject *obj)
+{
+    GstQnxAudioSink *self = (GstQnxAudioSink *)obj;
+    pthread_mutex_destroy(&self->pcm_lock);
+    G_OBJECT_CLASS(gst_qnx_audio_sink_parent_class)->finalize(obj);
 }
 
 static void gst_qnx_audio_sink_init(GstQnxAudioSink *self)
 {
+    pthread_mutex_init(&self->pcm_lock, NULL);
     self->pcm = NULL;
+    self->resetting = 0;
+    self->last_delay = 0;
     self->frag_size = 4096;
 }
 
 static void gst_qnx_audio_sink_class_init(GstQnxAudioSinkClass *klass)
 {
+    GObjectClass *oc = G_OBJECT_CLASS(klass);
     GstElementClass *ec = GST_ELEMENT_CLASS(klass);
     GstAudioSinkClass *ac = GST_AUDIO_SINK_CLASS(klass);
+
+    oc->finalize = gst_qnx_audio_sink_finalize;
 
     gst_element_class_set_static_metadata(
         ec, "QNX Audio Sink", "Sink/Audio",
@@ -216,7 +283,9 @@ static void gst_qnx_audio_sink_class_init(GstQnxAudioSinkClass *klass)
 
 typedef struct {
     GstAudioSrc parent;
+    pthread_mutex_t pcm_lock;
     snd_pcm_t *pcm;
+    gint resetting;
     int frag_size;
     int channels;
 } GstQnxAudioSrc;
@@ -242,21 +311,28 @@ static GstStaticPadTemplate qnx_audio_src_tmpl = GST_STATIC_PAD_TEMPLATE(
 static gboolean qnx_audio_src_open(GstAudioSrc *asrc)
 {
     GstQnxAudioSrc *self = (GstQnxAudioSrc *)asrc;
+    pthread_mutex_lock(&self->pcm_lock);
     int card = 0, dev = 0;
     int rc = snd_pcm_open_preferred(&self->pcm, &card, &dev, SND_PCM_OPEN_CAPTURE);
     if (rc < 0) {
         GST_ERROR_OBJECT(self, "snd_pcm_open_preferred(CAPTURE) failed: %s", snd_strerror(rc));
         self->pcm = NULL;
+        pthread_mutex_unlock(&self->pcm_lock);
         return FALSE;
     }
+    g_atomic_int_set(&self->resetting, 0);
+    pthread_mutex_unlock(&self->pcm_lock);
     return TRUE;
 }
 
 static gboolean qnx_audio_src_prepare(GstAudioSrc *asrc, GstAudioRingBufferSpec *spec)
 {
     GstQnxAudioSrc *self = (GstQnxAudioSrc *)asrc;
-    if (!self->pcm)
+    pthread_mutex_lock(&self->pcm_lock);
+    if (!self->pcm) {
+        pthread_mutex_unlock(&self->pcm_lock);
         return FALSE;
+    }
 
     snd_pcm_channel_params_t pp;
     memset(&pp, 0, sizeof(pp));
@@ -275,41 +351,56 @@ static gboolean qnx_audio_src_prepare(GstAudioSrc *asrc, GstAudioRingBufferSpec 
     if (snd_pcm_plugin_params(self->pcm, &pp) < 0) {
         pp.format.rate = 44100;
         pp.format.voices = 1;
-        if (snd_pcm_plugin_params(self->pcm, &pp) < 0)
+        if (snd_pcm_plugin_params(self->pcm, &pp) < 0) {
+            pthread_mutex_unlock(&self->pcm_lock);
             return FALSE;
+        }
     }
-    if (snd_pcm_plugin_prepare(self->pcm, SND_PCM_CHANNEL_CAPTURE) < 0)
+    if (snd_pcm_plugin_prepare(self->pcm, SND_PCM_CHANNEL_CAPTURE) < 0) {
+        pthread_mutex_unlock(&self->pcm_lock);
         return FALSE;
+    }
 
     snd_pcm_channel_setup_t setup;
     memset(&setup, 0, sizeof(setup));
     setup.channel = SND_PCM_CHANNEL_CAPTURE;
-    if (snd_pcm_plugin_setup(self->pcm, &setup) == 0 && setup.buf.block.frag_size > 0)
-        self->frag_size = setup.buf.block.frag_size;
+    int bpf = pp.format.voices * 2;
+    if (bpf <= 0)
+        bpf = 2;
+    if (snd_pcm_plugin_setup(self->pcm, &setup) == 0 && setup.buf.block.frag_size >= bpf)
+        self->frag_size = (setup.buf.block.frag_size / bpf) * bpf;
     else
-        self->frag_size = 2048;
+        self->frag_size = (2048 / bpf) * bpf;
 
     self->channels = pp.format.voices;
+    g_atomic_int_set(&self->resetting, 0);
     spec->segsize = self->frag_size;
     spec->segtotal = 6;
+    pthread_mutex_unlock(&self->pcm_lock);
     return TRUE;
 }
 
 static gboolean qnx_audio_src_unprepare(GstAudioSrc *asrc)
 {
     GstQnxAudioSrc *self = (GstQnxAudioSrc *)asrc;
+    g_atomic_int_set(&self->resetting, 1);
+    pthread_mutex_lock(&self->pcm_lock);
     if (self->pcm)
         snd_pcm_plugin_flush(self->pcm, SND_PCM_CHANNEL_CAPTURE);
+    pthread_mutex_unlock(&self->pcm_lock);
     return TRUE;
 }
 
 static gboolean qnx_audio_src_close(GstAudioSrc *asrc)
 {
     GstQnxAudioSrc *self = (GstQnxAudioSrc *)asrc;
+    g_atomic_int_set(&self->resetting, 1);
+    pthread_mutex_lock(&self->pcm_lock);
     if (self->pcm) {
         snd_pcm_close(self->pcm);
         self->pcm = NULL;
     }
+    pthread_mutex_unlock(&self->pcm_lock);
     return TRUE;
 }
 
@@ -317,13 +408,24 @@ static guint qnx_audio_src_read(GstAudioSrc *asrc, gpointer data, guint length, 
 {
     (void)timestamp;
     GstQnxAudioSrc *self = (GstQnxAudioSrc *)asrc;
-    if (!self->pcm)
+    if (g_atomic_int_get(&self->resetting))
+        return 0;
+
+    pthread_mutex_lock(&self->pcm_lock);
+    if (!self->pcm) {
+        pthread_mutex_unlock(&self->pcm_lock);
         return (guint)-1;
+    }
+    if (g_atomic_int_get(&self->resetting)) {
+        pthread_mutex_unlock(&self->pcm_lock);
+        return 0;
+    }
     ssize_t r = snd_pcm_plugin_read(self->pcm, data, length);
-    if (r < 0) {
+    if (r < 0 && !g_atomic_int_get(&self->resetting)) {
         snd_pcm_plugin_prepare(self->pcm, SND_PCM_CHANNEL_CAPTURE);
         r = snd_pcm_plugin_read(self->pcm, data, length);
     }
+    pthread_mutex_unlock(&self->pcm_lock);
     return r < 0 ? 0 : (guint)r;
 }
 
@@ -336,22 +438,38 @@ static guint qnx_audio_src_delay(GstAudioSrc *asrc)
 static void qnx_audio_src_reset(GstAudioSrc *asrc)
 {
     GstQnxAudioSrc *self = (GstQnxAudioSrc *)asrc;
+    g_atomic_int_set(&self->resetting, 1);
+    pthread_mutex_lock(&self->pcm_lock);
     if (self->pcm) {
         snd_pcm_plugin_flush(self->pcm, SND_PCM_CHANNEL_CAPTURE);
         snd_pcm_plugin_prepare(self->pcm, SND_PCM_CHANNEL_CAPTURE);
     }
+    g_atomic_int_set(&self->resetting, 0);
+    pthread_mutex_unlock(&self->pcm_lock);
+}
+
+static void gst_qnx_audio_src_finalize(GObject *obj)
+{
+    GstQnxAudioSrc *self = (GstQnxAudioSrc *)obj;
+    pthread_mutex_destroy(&self->pcm_lock);
+    G_OBJECT_CLASS(gst_qnx_audio_src_parent_class)->finalize(obj);
 }
 
 static void gst_qnx_audio_src_init(GstQnxAudioSrc *self)
 {
+    pthread_mutex_init(&self->pcm_lock, NULL);
     self->pcm = NULL;
+    self->resetting = 0;
     self->frag_size = 2048;
 }
 
 static void gst_qnx_audio_src_class_init(GstQnxAudioSrcClass *klass)
 {
+    GObjectClass *oc = G_OBJECT_CLASS(klass);
     GstElementClass *ec = GST_ELEMENT_CLASS(klass);
     GstAudioSrcClass *ac = GST_AUDIO_SRC_CLASS(klass);
+
+    oc->finalize = gst_qnx_audio_src_finalize;
 
     gst_element_class_set_static_metadata(
         ec, "QNX Audio Source", "Source/Audio",
