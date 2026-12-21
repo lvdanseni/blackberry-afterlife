@@ -61,13 +61,8 @@ Inspected read-only from `https://github.com/meowingwhitey/bb2droid` (`README.md
    - Linux board code inherits the live display, clocks, and power rails BB10 left behind (no panel reset, wakelock held to avoid unimplemented suspend).
 4. **Verification engineering:** Every masked assembly section is tested off-device under the **Unicorn CPU emulator** (`bb10/loader/hosttest/emu.py`) and gated by disassembly static checks (`static-checks.py`) that forbid stray privileged writes, `smc`, floating-point instructions, or unallowed physical mappings.
 
-### Bonus discovery: `bb10/autostart-hook` (hands-free BB10 AutoRoot)
-On stock BB10 AutoRoot phones (including our BlackBerry Leap), the root boot chain normally does not start until the user manually taps BlackBerry World after each reboot. `bb2droid`'s `bb10/autostart-hook` eliminates that manual tap:
-- Places a small wrapper shared library in the lib directory of a stock app whose headless process BB10 launches automatically on every boot, shadowing the system logging library.
-- Forwards every logging call to the real library and, once per boot (after a 15 s wait), sends the invocation that triggers BlackBerry World's service (which starts AutoRoot).
-- Includes a strong boot-loop failsafe:
-  - Increments a root-owned counter file before firing; if 3 consecutive boots fail to reach a healthy state (10 minutes uptime or clean handoff), the 4th boot automatically skips the hook so plain BB10 boots safely.
-  - Holding **Volume Down** (`/pps/system/buttons/status`, `bid_minus`) during the 15 s boot window skips the hook for that boot without needing a PC.
+### Note on `bb10/autostart-hook` vs. our BB10 AutoRoot v4.5
+`bb2droid` includes a `bb10/autostart-hook` library (with a 3-boot counter and Volume Down skip key) for BB10 phones whose AutoRoot setup waits until the user manually opens BlackBerry World after reboot. **Our BlackBerry Leap setup already uses AutoRoot v4.5** (`libscs.so.1` + `libslog2.so.1`), which already auto-roots hands-free on every cold boot (verified in `leap/README.md`), so we do **not** need `bb2droid`'s `autostart-hook` on Leap. Its 3-boot / Volume Down failsafe pattern is still a good reference if we ever add risky early-boot hooks on PlayBook or BB10.
 
 ---
 
@@ -75,10 +70,9 @@ On stock BB10 AutoRoot phones (including our BlackBerry Leap), the root boot cha
 
 | Opportunity | Target Device | Effort / Risk | Why It Matters |
 |---|---|---|---|
-| **1. Hands-free AutoRoot on boot** (adapt `bb10/autostart-hook` concept with failsafe) | **BB10 phones (Leap, Classic, Z10, Z30, Q10, Passport)** | Low effort, low risk (built-in 3-boot + Volume Down failsafe) | Eliminates having to manually tap BlackBerry World after every reboot to start `afterlife-v4-init.sh` (`pathtrust`, SSH, AL Browser). |
-| **2. Port `bb2droid` QNX-to-Linux handoff to Leap** | **BlackBerry Leap (MSM8960)** | Medium-high effort, zero brick risk (no flash writes) | Leap uses the same Qualcomm **MSM8960** SoC family as Classic Q20 (`bb2droid`'s `docs/porting.md` checklist applies directly). Would allow dual-booting **native Android 12L** from microSD alongside BB10. |
-| **3. Safe QNX-to-Linux handoff on PlayBook `2.1.0.1917`** | **PlayBook (OMAP4430)** | Medium-high effort, **zero RPMB brick risk** | Combines `bb2droid`'s non-destructive QNX handoff loader with Psyden57's already-working **mainline Linux 7.3.3** PlayBook kernel (`Psyden57/playbook-linux`), avoiding both OS `2.0.0.4869` downgrades and dangerous `BOOTCTR_FCTRY` RPMB writes. PlayBook differences: OMAP4430 WDT2 (7.8 s window, already solved in Psyden's patch `0009`), no microSD slot (rootfs from an image on `/accounts/devuser` or `/dev/hd3`), and no TrustZone token watchdog like BB10. |
-| **4. Audit `2.0.0.4869` early-root vector against `2.1.0.1917`** | **PlayBook `2.1.0.1917`** | Low effort (read-only firmware check once Psyden shares details) | Worth checking whether the same service/library-load pattern exists on `2.1.0.1917` (or if an unprivileged-to-root or `LD_LIBRARY_PATH` preload like `bb10/autostart-hook` can automate anything), without downgrading firmware. |
+| **1. Port `bb2droid` QNX-to-Linux handoff to Leap** | **BlackBerry Leap (MSM8960)** | Medium-high effort, zero brick risk (no flash writes) | Leap uses the same Qualcomm **MSM8960** SoC family as Classic Q20 (`bb2droid`'s `docs/porting.md` checklist applies directly). Would allow dual-booting **native Android 12L** from microSD alongside BB10. |
+| **2. Safe QNX-to-Linux handoff on PlayBook `2.1.0.1917`** | **PlayBook (OMAP4430)** | Medium-high effort, **zero RPMB brick risk** | Combines `bb2droid`'s non-destructive QNX handoff loader with Psyden57's already-working **mainline Linux 7.3.3** PlayBook kernel (`Psyden57/playbook-linux`), avoiding both OS `2.0.0.4869` downgrades and dangerous `BOOTCTR_FCTRY` RPMB writes. PlayBook differences: OMAP4430 WDT2 (7.8 s window, already solved in Psyden's patch `0009`), no microSD slot (rootfs from an image on `/accounts/devuser` or `/dev/hd3`), and no TrustZone token watchdog like BB10. |
+| **3. Audit `2.0.0.4869` early-root vector against `2.1.0.1917`** | **PlayBook `2.1.0.1917`** | Low effort (read-only firmware check once Psyden shares details) | Worth checking whether the same service/library-load pattern exists on `2.1.0.1917`, without downgrading firmware. |
 
 ## References
 - `https://github.com/Psyden57/playbook-linux` (`README.md`, `docs/project/FACTORY-PATH.md`, `docs/project/STATE.md`)
