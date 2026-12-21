@@ -456,18 +456,30 @@ struct al_egl_target {
     int32_t y;
     uint32_t width;
     uint32_t height;
+    uint32_t buf_w;
+    uint32_t buf_h;
 };
 
 static void apply_window_geometry(struct al_egl_target *t)
 {
     if (!t->win || !t->backend || !t->backend->screen_ctx)
         return;
+    /* PlayBook SGX540 wsegl-screen.so does not support changing
+     * SCREEN_PROPERTY_BUFFER_SIZE on an active EGL window ("screen wsegl
+     * resize not supported", freezing eglSwapBuffers forever). Keep the EGL
+     * buffer allocated once at full display size (buf_w x buf_h) and crop via
+     * SCREEN_PROPERTY_SOURCE_POSITION/SOURCE_SIZE to match WebKit's
+     * glViewport(0, 0, width, height) at the bottom-left of the GL surface. */
+    uint32_t sw = t->width > t->buf_w ? t->buf_w : t->width;
+    uint32_t sh = t->height > t->buf_h ? t->buf_h : t->height;
     int pos[2] = { t->x, t->y };
-    int size[2] = { (int)t->width, (int)t->height };
+    int size[2] = { (int)sw, (int)sh };
+    int src_pos[2] = { 0, (int)(t->buf_h > sh ? (t->buf_h - sh) : 0) };
+    int src_size[2] = { (int)sw, (int)sh };
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_POSITION, pos);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SIZE, size);
-    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_SIZE, size);
-    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_BUFFER_SIZE, size);
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_POSITION, src_pos);
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_SIZE, src_size);
     screen_flush_context(t->backend->screen_ctx, 0);
 }
 
@@ -610,6 +622,11 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
                     group_name, strerror(errno));
     }
 
+    /* Allocate EGL buffers once at full screen size (width x (height + y)) so
+     * entering/exiting HTML5 fullscreen never changes BUFFER_SIZE on SGX540. */
+    t->buf_w = t->width;
+    t->buf_h = t->height + (t->y > 0 ? (uint32_t)t->y : 0u);
+
     int usage = SCREEN_USAGE_OPENGL_ES2;
     int format = SCREEN_FORMAT_RGBA8888;
     int interval = 1;
@@ -617,6 +634,8 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
     int sens = SCREEN_SENSITIVITY_NEVER;
     int pos[2] = { t->x, t->y };
     int size[2] = { (int)t->width, (int)t->height };
+    int src_pos[2] = { 0, (int)(t->buf_h > t->height ? (t->buf_h - t->height) : 0) };
+    int bsize[2] = { (int)t->buf_w, (int)t->buf_h };
 
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_USAGE, &usage);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_FORMAT, &format);
@@ -625,7 +644,9 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SENSITIVITY, &sens);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_POSITION, pos);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SIZE, size);
-    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_BUFFER_SIZE, size);
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_POSITION, src_pos);
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_SIZE, size);
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_BUFFER_SIZE, bsize);
 
     if (screen_create_window_buffers(t->win, 2) != 0)
         fprintf(stderr, "[al-wpe] screen_create_window_buffers failed: %s\n", strerror(errno));

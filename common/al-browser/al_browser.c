@@ -209,6 +209,7 @@ static bool on_wpe_fullscreen(void *userdata, bool enable)
                                  (uint32_t)app->screen_w,
                                  (uint32_t)(app->screen_h - app->top_bar_h));
         apply_view_mode(app);
+        app->bg_cleared = false;
         app->bar_dirty = true;
         g_idle_add(finish_exit_fs_cb, app);
     }
@@ -1427,6 +1428,30 @@ static void handle_geolocation_event(struct al_app *app, bps_event_t *ev)
     }
 }
 
+static gboolean force_exit_fs_fallback_cb(gpointer user_data)
+{
+    struct al_app *app = (struct al_app *)user_data;
+    if (app && app->in_fullscreen)
+        on_wpe_fullscreen(app, false);
+    return G_SOURCE_REMOVE;
+}
+
+static void request_exit_fullscreen(struct al_app *app)
+{
+    if (!app || !app->in_fullscreen)
+        return;
+    if (app->wpe_backend)
+        wpe_view_backend_dispatch_request_exit_fullscreen(app->wpe_backend);
+    if (app->web_view) {
+        webkit_web_view_run_javascript(
+            app->web_view,
+            "try{if(document.fullscreenElement)document.exitFullscreen();"
+            "else if(document.webkitFullscreenElement)document.webkitExitFullscreen();}catch(e){}",
+            NULL, NULL, NULL);
+    }
+    g_timeout_add(450, force_exit_fs_fallback_cb, app);
+}
+
 static gboolean poll_bps_cb(gpointer user_data)
 {
     struct al_app *app = (struct al_app *)user_data;
@@ -1450,13 +1475,13 @@ static gboolean poll_bps_cb(gpointer user_data)
                 g_main_loop_quit(app->loop);
                 return G_SOURCE_REMOVE;
             } else if (code == NAVIGATOR_BACK) {
-                if (app->in_fullscreen && app->wpe_backend)
-                    wpe_view_backend_dispatch_request_exit_fullscreen(app->wpe_backend);
+                if (app->in_fullscreen)
+                    request_exit_fullscreen(app);
                 else if (webkit_web_view_can_go_back(app->web_view))
                     webkit_web_view_go_back(app->web_view);
             } else if (code == NAVIGATOR_SWIPE_DOWN) {
-                if (app->in_fullscreen && app->wpe_backend)
-                    wpe_view_backend_dispatch_request_exit_fullscreen(app->wpe_backend);
+                if (app->in_fullscreen)
+                    request_exit_fullscreen(app);
                 else
                     handle_bar_tap(app, app->url_x + 10);
             } else if (code == NAVIGATOR_LOW_MEMORY) {
