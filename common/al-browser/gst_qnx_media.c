@@ -467,7 +467,7 @@ static gboolean qnx_camera_src_start(GstBaseSrc *bsrc)
         return FALSE;
 
     camera_error_t err = camera_open((camera_unit_t)self->unit,
-                                     CAMERA_MODE_RW | CAMERA_MODE_ROLL,
+                                     CAMERA_MODE_RW,
                                      &self->handle);
     if (err != CAMERA_EOK) {
         GST_ERROR_OBJECT(self, "camera_open(unit=%d) failed: %d", self->unit, (int)err);
@@ -667,15 +667,23 @@ static void gst_qnx_device_class_init(GstQnxDeviceClass *klass)
 }
 
 static GstDevice *make_qnx_device(const char *display, const char *cls,
-                                  const char *caps_str, const char *elem, int cam_unit)
+                                  const char *caps_str, const char *elem, int cam_unit,
+                                  const char *dev_id, gboolean is_default)
 {
     GstCaps *caps = gst_caps_from_string(caps_str);
+    GstStructure *props = gst_structure_new(
+        "qnx-device-props",
+        "device.id", G_TYPE_STRING, dev_id,
+        "is-default", G_TYPE_BOOLEAN, is_default,
+        NULL);
     GstQnxDevice *d = g_object_new(
         GST_TYPE_QNX_DEVICE,
         "display-name", display,
         "device-class", cls,
         "caps", caps,
+        "properties", props,
         NULL);
+    gst_structure_free(props);
     gst_caps_unref(caps);
     g_strlcpy(d->element_name, elem, sizeof(d->element_name));
     d->cam_unit = cam_unit;
@@ -702,7 +710,7 @@ static GList *qnx_device_provider_probe(GstDeviceProvider *provider)
     list = g_list_append(list, make_qnx_device(
         "QNX Microphone", "Audio/Source",
         "audio/x-raw, format=S16LE, layout=interleaved, rate=[8000,48000], channels=[1,2]",
-        "qnxaudiosrc", 0));
+        "qnxaudiosrc", 0, "qnx-mic-0", TRUE));
 
     unsigned int n = 0;
     camera_unit_t units[4];
@@ -712,12 +720,12 @@ static GList *qnx_device_provider_probe(GstDeviceProvider *provider)
                 list = g_list_append(list, make_qnx_device(
                     "BlackBerry Front Camera", "Video/Source",
                     "video/x-raw, format=NV12, width=640, height=480, framerate=15/1",
-                    "qnxcamerasrc", CAMERA_UNIT_FRONT));
+                    "qnxcamerasrc", CAMERA_UNIT_FRONT, "qnx-cam-front", TRUE));
             } else if (units[i] == CAMERA_UNIT_REAR) {
                 list = g_list_append(list, make_qnx_device(
                     "BlackBerry Rear Camera", "Video/Source",
                     "video/x-raw, format=NV12, width=640, height=480, framerate=15/1",
-                    "qnxcamerasrc", CAMERA_UNIT_REAR));
+                    "qnxcamerasrc", CAMERA_UNIT_REAR, "qnx-cam-rear", FALSE));
             }
         }
     }
@@ -733,7 +741,7 @@ static void gst_qnx_device_provider_class_init(GstQnxDeviceProviderClass *klass)
 {
     GstDeviceProviderClass *pc = GST_DEVICE_PROVIDER_CLASS(klass);
     gst_device_provider_class_set_static_metadata(
-        pc, "QNX Media Device Provider", "Source/Audio;Source/Video",
+        pc, "QNX Media Device Provider", "Source/Audio/Video",
         "Enumerates QNX microphone and BlackBerry cameras", "BlackBerry Afterlife");
     pc->probe = qnx_device_provider_probe;
 }
@@ -764,6 +772,6 @@ GST_PLUGIN_DEFINE(
     "QNX libasound audio sink/src and BlackBerry libcamapi camera src",
     plugin_init,
     "1.0",
-    "MIT",
+    "MIT/X11",
     "BlackBerry Afterlife",
     "https://github.com/veerman/blackberry-afterlife")

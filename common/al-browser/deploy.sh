@@ -9,7 +9,7 @@ HOST="${1:-bb10}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PB_ROOT="$REPO_ROOT/playbook"
-DIST="$PB_ROOT/webkit/pb-browser/dist"
+DIST="${AL_BROWSER_DIST:-$PB_ROOT/webkit/pb-browser/dist}"
 SYS="$PB_ROOT/webkit/sysroot"
 SDK_GCC_LIB="$PB_ROOT/sdk/psyden-gcc9/playbook-gcc9/qnx650/arm-blackberry-qnx8eabi/lib"
 OUT="$SCRIPT_DIR/build"
@@ -50,7 +50,21 @@ cp "$DIST/lib/gio/modules/libgioopenssl.so" "$STAGE/lib/gio/modules/"
 cp "$DIST/lib/gio/modules/giomodule.cache" "$STAGE/lib/gio/modules/"
 if [ -d "$DIST/lib/gstreamer-1.0" ]; then
     mkdir -p "$STAGE/lib/gstreamer-1.0"
-    cp -a "$DIST/lib/gstreamer-1.0/"*.so "$STAGE/lib/gstreamer-1.0/"
+    if [ "$PLATFORM" = "bb10" ]; then
+        for f in "$DIST/lib/gstreamer-1.0/"*.so; do
+            [ -f "$f" ] || continue
+            base="$(basename "$f")"
+            if [ -f "$DIST/lib-bb10/gstreamer-1.0/$base" ]; then
+                cp "$DIST/lib-bb10/gstreamer-1.0/$base" "$STAGE/lib/gstreamer-1.0/$base"
+            elif [ -f "$SYS/lib/gstreamer-1.0/$base" ]; then
+                cp -L "$SYS/lib/gstreamer-1.0/$base" "$STAGE/lib/gstreamer-1.0/$base"
+            else
+                cp -a "$f" "$STAGE/lib/gstreamer-1.0/$base"
+            fi
+        done
+    else
+        cp -a "$DIST/lib/gstreamer-1.0/"*.so "$STAGE/lib/gstreamer-1.0/"
+    fi
 fi
 
 if [ "$PLATFORM" = "bb10" ]; then

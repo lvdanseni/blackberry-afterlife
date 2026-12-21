@@ -368,8 +368,8 @@ static char *render_settings_html(const struct al_app *app)
     append_toggle_row(s, "GPS / Geolocation",
                       "Share device GPS fix via BlackBerry BPS when a website requests location",
                       "gps", app->cfg.allow_gps, true);
-    append_toggle_row(s, "Camera &amp; Microphone (experimental)",
-                      "Allow getUserMedia camera/mic requests when built with media backend",
+    append_toggle_row(s, "Camera &amp; Microphone",
+                      "Allow websites to access the device camera and microphone when requested",
                       "media", app->cfg.allow_media, true);
     g_string_append(s, "</div>");
 

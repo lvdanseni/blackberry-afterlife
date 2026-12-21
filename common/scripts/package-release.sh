@@ -125,6 +125,17 @@ if [ -e "$SDK_GCC_LIB/libgcc_s.so.1" ]; then
     cp -L "$SDK_GCC_LIB/libgcc_s.so.1" "$BB10_LIB_OUT/libgcc_s.so.1"
     BB10_COUNT=$((BB10_COUNT + 1))
 fi
+if [ -d "$DIST_LIB/gstreamer-1.0" ] && [ -d "$SYS_LIB/gstreamer-1.0" ]; then
+    mkdir -p "$BB10_LIB_OUT/gstreamer-1.0"
+    for f in "$DIST_LIB/gstreamer-1.0/"*.so; do
+        [ -e "$f" ] || continue
+        base="$(basename "$f")"
+        if [ -e "$SYS_LIB/gstreamer-1.0/$base" ] && ! cmp -s "$f" "$SYS_LIB/gstreamer-1.0/$base"; then
+            cp -L "$SYS_LIB/gstreamer-1.0/$base" "$BB10_LIB_OUT/gstreamer-1.0/$base"
+            BB10_COUNT=$((BB10_COUNT + 1))
+        fi
+    done
+fi
 echo "Staged $BB10_COUNT unstripped open-source BB10 libs into dist/lib-bb10/."
 
 echo "=== 4. Building compressed archives + SHA256SUMS ==="

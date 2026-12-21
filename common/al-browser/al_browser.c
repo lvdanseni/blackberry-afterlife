@@ -1604,7 +1604,7 @@ int main(int argc, char **argv)
         "enable-page-cache", FALSE,
         "enable-smooth-scrolling", FALSE,
         "enable-webgl", FALSE,
-        "enable-webaudio", FALSE,
+        "enable-webaudio", TRUE,
         "enable-developer-extras", FALSE,
         "enable-media-stream", TRUE,
         "enable-mediasource", TRUE,
@@ -1655,6 +1655,8 @@ int main(int argc, char **argv)
 
     if (app.geo_active)
         geolocation_stop_events(0);
+    if (app.web_view)
+        webkit_web_view_terminate_web_process(app.web_view);
     g_main_loop_unref(app.loop);
     virtualkeyboard_hide();
     screen_stop_events(app.screen_ctx);

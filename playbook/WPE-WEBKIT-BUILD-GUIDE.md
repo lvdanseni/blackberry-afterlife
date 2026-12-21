@@ -17,19 +17,21 @@ The browser UI, QNX `libscreen` + EGL backend, launcher `.bar` packaging, and de
 | Modern CSS & images | Legacy CSS, JPEG/PNG/GIF | CSS Grid, Flexbox, SVG, WebP |
 | GPU compositing | Native | PowerVR SGX540 / Adreno GLES 2.0 (`SCREEN_CHILD_WINDOW`, zero pixel copy) |
 | Touch & keyboard | Native | 60 fps 1:1 touch drag + momentum glide, virtual + physical keyboards, Mobile/Desktop toggle |
-| Typical RAM usage | ~80-120 MB | ~115 MB (`about:home`) to ~180 MB (Wikipedia), 220 MB memory pressure cap on PlayBook |
-| History / cookies / cache | Persistent SQLite | In-memory history & cookies; instant page halt & cache flush on navigation |
+| Typical RAM usage | ~80-120 MB | ~115 MB (`al://home`) to ~180 MB (Wikipedia), ~450 MB free during H.264+AAC playback; 220 MB memory pressure cap on PlayBook |
+| Tabs, history & cookies | Persistent SQLite | Zero-RAM frozen tabs (up to 16), persistent bookmarks, history, `cookies.txt` (3rd-party blocked by default), native DFA ad/font blockers, Reader mode |
+| Media & sensors | 2012 codecs | HTML5 `<video>`/`<audio>` (H.264, VP8, VP9, AAC, MP3, Opus), MSE, WebAudio, QNX `libasound` mic/audio, BlackBerry `libcamapi` camera (`getUserMedia`), BPS GPS |
 
 ### Verified live on PlayBook and BB10 hardware
-- `about:home`: 6-link home page (Google, DuckDuckGo, fast.com, How's My SSL?, Wikipedia, BrowserBench), ~114 MB total data across all 3 processes on PlayBook.
-- `https://www.howsmyssl.com/`: TLS 1.3 Good, Post-Quantum Key Agreement Good (~122 MB).
-- `https://en.wikipedia.org/`: Full layout, images, SVG, smooth scrolling (~179 MB).
-- `https://fast.com/` and `https://duckduckgo.com/`: Live speed test and search with virtual keyboard input.
+- `al://home`: Categorized mobile-first home page, saved bookmarks, active DFA ad/tracker + web-font blocker status, zero-RAM tabs.
+- `https://www.howsmyssl.com/`: TLS 1.3 Good, Post-Quantum Key Agreement Good.
+- `https://lite.duckduckgo.com/lite/`, `https://en.m.wikipedia.org/`, `https://m.youtube.com/`, `https://m.facebook.com/`: Mobile-first layout, persistent `cookies.txt` and `history.tsv`, smooth scrolling.
+- In-browser media (PlayBook): HTML5 `<video>` H.264+AAC MP4 playback (verified real decoded frames via canvas readback + `qnxaudiosink` PCM output), MSE (`H.264` + `VP9`), `WebAudio` (`OfflineAudioContext` 440 Hz peak = 1.000), and `getUserMedia({ audio: true })` via `qnxaudiosrc` (`QNX Microphone`).
 
 ### Intentional limitations (for 1 GB RAM stability)
-- Single tab (no tab strip; low memory overhead).
-- WebGL, WebAudio, HTML5 `<video>` (GStreamer), and WebAssembly are disabled at build time to keep binary size and RAM low.
-- Requires a rooted device (see [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) or [../leap/README.md](../leap/README.md)) because the ~85 MB shared runtime lives in `/var/albrowser/` and the unsigned launcher `.bar` is installed via the developer/PPS installer.
+- Only the active tab stays live in `WPEWebProcess` (background tabs freeze to URL + scroll offset, using ~0 RAM).
+- WebGL, WebRTC, and WebAssembly are disabled at build time to keep binary size and RAM low.
+- Video decoding uses ARMv7 NEON software decoding via FFmpeg 5.1.4 (360p/480p recommended on PlayBook's dual-core 1 GHz Cortex-A9).
+- Requires a rooted device (see [notes/rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) or [../leap/README.md](../leap/README.md)) because the ~99 MB shared runtime lives in `/var/albrowser/` and the unsigned launcher `.bar` is installed via the developer/PPS installer.
 
 ---
 
@@ -72,6 +74,8 @@ The browser UI, QNX `libscreen` + EGL backend, launcher `.bar` packaging, and de
   - `0002-wpewebkit-2.36.8-playbook-browser-runtime.patch`: ARMv7 JIT, `posix_spawn`, `StackBounds`, `WordLock`, `WEBKIT_EXEC_PATH`, zero-`SCM_RIGHTS` IPC (`ConnectionUnix.cpp`, `SharedMemoryUnix.cpp`, `AuxiliaryProcess.cpp`), and WPE runtime fixes.
   - `0003-glib-2.74.7-qnx65.patch`: NULL-safe `vasnprintf` `strnlen` guard and `calloc` + QNX `EBUSY` retry in `gthread-posix.c`.
   - `0004-libsoup-3.2.3-http2-qnx65.patch`: HTTP/2 NULL-query `printf` fix and graceful `GOAWAY(NO_ERROR)` fix.
+  - `0005-wpewebkit-2.36.8-qnx-media-cmake4.patch`: CMake 4.x `WebKitMacros.cmake` quoting fix, `CanvasCaptureMediaStreamTrack.cpp` header fix for `ENABLE_MEDIA_STREAM=ON` without WebRTC, and 32-bit ARM `GStreamerVideoCapturer.cpp` `average-period` `uint64` varargs crash fix.
+- `playbook/webkit/qnx-compat/qnx_media_compat.h`: Force-included header for GStreamer 1.20.7 + FFmpeg 5.1.4 builds (`#define NULL ((void *)0)` for GLib/GStreamer sentinel macros and `strnlen` inline for QNX 6.5 `libc.so.3`).
 
 ---
 
@@ -119,6 +123,13 @@ Download the exact upstream source tarballs into `playbook/webkit/src/` and buil
 | 16 | `libxkbcommon-1.6.0` | Meson | `-Denable-x11=false -Denable-wayland=false -Denable-docs=false` |
 | 17 | `libepoxy-1.5.10` | Meson | `-Dglx=no -Dx11=false -Degl=yes -Dtests=false` |
 | 18 | `libwpe-1.14.2` | Meson | Default options; produces `libwpe-1.0.so`. |
+| 19 | `gstreamer-1.20.7` | Meson | Use `-include qnx_media_compat.h`. Disable introspection, tests, tools, examples, docs, benchmarks, gst-debug=enabled. |
+| 20 | `gst-plugins-base-1.20.7` | Meson | Enable `app`, `audioconvert`, `audioresample`, `audiotestsrc`, `gio`, `playback`, `typefind`, `videoconvert`, `videorate`, `videoscale`, `videotestsrc`, `volume`. Disable X11/GL/Wayland/Orc. |
+| 21 | `gst-plugins-good-1.20.7` | Meson | Enable `audioparsers`, `autodetect`, `deinterlace`, `flv`, `id3demux`, `isomp4`, `matroska`, `videofilter`, `wavparse`. |
+| 22 | `gst-plugins-bad-1.20.7` | Meson | Enable `dash`, `hls`, `id3tag`, `mpegtsdemux`, `subenc`, `videoparsers`. |
+| 23 | `ffmpeg-5.1.4` | Configure (`--arch=arm --cpu=cortex-a9 --enable-neon`) | Shared decoder-only build (`h264`, `vp8`, `vp9`, `mpeg4`, `aac`, `mp3`, `opus`, `vorbis`, `flac`, `pcm*`). |
+| 24 | `gst-libav-1.20.7` | Meson | Links against `ffmpeg-5.1.4`, producing `libgstlibav.so`. |
+| 25 | `common/al-browser/gst_qnx_media.c` | GCC shared library | Native QNX GStreamer plugin `libgstqnxmedia.so` (`qnxaudiosink`, `qnxaudiosrc`, `qnxcamerasrc`, `qnxdeviceprovider`) linking `-lasound -lcamapi`. |
 
 ### Build the ICU-71-backed `libsqlite3.so.1`
 **Do not use the PlayBook's system `/usr/lib/libsqlite3.so.1`** (it pulls in ICU 46 and Dinkumware `libcpp-ne.so.4`, which crashes GCC 9 `libstdc++.so.6` at startup). Instead, build a clean shared `libsqlite3.so.1` from the SDK's static `libsqlite3S.a` plus our ICU 71 shim:
@@ -145,9 +156,10 @@ ln -sf libsqlite3.so.1 "$SYS/lib/libsqlite3.so"
 cd "$PB_ROOT/webkit/wpewebkit-2.36.8"
 patch -p1 < ../patches/0001-PlayBook-QNX-6.5-ARMv7-port-JSCOnly-builds-with-GCC-.patch
 patch -p1 < ../patches/0002-wpewebkit-2.36.8-playbook-browser-runtime.patch
+patch -p1 < ../patches/0005-wpewebkit-2.36.8-qnx-media-cmake4.patch
 ```
 
-2. Configure with CMake and build with Ninja (~15-20 minutes on a multi-core Linux host):
+2. Configure with CMake and build with Ninja (~15-20 minutes on a multi-core Linux host; set `ENABLE_VIDEO`, `ENABLE_WEB_AUDIO`, `ENABLE_MEDIA_SOURCE`, `ENABLE_MEDIA_STREAM` to `ON` with `ENABLE_WEB_RTC=OFF` and `USE_GSTREAMER_GL=OFF` for the media build):
 
 ```bash
 cd "$PB_ROOT/webkit"
@@ -160,8 +172,12 @@ cmake -B build-wpe -S wpewebkit-2.36.8 -G Ninja \
   -DENABLE_C_LOOP=OFF \
   -DENABLE_FTL_JIT=OFF \
   -DENABLE_WEBASSEMBLY=OFF \
-  -DENABLE_VIDEO=OFF \
-  -DENABLE_WEB_AUDIO=OFF \
+  -DENABLE_VIDEO=ON \
+  -DENABLE_WEB_AUDIO=ON \
+  -DENABLE_MEDIA_SOURCE=ON \
+  -DENABLE_MEDIA_STREAM=ON \
+  -DENABLE_WEB_RTC=OFF \
+  -DUSE_GSTREAMER_GL=OFF \
   -DENABLE_WEBGL=OFF \
   -DENABLE_WEBGL2=OFF \
   -DENABLE_GAMEPAD=OFF \

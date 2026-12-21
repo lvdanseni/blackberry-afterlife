@@ -1,0 +1,55 @@
+# WPE WebKit 2.36.8 QNX 6.5/8.0 media + CMake 4.x fixes:
+#   1. Quote ${_linked_into} in WebKitMacros.cmake for CMake 4.x compatibility
+#   2. Include CanvasRenderingContext.h when ENABLE_MEDIA_STREAM=ON + ENABLE_WEB_RTC=OFF
+#   3. Fix 32-bit ARM varargs crash in GStreamerVideoCapturer.cpp (average-period is uint64)
+#      and fix upstream typo gst_structure_has_name -> gst_structure_has_field for format
+--- a/Source/cmake/WebKitMacros.cmake
++++ b/Source/cmake/WebKitMacros.cmake
+@@ -282,7 +282,7 @@
+         get_property(_linked_into GLOBAL PROPERTY ${framework}_LINKED_INTO)
+ 
+         # See if the executable is linking a framework that the specified framework is already linked into
+-        if ((NOT _linked_into) OR (${framework} STREQUAL ${_linked_into}) OR (NOT ${_linked_into} IN_LIST ${_target}_FRAMEWORKS))
++        if ((NOT _linked_into) OR ("${framework}" STREQUAL "${_linked_into}") OR (NOT "${_linked_into}" IN_LIST ${_target}_FRAMEWORKS))
+             list(APPEND ${_target}_PRIVATE_LIBRARIES WebKit::${framework})
+ 
+             # The WebKit:: alias targets do not propagate OBJECT libraries so the
+--- a/Source/WebCore/Modules/mediastream/CanvasCaptureMediaStreamTrack.cpp
++++ b/Source/WebCore/Modules/mediastream/CanvasCaptureMediaStreamTrack.cpp
+@@ -24,6 +24,7 @@
+ 
+ #include "config.h"
+ #include "CanvasCaptureMediaStreamTrack.h"
++#include "CanvasRenderingContext.h"
+ 
+ #include "GraphicsContext.h"
+ #include "HTMLCanvasElement.h"
+--- a/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCapturer.cpp
++++ b/Source/WebCore/platform/mediastream/gstreamer/GStreamerVideoCapturer.cpp
+@@ -73,7 +73,7 @@
+     auto* videorate = gst_element_factory_make("videorate", "videorate");
+ 
+     // https://gitlab.freedesktop.org/gstreamer/gst-plugins-base/issues/97#note_56575
+-    g_object_set(videorate, "drop-only", 1, "average-period", 1, nullptr);
++    g_object_set(videorate, "drop-only", TRUE, "average-period", G_GUINT64_CONSTANT(1), nullptr);
+ 
+     gst_bin_add_many(GST_BIN_CAST(bin), videoscale, videoconvert, videorate, nullptr);
+ 
+@@ -323,7 +323,7 @@
+                 selector->mimeType = gst_structure_get_name(structure);
+                 selector->format = nullptr;
+                 if (gst_structure_has_name(structure, "video/x-raw")) {
+-                    if (gst_structure_has_name(structure, "format"))
++                    if (gst_structure_has_field(structure, "format"))
+                         selector->format = gst_structure_get_string(structure, "format");
+                     else
+                         return TRUE;
+@@ -338,7 +338,7 @@
+                 selector->mimeType = gst_structure_get_name(structure);
+                 selector->format = nullptr;
+                 if (gst_structure_has_name(structure, "video/x-raw")) {
+-                    if (gst_structure_has_name(structure, "format"))
++                    if (gst_structure_has_field(structure, "format"))
+                         selector->format = gst_structure_get_string(structure, "format");
+                     else
+                         return TRUE;
