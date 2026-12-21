@@ -39,7 +39,9 @@ arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra -fPIC -shared \
     -Wl,-soname,libWPEBackend-al.so
 
 echo "=== 2. Building al-browser ==="
+BUILD_DATE="${AL_BROWSER_BUILD_DATE:-$(date +%Y-%m-%d)}"
 arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra -shared-libgcc \
+    -DAL_BROWSER_BUILD_DATE="\"$BUILD_DATE\"" \
     -I"$WPE/DerivedSources/ForwardingHeaders/wpe" \
     -I"$WPE/DerivedSources/WebKit" \
     -I"$WPE/DerivedSources/ForwardingHeaders/wpe-jsc" \

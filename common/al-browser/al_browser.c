@@ -1,4 +1,4 @@
-/* al-browser (Afterlife Browser v2): Minimal, low-RAM standalone WPE WebKit 2.36.8
+/* al-browser (Afterlife Browser): Minimal, low-RAM standalone WPE WebKit 2.36.8
  * browser for BlackBerry 10 phones (Leap, Z30, Z10, Q10, Q5, Classic, Passport)
  * and BlackBerry PlayBook.
  *
@@ -1852,8 +1852,8 @@ int main(int argc, char **argv)
         app.screen_h = 600;
     }
     compute_layout(&app);
-    fprintf(stderr, "[al-browser] v2 display=%dx%d bar=%d btn=%d scale=%.2f zoom=%.2f profile=%s\n",
-            app.screen_w, app.screen_h, app.top_bar_h, app.btn_w, app.ui_scale, app.page_zoom,
+    fprintf(stderr, "[al-browser] build=%s display=%dx%d bar=%d btn=%d scale=%.2f zoom=%.2f profile=%s\n",
+            AL_BROWSER_BUILD_DATE, app.screen_w, app.screen_h, app.top_bar_h, app.btn_w, app.ui_scale, app.page_zoom,
             app.profile_dir);
 
     snprintf(app.group_name, sizeof(app.group_name), "al-wpe-%d", (int)getpid());

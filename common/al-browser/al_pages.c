@@ -387,14 +387,17 @@ static char *render_settings_html(const struct al_app *app)
                       "media", app->cfg.allow_media, true);
     g_string_append(s, "</div>");
 
-    g_string_append(
+    g_string_append_printf(
         s,
         "<h2>Clear Browsing Data</h2>"
         "<div style='display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;'>"
         "<button class='btn sec' onclick=\"alCmd('clear_cache')\">Clear Cache</button>"
         "<button class='btn warn' onclick=\"alCmd('clear_cookies')\">Clear Cookies &amp; Site Data</button>"
         "<button class='btn warn' onclick=\"alCmd('clear_history')\">Clear History</button>"
-        "</div></body></html>");
+        "</div>"
+        "<div class='empty' style='margin-top:18px;'>AL Browser &middot; Build %s</div>"
+        "</body></html>",
+        AL_BROWSER_BUILD_DATE);
 
     return g_string_free(s, FALSE);
 }

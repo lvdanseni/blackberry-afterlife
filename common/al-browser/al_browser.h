@@ -10,6 +10,10 @@
 #include <wpe/webkit.h>
 #include <wpe/wpe.h>
 
+#ifndef AL_BROWSER_BUILD_DATE
+#define AL_BROWSER_BUILD_DATE __DATE__
+#endif
+
 #define AL_MAX_TABS      16
 #define AL_MAX_BOOKMARKS 128
 #define AL_MAX_HISTORY   250

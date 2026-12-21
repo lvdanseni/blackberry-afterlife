@@ -76,6 +76,7 @@ The browser UI, QNX `libscreen` + EGL backend, launcher `.bar` packaging, and de
   - `0004-libsoup-3.2.3-http2-qnx65.patch`: HTTP/2 NULL-query `printf` fix and graceful `GOAWAY(NO_ERROR)` fix.
   - `0005-wpewebkit-2.36.8-qnx-media-cmake4.patch`: CMake 4.x `WebKitMacros.cmake` quoting fix, `CanvasCaptureMediaStreamTrack.cpp` header fix for `ENABLE_MEDIA_STREAM=ON` without WebRTC, and 32-bit ARM `GStreamerVideoCapturer.cpp` `average-period` `uint64` varargs crash fix.
   - `0006-wpewebkit-2.36.8-compositor-video-repaint.patch`: Decouples fallback `webkitVideoSink` frame uploads (`TextureMapperGL`) from the WebKit main thread (uploading and swapping directly on the compositor thread) and raises `webkitVideoSink` `max-lateness` from `5 ms` to `60 ms` so hardware-decoded frames are not dropped at the sink for normal decode/upload jitter.
+  - `0007-gst-plugins-base-1.20.7-neon-videoconvert.patch`: Adds an ARMv7 NEON I420/NV12-to-BGRx/BGRA fast path to `gstvideoconvert.c` (replacing GStreamer's single-threaded scalar C pixel loop when built without Orc; cuts Leap 480p `videoconvert` CPU from 57.4% to 7.5% and lifts Leap 720p from 19 fps to 30.0 fps).
 - `playbook/webkit/qnx-compat/qnx_media_compat.h`: Force-included header for GStreamer 1.20.7 + FFmpeg 5.1.4 builds (`#define NULL ((void *)0)` for GLib/GStreamer sentinel macros and `strnlen` inline for QNX 6.5 `libc.so.3`).
 
 ---
