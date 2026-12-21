@@ -65,10 +65,11 @@ static const char *AL_PAGE_CSS =
     ".row-main{flex:1;min-width:0;text-decoration:none;color:inherit;}"
     ".row-title{font-size:15px;font-weight:600;color:#f9fafb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
     ".row-sub{font-size:12px;color:#9ca3af;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;}"
-    ".set-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 14px;border-radius:10px;background:#1f2937;border:1px solid #374151;}"
+    ".set-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 12px;padding:12px 14px;border-radius:10px;background:#1f2937;border:1px solid #374151;}"
+    ".set-info{flex:1 1 200px;min-width:0;}"
     ".set-lbl{font-size:15px;font-weight:600;color:#f9fafb;}"
-    ".set-desc{font-size:12px;color:#9ca3af;margin-top:2px;}"
-    ".segs{display:flex;gap:6px;flex-wrap:wrap;}"
+    ".set-desc{font-size:12px;color:#9ca3af;margin-top:2px;overflow-wrap:anywhere;}"
+    ".segs{display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0;}"
     ".seg{padding:7px 11px;border-radius:7px;border:1px solid #4b5563;background:#111827;color:#d1d5db;font-size:13px;font-weight:600;}"
     ".seg.on{background:#1d4ed8;border-color:#60a5fa;color:#fff;}"
     ".seg.on-org{background:#9a3412;border-color:#fb923c;color:#fff;}"
@@ -120,8 +121,7 @@ static char *render_home_html(const struct al_app *app)
     GString *s = g_string_sized_new(8192);
     append_header(s, app, "Home", "home");
 
-    const char *se_name = (app->cfg.search_engine == AL_SEARCH_DDG_LITE) ? "DuckDuckGo Lite" :
-                          (app->cfg.search_engine == AL_SEARCH_DDG)      ? "DuckDuckGo" : "Google";
+    const char *se_name = (app->cfg.search_engine == AL_SEARCH_GOOGLE) ? "Google" : "DuckDuckGo";
     g_string_append_printf(
         s,
         "<form class='sform' onsubmit=\"event.preventDefault();"
@@ -153,7 +153,7 @@ static char *render_home_html(const struct al_app *app)
 
     /* Categorized default bookmarks */
     g_string_append(s, "<h2>Search</h2><div class='grid'>");
-    append_default_tile(s, "DuckDuckGo Lite", "lite.duckduckgo.com", "https://lite.duckduckgo.com/lite/");
+    append_default_tile(s, "DuckDuckGo", "lite.duckduckgo.com", "https://lite.duckduckgo.com/lite/");
     append_default_tile(s, "Google", "www.google.com", "https://www.google.com/");
     g_string_append(s, "</div>");
 
@@ -294,7 +294,7 @@ static void append_toggle_row(GString *s, const char *label, const char *desc,
 {
     g_string_append_printf(
         s,
-        "<div class='set-row'><div><div class='set-lbl'>%s</div><div class='set-desc'>%s</div></div>"
+        "<div class='set-row'><div class='set-info'><div class='set-lbl'>%s</div><div class='set-desc'>%s</div></div>"
         "<div class='segs'>"
         "<button class='seg%s' onclick=\"alCmd('set:%s=1')\">ON</button>"
         "<button class='seg%s' onclick=\"alCmd('set:%s=0')\">OFF</button>"
@@ -324,7 +324,7 @@ static char *render_settings_html(const struct al_app *app)
                       "javascript", app->cfg.javascript, false);
     g_string_append_printf(
         s,
-        "<div class='set-row'><div><div class='set-lbl'>Max Video Quality</div>"
+        "<div class='set-row'><div class='set-info'><div class='set-lbl'>Max Video Quality</div>"
         "<div class='set-desc'>Signals preferred max H.264 resolution &amp; 30fps cap to video sites (PlayBook Ducati excels at 360p-480p)</div></div>"
         "<div class='segs'>"
         "<button class='seg%s' onclick=\"alCmd('set:max_video_res=360')\">360p</button>"
@@ -341,20 +341,18 @@ static char *render_settings_html(const struct al_app *app)
     g_string_append(s, "<h2>Search &amp; View</h2><div class='list'>");
     g_string_append_printf(
         s,
-        "<div class='set-row'><div><div class='set-lbl'>Default Search Engine</div>"
+        "<div class='set-row'><div class='set-info'><div class='set-lbl'>Default Search Engine</div>"
         "<div class='set-desc'>Used when typing keywords in the address bar or Home search</div></div>"
         "<div class='segs'>"
-        "<button class='seg%s' onclick=\"alCmd('set:search=0')\">DDG Lite</button>"
-        "<button class='seg%s' onclick=\"alCmd('set:search=1')\">DuckDuckGo</button>"
+        "<button class='seg%s' onclick=\"alCmd('set:search=0')\">DuckDuckGo</button>"
         "<button class='seg%s' onclick=\"alCmd('set:search=2')\">Google</button>"
         "</div></div>",
-        app->cfg.search_engine == AL_SEARCH_DDG_LITE ? " on" : "",
-        app->cfg.search_engine == AL_SEARCH_DDG ? " on" : "",
+        app->cfg.search_engine != AL_SEARCH_GOOGLE ? " on" : "",
         app->cfg.search_engine == AL_SEARCH_GOOGLE ? " on" : "");
 
     g_string_append_printf(
         s,
-        "<div class='set-row'><div><div class='set-lbl'>Default View Mode</div>"
+        "<div class='set-row'><div class='set-info'><div class='set-lbl'>Default View Mode</div>"
         "<div class='set-desc'>Mobile keeps sites lightweight; per-site overrides (e.g. WhatsApp Web) are remembered</div></div>"
         "<div class='segs'>"
         "<button class='seg%s' onclick=\"alCmd('set:desktop=0')\">Mobile</button>"
@@ -367,14 +365,13 @@ static char *render_settings_html(const struct al_app *app)
     g_string_append(s, "<h2>Cookies, Privacy &amp; Sensors</h2><div class='list'>");
     g_string_append_printf(
         s,
-        "<div class='set-row'><div><div class='set-lbl'>Cookie Policy</div>"
-        "<div class='set-desc'>Cookies persist across restarts under %s</div></div>"
+        "<div class='set-row'><div class='set-info'><div class='set-lbl'>Cookie Policy</div>"
+        "<div class='set-desc'>Choose which sites can store cookies across restarts</div></div>"
         "<div class='segs'>"
         "<button class='seg%s' onclick=\"alCmd('set:cookies=0')\">Block 3rd-Party</button>"
         "<button class='seg%s' onclick=\"alCmd('set:cookies=1')\">Accept All</button>"
         "<button class='seg%s' onclick=\"alCmd('set:cookies=2')\">Block All</button>"
         "</div></div>",
-        app->profile_dir,
         app->cfg.cookie_policy == AL_COOKIE_NO_THIRD_PARTY ? " on" : "",
         app->cfg.cookie_policy == AL_COOKIE_ALL ? " on-org" : "",
         app->cfg.cookie_policy == AL_COOKIE_NEVER ? " on" : "");

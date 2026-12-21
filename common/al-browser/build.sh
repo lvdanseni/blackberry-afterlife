@@ -145,7 +145,7 @@ def build_bar(bar_path, platform):
             "Entry-Point-Icon: {86x86}native/icon_86.png:{110x110}native/icon_110.png:{144x144}native/icon_144.png",
             "Entry-Point-Type: Qnx/Elf",
             "Entry-Point: app/native/al-launcher",
-            "Entry-Point-Orientation: portrait",
+            "Entry-Point-Orientation: auto",
             "Entry-Point-User-Actions: access_internet,read_geolocation,use_camera,record_audio,run_native",
             "Entry-Point-System-Actions: run_native",
             "",

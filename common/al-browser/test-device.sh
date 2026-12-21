@@ -274,6 +274,17 @@ if [ "$PLAT" = "bb10" ]; then
         cat "$LOG" 2>/dev/null || true
         echo "--- CACHE DIR ---"
         ls -ld "$APPDIR/data/albrowser/cache" 2>&1 || true
+        slay -f al-browser WPEWebProcess WPENetworkProcess 2>/dev/null || true; sleep 0.8
+        rm -f "$LOG" "$APPDIR/logs/"*.core
+        print "msg::start\ndat::com.afterlife.browser.testEAlBrowserWpe2368ArmV7a,ORIENTATION=90\nid::test1_l" >> /pps/services/launcher/control
+        i=0
+        while [ $i -lt 10 ]; do
+            i=$((i + 1)); sleep 1
+            grep -q "load-changed event=3 uri=al://home" "$LOG" 2>/dev/null && break
+        done
+        sleep 1
+        echo "--- LANDSCAPE LOG ---"
+        cat "$LOG" 2>/dev/null || true
         echo "--- CORES ---"
         ls "$APPDIR/logs/"*.core 2>/dev/null || echo "(none)"
         slay -f al-browser WPEWebProcess WPENetworkProcess 2>/dev/null || true
@@ -281,11 +292,12 @@ if [ "$PLAT" = "bb10" ]; then
     echo "$OUT1" | grep -E "build=|active=|load-changed|albrowser/cache|CORES|core|dlist|SIGSEGV|reason=" || true
     if echo "$OUT1" | grep -q "load-changed event=3 uri=al://home" \
         && echo "$OUT1" | grep -q "display=720x1280" \
+        && echo "$OUT1" | grep -q "display=1280x720 ori=90" \
         && echo "$OUT1" | grep -q "drwxr" \
         && ! echo "$OUT1" | grep -qE "dlist|SIGSEGV|reason=0"; then
-        pass "BB10 sandbox launch (720x1280) + writable cache dir"
+        pass "BB10 sandbox launch (portrait 720x1280 + landscape 1280x720) + writable cache dir"
     else
-        fail "BB10 sandbox launch / cache dir check"
+        fail "BB10 sandbox launch / cache dir / landscape check"
     fi
 else
     OUT1="$(timeout 30 ssh "${SSH_OPTS[@]}" "$HOST" '

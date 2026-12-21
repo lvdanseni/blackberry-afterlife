@@ -634,50 +634,12 @@ static gboolean qnx_camera_src_start(GstBaseSrc *bsrc)
         return FALSE;
     }
 
-    /* Request NV12 viewfinder without a native Screen window. Query supported
-     * resolutions first (BB10 front cameras often expose portrait sizes like
-     * 480x640 or 720x720 and reject hardcoded 640x480); qnx_camera_vf_cb scales
-     * any arrived NV12 frame cleanly to 640x480. */
+    /* Request NV12 viewfinder without a native Screen window, keeping the
+     * camera's native default viewfinder resolution so it always matches the
+     * sensor's photo output aspect ratio (BB10 camera_service rejects aspect
+     * ratio mismatches with EINVAL). qnx_camera_vf_cb scales any arrived NV12
+     * frame cleanly to 640x480. */
     camera_set_photovf_property(self->handle, CAMERA_IMGPROP_CREATEWINDOW, 0);
-    {
-        unsigned int nres = 0;
-        camera_res_t res[32];
-        unsigned int pick_w = 0, pick_h = 0;
-        if (camera_get_photo_vf_resolutions(self->handle, 32, &nres, res) == CAMERA_EOK && nres > 0) {
-            if (nres > 32)
-                nres = 32;
-            for (unsigned int i = 0; i < nres; i++) {
-                unsigned int w = res[i].width, h = res[i].height;
-                if (w == 0 || h == 0 || w > 2048)
-                    continue;
-                if (w == (unsigned int)self->width && h == (unsigned int)self->height) {
-                    pick_w = w; pick_h = h;
-                    break;
-                }
-                if (w >= 480 && h >= 480) {
-                    if (!pick_w || (w * h < pick_w * pick_h)) {
-                        pick_w = w; pick_h = h;
-                    }
-                }
-            }
-            if (!pick_w) {
-                for (unsigned int i = 0; i < nres; i++) {
-                    if (res[i].width > 0 && res[i].width <= 2048 && res[i].height > 0) {
-                        pick_w = res[i].width; pick_h = res[i].height;
-                        break;
-                    }
-                }
-            }
-        }
-        if (pick_w && pick_h)
-            camera_set_photovf_property(self->handle,
-                                        CAMERA_IMGPROP_WIDTH, pick_w,
-                                        CAMERA_IMGPROP_HEIGHT, pick_h);
-        else
-            camera_set_photovf_property(self->handle,
-                                        CAMERA_IMGPROP_WIDTH, self->width,
-                                        CAMERA_IMGPROP_HEIGHT, self->height);
-    }
 
     err = camera_start_photo_viewfinder(self->handle, qnx_camera_vf_cb, NULL, self);
     if (err != CAMERA_EOK) {

@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <glib.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -406,8 +407,10 @@ void al_wpe_view_set_orientation(struct wpe_view_backend *backend,
     v->y = y;
     v->width = width;
     v->height = height;
-    wpe_view_backend_dispatch_set_size(backend, width, height);
 
+    /* Send AL_CMD_RESIZE before dispatching set_size so WPEWebProcess's
+     * egl_target_resize() can drain the new rotation/position/size atomically
+     * right between GLContextEGL surface release and recreate. */
     if (v->host_fd >= 0 && v->sent_init) {
         struct al_ipc_msg msg;
         memset(&msg, 0, sizeof(msg));
@@ -420,6 +423,8 @@ void al_wpe_view_set_orientation(struct wpe_view_backend *backend,
         snprintf(msg.group_name, sizeof(msg.group_name), "%s", v->group_name);
         write_all_nonfatal(v->host_fd, &msg, sizeof(msg));
     }
+
+    wpe_view_backend_dispatch_set_size(backend, width, height);
 }
 
 /* ---------- Renderer Backend EGL (WPEWebProcess) ---------- */
@@ -488,6 +493,7 @@ static struct wpe_renderer_backend_egl_interface s_egl_interface = {
 struct al_egl_target {
     struct wpe_renderer_backend_egl_target *target;
     struct al_egl_backend *backend;
+    pthread_mutex_t lock;
     screen_window_t win;
     int fd;
     guint io_watch_id;
@@ -501,19 +507,74 @@ struct al_egl_target {
     uint32_t buf_h;
 };
 
-static void apply_window_geometry(struct al_egl_target *t)
+static bool drain_ipc_locked(struct al_egl_target *t)
+{
+    if (t->fd < 0)
+        return false;
+    bool got = false;
+    struct al_ipc_msg msg;
+    while (read(t->fd, &msg, sizeof(msg)) == (ssize_t)sizeof(msg)) {
+        if (msg.cmd == AL_CMD_RESIZE) {
+            t->x = msg.x;
+            t->y = msg.y;
+            t->width = msg.width > 0 ? msg.width : 1;
+            t->height = msg.height > 0 ? msg.height : 1;
+            t->rotation = msg.rotation;
+            got = true;
+        }
+    }
+    return got;
+}
+
+static bool target_needs_buf_resize_locked(const struct al_egl_target *t)
+{
+    if (t->is_playbook || t->buf_w == 0 || t->buf_h == 0)
+        return false;
+    return (t->width > t->buf_w || t->height > t->buf_h) ||
+           ((t->buf_w > t->buf_h) != (t->width > t->height));
+}
+
+static void apply_window_geometry_locked(struct al_egl_target *t, bool recreate_buffers)
 {
     if (!t->win || !t->backend || !t->backend->screen_ctx)
         return;
-    /* Neither PlayBook SGX540 nor BB10 Adreno supports changing
-     * SCREEN_PROPERTY_BUFFER_SIZE on an active EGL window without recreating
-     * the EGLSurface (SGX540 freezes; Adreno returns EGL_FALSE from
-     * eglSwapBuffers). Keep the EGL buffer allocated once at startup full
-     * screen size (width x (height + y)) and crop via SOURCE_POSITION/SIZE
-     * to match WebKit's glViewport(0, 0, width, height) at bottom-left. */
+
+    int rot = t->rotation;
+    if (recreate_buffers && !t->is_playbook) {
+        /* Called from egl_target_resize() on the Compositor thread while
+         * GLContextEGL has released the EGLSurface (patch 0008). Recreate the
+         * QNX Screen buffers at the new full orientation size so BB10 Adreno
+         * keeps exact screen-sized EGL buffers with zero fillrate penalty. */
+        uint32_t full_w = t->width;
+        uint32_t full_h = t->height + (t->y > 0 ? (uint32_t)t->y : 0u);
+        int pos[2] = { t->x, t->y };
+        int size[2] = { (int)t->width, (int)t->height };
+        int src_pos[2] = { 0, (int)(full_h > t->height ? (full_h - t->height) : 0) };
+        int bsize[2] = { (int)full_w, (int)full_h };
+
+        screen_destroy_window_buffers(t->win);
+        screen_set_window_property_iv(t->win, SCREEN_PROPERTY_ROTATION, &rot);
+        screen_set_window_property_iv(t->win, SCREEN_PROPERTY_POSITION, pos);
+        screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SIZE, size);
+        screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_POSITION, src_pos);
+        screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_SIZE, size);
+        screen_set_window_property_iv(t->win, SCREEN_PROPERTY_BUFFER_SIZE, bsize);
+        if (screen_create_window_buffers(t->win, 3) != 0 &&
+            screen_create_window_buffers(t->win, 2) != 0) {
+            fprintf(stderr, "[al-wpe] screen_create_window_buffers(rotate %ux%u) failed: %s\n",
+                    full_w, full_h, strerror(errno));
+        } else {
+            t->buf_w = full_w;
+            t->buf_h = full_h;
+        }
+        screen_flush_context(t->backend->screen_ctx, 0);
+        return;
+    }
+
+    /* Within the same orientation (e.g. fullscreen enter/exit), never resize
+     * BUFFER_SIZE: crop via SOURCE_POSITION/SOURCE_SIZE to match glViewport. */
     uint32_t sw = t->width > t->buf_w ? t->buf_w : t->width;
     uint32_t sh = t->height > t->buf_h ? t->buf_h : t->height;
-    int rot = t->rotation;
     int pos[2] = { t->x, t->y };
     int size[2] = { (int)sw, (int)sh };
     int src_pos[2] = { 0, (int)(t->buf_h > sh ? (t->buf_h - sh) : 0) };
@@ -533,16 +594,10 @@ static gboolean target_io_cb(GIOChannel *src, GIOCondition cond, gpointer user_d
     if (cond & (G_IO_HUP | G_IO_ERR | G_IO_NVAL))
         return G_SOURCE_REMOVE;
 
-    struct al_ipc_msg msg;
-    ssize_t n = read(t->fd, &msg, sizeof(msg));
-    if (n == (ssize_t)sizeof(msg) && msg.cmd == AL_CMD_RESIZE) {
-        t->x = msg.x;
-        t->y = msg.y;
-        t->width = msg.width > 0 ? msg.width : 1;
-        t->height = msg.height > 0 ? msg.height : 1;
-        t->rotation = msg.rotation;
-        apply_window_geometry(t);
-    }
+    pthread_mutex_lock(&t->lock);
+    if (drain_ipc_locked(t) && !target_needs_buf_resize_locked(t))
+        apply_window_geometry_locked(t, false);
+    pthread_mutex_unlock(&t->lock);
     return G_SOURCE_CONTINUE;
 }
 
@@ -551,6 +606,7 @@ static void *egl_target_create(struct wpe_renderer_backend_egl_target *target, i
     struct al_egl_target *t = (struct al_egl_target *)calloc(1, sizeof(*t));
     if (!t)
         return NULL;
+    pthread_mutex_init(&t->lock, NULL);
     t->target = target;
     t->fd = host_fd;
     t->x = 0;
@@ -585,6 +641,7 @@ static void egl_target_destroy(void *data)
     }
     if (t->fd >= 0)
         close(t->fd);
+    pthread_mutex_destroy(&t->lock);
     free(t);
 }
 
@@ -719,11 +776,13 @@ static void egl_target_resize(void *data, uint32_t width, uint32_t height)
     struct al_egl_target *t = (struct al_egl_target *)data;
     uint32_t nw = width > 0 ? width : 1;
     uint32_t nh = height > 0 ? height : 1;
-    if (nw == t->width && nh == t->height)
-        return;
+    pthread_mutex_lock(&t->lock);
+    drain_ipc_locked(t);
     t->width = nw;
     t->height = nh;
-    apply_window_geometry(t);
+    bool need_buf = target_needs_buf_resize_locked(t);
+    apply_window_geometry_locked(t, need_buf);
+    pthread_mutex_unlock(&t->lock);
 }
 
 static struct timespec g_will_ts = {0, 0};

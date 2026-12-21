@@ -517,12 +517,10 @@ void navigate_to_text(struct al_app *app, const char *raw)
     } else {
         gchar *escaped = g_uri_escape_string(raw, NULL, FALSE);
         const char *q = escaped ? escaped : raw;
-        if (app->cfg.search_engine == AL_SEARCH_DDG_LITE)
-            snprintf(target, sizeof(target), "https://lite.duckduckgo.com/lite/?q=%s", q);
-        else if (app->cfg.search_engine == AL_SEARCH_DDG)
-            snprintf(target, sizeof(target), "https://duckduckgo.com/?q=%s", q);
-        else
+        if (app->cfg.search_engine == AL_SEARCH_GOOGLE)
             snprintf(target, sizeof(target), "https://www.google.com/search?q=%s", q);
+        else
+            snprintf(target, sizeof(target), "https://lite.duckduckgo.com/lite/?q=%s", q);
         g_free(escaped);
     }
     navigate_to_url(app, target);
@@ -1658,6 +1656,61 @@ static void request_exit_fullscreen(struct al_app *app)
     g_timeout_add(450, force_exit_fs_fallback_cb, app);
 }
 
+static void handle_orientation_change(struct al_app *app, int angle)
+{
+    if (!app || !is_bb10_os())
+        return;
+    angle = ((angle % 360) + 360) % 360;
+    if (angle != 0 && angle != 90 && angle != 180 && angle != 270)
+        return;
+    if (angle == app->orientation)
+        return;
+
+    int new_w = (angle == 90 || angle == 270) ? app->native_h : app->native_w;
+    int new_h = (angle == 90 || angle == 270) ? app->native_w : app->native_h;
+    if (new_w <= 0 || new_h <= 0)
+        return;
+
+    app->orientation = angle;
+    app->screen_w = new_w;
+    app->screen_h = new_h;
+    compute_layout(app);
+
+    int size[2] = { app->screen_w, app->screen_h };
+    screen_destroy_window_buffers(app->win);
+    screen_set_window_property_iv(app->win, SCREEN_PROPERTY_ROTATION, &angle);
+    screen_set_window_property_iv(app->win, SCREEN_PROPERTY_SIZE, size);
+    screen_set_window_property_iv(app->win, SCREEN_PROPERTY_BUFFER_SIZE, size);
+    screen_create_window_buffers(app->win, 1);
+
+    if (app->fs_btn_win) {
+        int margin = (int)(14.0 * app->ui_scale + 0.5);
+        app->fs_btn_x = app->screen_w - app->fs_btn_w - margin;
+        app->fs_btn_y = margin;
+        int fpos[2] = { app->fs_btn_x, app->fs_btn_y };
+        screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_ROTATION, &angle);
+        screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_POSITION, fpos);
+    }
+
+    if (app->wpe_backend) {
+        if (app->in_fullscreen)
+            al_wpe_view_set_orientation(app->wpe_backend, angle, 0, 0,
+                                        (uint32_t)app->screen_w, (uint32_t)app->screen_h);
+        else
+            al_wpe_view_set_orientation(app->wpe_backend, angle, 0, app->top_bar_h,
+                                        (uint32_t)app->screen_w,
+                                        (uint32_t)(app->screen_h - app->top_bar_h));
+    }
+
+    apply_view_mode(app);
+    app->bg_cleared = false;
+    app->bar_dirty = true;
+    render_top_bar(app);
+    screen_flush_context(app->screen_ctx, 0);
+    fprintf(stderr, "[al-browser] orientation=%d geom=%dx%d fs=%d zoom=%.2f\n",
+            angle, app->screen_w, app->screen_h, app->in_fullscreen ? 1 : 0, app->page_zoom);
+}
+
 static gboolean poll_bps_cb(gpointer user_data)
 {
     struct al_app *app = (struct al_app *)user_data;
@@ -1694,12 +1747,9 @@ static gboolean poll_bps_cb(gpointer user_data)
                 if (app->web_ctx)
                     webkit_web_context_clear_cache(app->web_ctx);
             } else if (code == NAVIGATOR_ORIENTATION_CHECK) {
-                /* Keep locked to launch orientation: both PlayBook SGX540 and
-                 * BB10 Adreno require destroying/recreating WebKit's EGLSurface
-                 * to change SCREEN_PROPERTY_BUFFER_SIZE, and a square 1280x1280
-                 * buffer drops Adreno 225 fillrate 2.75x (41 -> 15 fps). */
-                navigator_orientation_check_response(ev, false);
+                navigator_orientation_check_response(ev, is_bb10_os() ? true : false);
             } else if (code == NAVIGATOR_ORIENTATION) {
+                handle_orientation_change(app, navigator_event_get_orientation_angle(ev));
                 navigator_done_orientation(ev);
             }
         }
@@ -1932,6 +1982,8 @@ int main(int argc, char **argv)
 
     screen_request_events(app.screen_ctx);
     navigator_request_events(0);
+    if (is_bb10_os())
+        navigator_rotation_lock(false);
     virtualkeyboard_request_events(0);
 
     if (!wpe_loader_init("libWPEBackend-al.so") &&
