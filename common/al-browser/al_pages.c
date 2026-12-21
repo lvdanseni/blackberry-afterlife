@@ -177,6 +177,12 @@ static char *render_home_html(const struct al_app *app)
     append_default_tile(s, "Fast.com", "fast.com", "https://fast.com/");
     g_string_append(s, "</div>");
 
+    g_string_append(s, "<h2>Test Videos</h2><div class='grid'>");
+    append_default_tile(s, "NASA: The Sun in 4K", "m.youtube.com", "https://m.youtube.com/watch?v=6tmbeLTHC_0");
+    append_default_tile(s, "Monterey Bay: Jellyfish", "m.youtube.com", "https://m.youtube.com/watch?v=GluZA66XSFM");
+    append_default_tile(s, "Monterey Bay: Kelp Forest", "m.youtube.com", "https://m.youtube.com/watch?v=J2UyOTS3UCE");
+    g_string_append(s, "</div>");
+
     g_string_append_printf(
         s,
         "<p style='margin-top:18px;color:#9ca3af;font-size:12px;'>"
