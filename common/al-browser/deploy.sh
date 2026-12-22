@@ -247,4 +247,11 @@ if [ "$FOUND" -ne 1 ]; then
 fi
 '
 
+# On PlayBook, BAR install/reinstall drops AL Browser to the end of core.all.
+# Restore the saved Home screen layout so AL Browser stays icon #1 in the dock.
+if [ "$PLATFORM" = "playbook" ] && [ -x "$PB_ROOT/scripts/restore-layout.sh" ]; then
+    echo "=== Restoring PlayBook Home screen layout (AL Browser icon #1) ==="
+    "$PB_ROOT/scripts/restore-layout.sh" "$HOST"
+fi
+
 echo "=== AL Browser deployed cleanly to $HOST ($PLATFORM) ==="
