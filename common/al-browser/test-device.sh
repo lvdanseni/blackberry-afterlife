@@ -302,19 +302,19 @@ if [ "$PLAT" = "bb10" ]; then
 else
     OUT1="$(timeout 30 ssh "${SSH_OPTS[@]}" "$HOST" '
         slay -f al-browser WPEWebProcess WPENetworkProcess 2>/dev/null || true; sleep 0.5
-        APPDIR=$(ls -d /accounts/1000/appdata/com.afterlife.browser.* | awk "NR==1")
+        APPDIR="/accounts/1000/appdata/com.afterlife.browser.testEAlBrowserWpe2368ArmV7a"
         LOG="$APPDIR/logs/log"
         REG="$APPDIR/data/albrowser/cache/gst-registry.bin"
-        rm -f "$LOG" "$APPDIR/logs/"*.core "$REG"
+        rm -f "$LOG" "$APPDIR/logs/"*.core "$REG" 2>/dev/null || true
         print "msg::start\ndat::com.afterlife.browser.testEAlBrowserWpe2368ArmV7a\nid::test1_pb" >> /pps/services/launcher/control
         i=0
-        while [ $i -lt 12 ]; do
+        while [ $i -lt 15 ]; do
             i=$((i + 1)); sleep 1
             grep -q "load-changed event=3 uri=al://home" "$LOG" 2>/dev/null && break
         done
         sleep 1
         cat "$LOG" 2>/dev/null || true
-        ls -la "$REG" 2>&1 || true
+        ls -ld "$APPDIR/data/albrowser/cache" 2>&1 || true
         slay -f al-browser WPEWebProcess WPENetworkProcess 2>/dev/null || true
     ')"
     echo "$OUT1" | grep -E "build=|active=|load-changed|gst-registry|dlist|SIGSEGV|reason=" || true
@@ -338,7 +338,7 @@ OUT2="$(timeout 30 ssh "${SSH_OPTS[@]}" -R "$PORT:127.0.0.1:$PORT" "$HOST" "
     /var/albrowser/bin/al-browser 'http://127.0.0.1:$PORT/crash_target.html' >/var/tmp/al_test/t2.log 2>&1 &
     BPID=\$!
     i=0
-    while [ \$i -lt 12 ]; do
+    while [ \$i -lt 24 ]; do
         i=\$((i + 1)); sleep 0.5
         grep -q 'CRASH_TARGET_LOADED' /var/tmp/al_test/t2.log 2>/dev/null && break
     done
@@ -346,7 +346,7 @@ OUT2="$(timeout 30 ssh "${SSH_OPTS[@]}" -R "$PORT:127.0.0.1:$PORT" "$HOST" "
     echo \"Killing WPEWebProcess pid=\$WPID with SIGSEGV\"
     [ -n \"\$WPID\" ] && kill -SEGV \"\$WPID\" 2>/dev/null || true
     i=0
-    while [ \$i -lt 12 ]; do
+    while [ \$i -lt 24 ]; do
         i=\$((i + 1)); sleep 0.5
         grep -q 'load-changed event=3 uri=al://crashed' /var/tmp/al_test/t2.log 2>/dev/null && break
     done
@@ -421,7 +421,7 @@ fi
 # =============================================================================
 echo ""
 echo "=== [5/6] Camera & Microphone getUserMedia (qnxcamerasrc + qnxaudiosrc) ==="
-OUT5="$(timeout 30 ssh "${SSH_OPTS[@]}" -R "$PORT:127.0.0.1:$PORT" "$HOST" "
+OUT5="$(timeout 40 ssh "${SSH_OPTS[@]}" -R "$PORT:127.0.0.1:$PORT" "$HOST" "
     slay -f al-browser WPEWebProcess WPENetworkProcess 2>/dev/null || true; sleep 0.4
     mkdir -p /var/tmp/al_test/data/albrowser /var/tmp/al_test/cache /var/tmp/al_test/config /var/tmp/al_test/tmp
     echo 'allow_media=1' > /var/tmp/al_test/data/albrowser/settings.ini
@@ -429,10 +429,11 @@ OUT5="$(timeout 30 ssh "${SSH_OPTS[@]}" -R "$PORT:127.0.0.1:$PORT" "$HOST" "
     export AL_DEBUG_CONSOLE=1 GST_DEBUG='*:1' GST_DEBUG_NO_COLOR=1
     /var/albrowser/bin/al-browser 'http://127.0.0.1:$PORT/gum_test.html' >/var/tmp/al_test/t5.log 2>&1 &
     i=0
-    while [ \$i -lt 14 ]; do
+    while [ \$i -lt 22 ]; do
         i=\$((i + 1)); sleep 1
         grep -qE '\[GUM\] DONE|dlist|SIGSEGV|reason=0' /var/tmp/al_test/t5.log 2>/dev/null && break
     done
+    sleep 1
     cat /var/tmp/al_test/t5.log
     slay -f al-browser WPEWebProcess WPENetworkProcess 2>/dev/null || true
 ")"

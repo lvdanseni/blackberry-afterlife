@@ -210,9 +210,10 @@ EOF
     # Cleanly uninstall and reinstall in that case.
     if echo "$RES" | grep -q "ApplicationModeMismatchError"; then
         echo "PlayBook 550 ApplicationModeMismatchError: uninstalling previous AL Browser BAR and reinstalling..."
-        pb_upd_job << "EOF" >/dev/null
+        pb_upd_job << "EOF" | grep -E "^(result|error_message)::" || true
 action::uninstall
-dname::com.afterlife.browser.testEAlBrowserWpe2368ArmV7a
+package_id::testEAlBrowserWpe2368ArmV7a
+package_name::com.afterlife.browser
 extras::source::developer
 EOF
         RES2=$(pb_upd_job << "EOF"
@@ -222,6 +223,13 @@ extras::source::developer
 EOF
 )
         echo "$RES2" | grep -E "^(result|actual_dname|error_message)::" || true
+        if ! echo "$RES2" | grep -q "^result::success"; then
+            echo "ERROR: PlayBook BAR reinstall failed" >&2
+            exit 1
+        fi
+    elif ! echo "$RES" | grep -q "^result::success"; then
+        echo "ERROR: PlayBook BAR install failed" >&2
+        exit 1
     fi
 fi
 rm -f /var/tmp/al-browser.bar

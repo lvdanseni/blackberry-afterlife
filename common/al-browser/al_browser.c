@@ -1816,7 +1816,7 @@ static gboolean on_web_process_terminated(WebKitWebView *view,
             g_strlcpy(app->crashed_url, app->url_buf, sizeof(app->crashed_url));
         app->is_loading = false;
         app->bar_dirty = true;
-        g_idle_add(show_crashed_page_cb, app);
+        g_timeout_add(250, show_crashed_page_cb, app);
     }
     return FALSE;
 }
