@@ -154,6 +154,26 @@ if [ -d /var/bb10rt ] || ls -d /apps/com.local.android43.* >/dev/null 2>&1; then
     else
         warn "qnx_settings.db missing"
     fi
+    if [ -x /var/bb10rt/uid-owner-repair ] && [ -f /var/bb10rt/data/system/packages.xml ]; then
+        UID_OUT=$(LD_LIBRARY_PATH=/var/bb10rt/shims:/var/bb10rt/native/system/lib:/usr/lib/graphics/omap4430:/proc/boot:/lib:/usr/lib:/lib/dll \
+            LD_PRELOAD=/var/bb10rt/shims/libbb10_compat.so.1 \
+            /var/bb10rt/uid-owner-repair --check 2>&1 || true)
+        UID_SUM=$(echo "$UID_OUT" | grep "^Packages " | awk "END{print}")
+        case "$UID_SUM" in
+            *"eligible 0; changed 0; errors 0"*) ok "Android package UIDs consistent ($UID_SUM)" ;;
+            *) warn "Android package UID mismatch or repair check failed (${UID_SUM:-$UID_OUT})" ;;
+        esac
+    else
+        skip "uid-owner-repair check skipped (helper or packages.xml not present)"
+    fi
+    if [ -f /var/bb10rt/logs/p2-logcat.txt ]; then
+        UID_WARN=$(grep -iE "System UIDs|uidErrors|Mismatched uid" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null | awk "NR<=3" || true)
+        if [ -n "$UID_WARN" ]; then
+            warn "PackageManager UID warnings in p2-logcat.txt: $UID_WARN"
+        else
+            ok "zero PackageManager UID warnings in last Android logcat"
+        fi
+    fi
     echo "Running Android 4.3 processes:"
     if [ -f /tmp/android43_ready ] || pidin arg | grep -q "[a]ndroid43_host"; then
         pidin -F "%a %A" | grep -E "zygote|system_server|systemapps|pblauncher" | grep -v grep || echo "  (starting...)"
