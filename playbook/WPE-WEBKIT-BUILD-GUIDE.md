@@ -65,7 +65,7 @@ The browser UI, QNX `libscreen` + EGL backend, launcher `.bar` packaging, and de
 ```
 
 ### Repo layout for engine patches and AL Browser sources
-- `common/al-browser/`: Unified AL Browser UI (`al_browser.c`), QNX `libscreen` + EGL `libwpe` backend (`wpe_backend_qnx.c`, `al_wpe_backend.h`), launcher stub (`al_launcher.c`), icon generator (`make_icon.py`), `build.sh`, and `deploy.sh`.
+- `common/al-browser/`: Unified AL Browser UI (`al_browser.c`, `al_profile.c`, `al_content.c`, `al_pages.c`), QNX `libscreen` + EGL `libwpe` backend (`wpe_backend_qnx.c`, `al_wpe_backend.h`), QNX audio/camera/Ducati GStreamer plugin (`gst_qnx_media.c`, `gst_qnx_ducati.c`), launcher stub (`al_launcher.c`), icon generator (`make_icon.py`), `build.sh`, `deploy.sh`, and `test-device.sh`.
 - `playbook/webkit/pb-browser/sqlite_icu_shim.c`: ICU 71 shim to rebuild `libsqlite3.so.1` without QNX's `libcpp-ne.so.4`.
 - `playbook/webkit/qnx-compat/qnx_compat.h`: Force-included QNX 6.5 compatibility header.
 - `playbook/webkit/playbook-toolchain.cmake` and `playbook/webkit/playbook-meson.cross.in`: Cross-compilation definitions.
@@ -77,6 +77,7 @@ The browser UI, QNX `libscreen` + EGL backend, launcher `.bar` packaging, and de
   - `0005-wpewebkit-2.36.8-qnx-media-cmake4.patch`: CMake 4.x `WebKitMacros.cmake` quoting fix, `CanvasCaptureMediaStreamTrack.cpp` header fix for `ENABLE_MEDIA_STREAM=ON` without WebRTC, and 32-bit ARM `GStreamerVideoCapturer.cpp` `average-period` `uint64` varargs crash fix.
   - `0006-wpewebkit-2.36.8-compositor-video-repaint.patch`: Decouples fallback `webkitVideoSink` frame uploads (`TextureMapperGL`) from the WebKit main thread (uploading and swapping directly on the compositor thread) and raises `webkitVideoSink` `max-lateness` from `5 ms` to `60 ms` so hardware-decoded frames are not dropped at the sink for normal decode/upload jitter.
   - `0007-gst-plugins-base-1.20.7-neon-videoconvert.patch`: Adds an ARMv7 NEON I420/NV12-to-BGRx/BGRA fast path to `gstvideoconvert.c` (replacing GStreamer's single-threaded scalar C pixel loop when built without Orc; cuts Leap 480p `videoconvert` CPU from 57.4% to 7.5% and lifts Leap 720p from 19 fps to 30.0 fps).
+  - `0008-wpewebkit-2.36.8-qnx-egl-rotation-resize.patch`: Releases and recreates `GLContextEGL`'s window `EGLSurface` around `ThreadedCompositor` resize on portrait/landscape orientation switches (keeping the `EGLContext` and textures alive) so BB10 Adreno can recreate QNX Screen buffers cleanly without `EGL_BAD_ALLOC`.
 - `playbook/webkit/qnx-compat/qnx_media_compat.h`: Force-included header for GStreamer 1.20.7 + FFmpeg 5.1.4 builds (`#define NULL ((void *)0)` for GLib/GStreamer sentinel macros and `strnlen` inline for QNX 6.5 `libc.so.3`).
 
 ---
@@ -86,7 +87,7 @@ The browser UI, QNX `libscreen` + EGL backend, launcher `.bar` packaging, and de
 ### Host machine (Linux x86_64)
 - Standard build tools: `cmake`, `ninja`, `meson`, `python3`, `perl`, `ruby`, `bison`, `flex`, `gperf`, `pkg-config`, `zip`, `tar`, `patch`.
 - **Psyden GCC 9.3 QNX 6.5 ARMv7 cross-toolchain** unpacked into `playbook/sdk/psyden-gcc9/playbook-gcc9/` (see [README.md](README.md#reproducing-from-scratch) for download links and checksums).
-- **Rooted PlayBook** reachable via `ssh playbook` (USB `169.254.0.1`) with the 201-cert CA bundle in `/var/tls102/certs/` (created by the repo's TLS setup).
+- **Rooted PlayBook** reachable via `ssh playbook` (USB `169.254.0.1`) with the 236-cert CA bundle in `/var/tls102/certs/` (created by the repo's TLS setup).
 
 ### Generate the Meson cross file
 From the `playbook/` directory:

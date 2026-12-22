@@ -265,5 +265,5 @@ Build guides for each component:
 | `root-kit-hardening.diff` | Security and stability patch for Psyden's root kit (`/accounts/devuser`) |
 | `scripts/` | `macos/` Podman build helpers for Apple Silicon hosts; one-command setup and verification (`flash-playbook.sh`, `reroot-playbook.sh`, `setup-playbook.sh`, `check-health.sh`, `restore-layout.sh`, `tls-switch.sh`, `android-perms-fix.sh`, `pb_cgi.py`, `pb_install.py`, `pb_door.py`, `sync-time.sh` wrapper) |
 | `layout/` | Saved home-screen layout, 55-app baseline list, and 86x86 shortcut icons |
-| `notes/` | [engineering-notes.md](notes/engineering-notes.md) (consolidated pitfalls & technical fixes), [rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md) and [rooting-playbook-from-macos.md](notes/rooting-playbook-from-macos.md) |
+| `notes/` | [engineering-notes.md](notes/engineering-notes.md) (consolidated pitfalls & technical fixes), [rooting-playbook-from-linux.md](notes/rooting-playbook-from-linux.md), [rooting-playbook-from-macos.md](notes/rooting-playbook-from-macos.md), and [untethered-root-and-bb2droid-research.md](notes/untethered-root-and-bb2droid-research.md) (read-only research on `playbook-linux` & `bb2droid`) |
 | `analysis/` | Unresolved BB10-vs-PlayBook symbol list (`bb10rt/unresolved.txt`) consumed by `android-runtime/build_shims.py` |

@@ -180,8 +180,8 @@ common/scripts/fetch-prebuilt.sh --core-only
   - BB10: \`leap/out/libtls12_unlock.so\` (Android 4.3 TLS 1.2 + ECDHE-GCM shim, MIT)
   - PlayBook: \`playbook/openssl/out/lib{crypto,ssl}.so.2\` (OpenSSL 1.0.2u TLS 1.2, OpenSSL License)
   - PlayBook: \`playbook/android-runtime/out/{shims,bin,keymaps,android43-host.bar,PBLauncher.apk}\` (Android 4.3 HAL shims, Ducati OMX bridge, libvpx/opus SW codecs, host app, PBLauncher; MIT / BSD)
-- **\`$BR_TAR\`** (BB10 + PlayBook AL Browser):
-  - \`common/al-browser/build/\` and \`playbook/webkit/pb-browser/dist/\` (AL Browser + WPE WebKit 2.36.8 + OpenSSL 3.5.0 + GLib/libsoup/Cairo/ICU for both PlayBook and BB10; MIT / LGPL-2.1 / BSD / Apache-2.0)
+- **\`$BR_TAR\`** (BB10 + PlayBook **AL Browser**):
+  - \`common/al-browser/build/\` and \`playbook/webkit/pb-browser/dist/\` (WPE WebKit 2.36.8 + OpenSSL 3.5.0 TLS 1.3 + ML-KEM + GStreamer 1.20.7 + ARMv7 NEON FFmpeg 5.1.4 + PlayBook Ducati IVA-HD HW H.264 decoder + BB10 ARMv7 NEON \`videoconvert\`, native fullscreen video controls & inline \`[ Fullscreen ]\` pill, BB10 portrait/landscape auto-rotation, zero-RAM frozen tabs, native DFA ad/font blockers, Reader Mode, camera/mic/GPS, and \`al://crashed\` recovery; MIT / LGPL-2.1 / BSD / Apache-2.0)
 
 Users still bring their own BlackBerry OS autoloaders/firmware locally (never hosted here).
 
