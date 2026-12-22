@@ -89,17 +89,35 @@ fi
 [ -d "$OUT/cacerts" ] || python3 "$SCRIPT_DIR/sync_cacerts.py"
 
 echo "=== 2. Assembling PlayBook-tuned /var/bb10rt archive ==="
+# The private mktemp directory protects host staging. Installed runtime paths
+# require traversal by Android processes running with non-root service IDs.
+umask 022
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/bb10rt/phase2" "$STAGE/bb10rt/shims" "$STAGE/bb10rt/logs" "$STAGE/bb10rt/data/misc/keychain/cacerts-added"
 
 cp -a "$BB10_NATIVE" "$STAGE/bb10rt/native"
+find "$STAGE/bb10rt/native" -type d -exec chmod a+rx {} +
+find "$STAGE/bb10rt/native" -type f -exec chmod a+r {} +
+# The extracted firmware preserves read-only QNX file modes. Open only
+# the staged files we will replace, keeping the extracted originals intact.
+for replacement in "$OUT/patched_syslib/"*.so; do
+    chmod u+w "$STAGE/bb10rt/native/system/lib/$(basename "$replacement")"
+done
+for replacement in default.cfg init.cfg system/usr/keylayout/BlackBerry.kl system/usr/keychars/BlackBerry.kcm; do
+    [ ! -e "$STAGE/bb10rt/native/$replacement" ] || chmod u+w "$STAGE/bb10rt/native/$replacement"
+done
 cp "$OUT/patched_syslib/"*.so "$STAGE/bb10rt/native/system/lib/"
 cp "$OUT/keymaps/BlackBerry.kl" "$STAGE/bb10rt/native/system/usr/keylayout/BlackBerry.kl"
 cp "$OUT/keymaps/BlackBerry.kcm" "$STAGE/bb10rt/native/system/usr/keychars/BlackBerry.kcm"
 
 cp "$OUT/shims/"*.so* "$STAGE/bb10rt/shims/"
 cp "$OUT/bin/bb10_exec" "$OUT/bin/android43_ctl" "$OUT/bin/pb_grab" "$STAGE/bb10rt/"
+# The ownership repair is included in local source builds. Older prebuilt
+# bundles may omit it; their existing deployment workflow remains valid.
+if [ -f "$OUT/bin/uid-owner-repair" ]; then
+    cp "$OUT/bin/uid-owner-repair" "$STAGE/bb10rt/"
+fi
 cp "$SCRIPT_DIR/scripts/a43" "$SCRIPT_DIR/scripts/start-android43.sh" "$SCRIPT_DIR/scripts/stop-android43.sh" "$STAGE/bb10rt/"
 cp "$OUT/PBLauncher.apk" "$STAGE/bb10rt/"
 # Replace the 204 obsolete 2013 stock certs in system/etc/security/cacerts with the clean
@@ -186,6 +204,7 @@ done
 chmod 1777 /tmp
 chmod 755 /var/bb10rt/bb10_exec /var/bb10rt/android43_ctl /var/bb10rt/pb_grab /var/bb10rt/a43 /var/bb10rt/start-android43.sh /var/bb10rt/stop-android43.sh
 chmod 755 /var/bb10rt/shims/*.so*
+[ ! -f /var/bb10rt/uid-owner-repair ] || chmod 755 /var/bb10rt/uid-owner-repair
 chmod 755 /var/bb10rt/native/system/bin/* /var/bb10rt/native/system/xbin/* 2>/dev/null || true
 find /var/bb10rt/native /var/bb10rt/phase2 -name "*.cfg" -o -name "*.prop" | while read f; do
     chown 0:0 "$f"

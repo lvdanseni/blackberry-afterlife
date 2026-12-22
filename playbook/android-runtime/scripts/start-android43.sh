@@ -219,6 +219,14 @@ rm -f /tmp/android43_ready
 echo "15|STARTING CORE DAEMONS..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage
 
+# Repair data-directory owners left as android_root by failed installd chown.
+# Run under real QNX root before init, using Bionic's actual UID translation.
+if [ -x /var/bb10rt/uid-owner-repair ]; then
+    (umask 077; LD_PRELOAD=/var/bb10rt/shims/libbb10_compat.so.1 \
+        /var/bb10rt/uid-owner-repair --apply > /var/bb10rt/uid-ownership.log 2>&1) ||
+        echo "Warning: see /var/bb10rt/uid-ownership.log for ownership repair status"
+fi
+
 # 4. Start the 4 BB10 core daemons (lowmemorykiller intentionally omitted in standalone mode)
 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/android_resmgr </dev/null >/dev/null 2>&1 &
 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/epolld </dev/null >/dev/null 2>&1 &

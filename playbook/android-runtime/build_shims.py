@@ -3122,6 +3122,12 @@ def main():
             os.path.join(HERE, "src", name + ".c"),
             "-o", os.path.join(OUT_BIN, name),
         ], env)
+    run([
+        CC, *bin_flags,
+        os.path.join(HERE, "src", "uid_owner_repair.c"),
+        os.path.join(env["QNX_PREBUILT"], "usr/lib/libexpatS.a"),
+        "-o", os.path.join(OUT_BIN, "uid-owner-repair"),
+    ], env)
     rpath_link = f"{env['QNX_PREBUILT']}/lib:{env['QNX_PREBUILT']}/usr/lib"
     run([
         CC, *bin_flags,
