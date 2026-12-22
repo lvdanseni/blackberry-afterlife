@@ -47,6 +47,7 @@ CORE_FILES=(
     "playbook/android-runtime/out/bin/android43_host"
     "playbook/android-runtime/out/bin/bb10_exec"
     "playbook/android-runtime/out/bin/pb_grab"
+    "playbook/android-runtime/out/bin/uid-owner-repair"
     "playbook/android-runtime/out/keymaps/BlackBerry.kl"
     "playbook/android-runtime/out/keymaps/BlackBerry.kcm"
 )

@@ -100,7 +100,10 @@ cp -a "$BB10_NATIVE" "$STAGE/bb10rt/native"
 find "$STAGE/bb10rt/native" -type d -exec chmod a+rx {} +
 find "$STAGE/bb10rt/native" -type f -exec chmod a+r {} +
 # The extracted firmware preserves read-only QNX file modes. Open only
-# the staged files we will replace, keeping the extracted originals intact.
+# the staged files and target directories we will replace, keeping the extracted originals intact.
+for target_dir in "" system/lib system/usr/keylayout system/usr/keychars system/etc/security/cacerts; do
+    [ ! -d "$STAGE/bb10rt/native/$target_dir" ] || chmod u+w "$STAGE/bb10rt/native/$target_dir"
+done
 for replacement in "$OUT/patched_syslib/"*.so; do
     chmod u+w "$STAGE/bb10rt/native/system/lib/$(basename "$replacement")"
 done
@@ -189,7 +192,8 @@ elif [ -d /var/bb10rt ]; then
     rm -rf /var/bb10rt/native /var/bb10rt/phase2 /var/bb10rt/shims /var/bb10rt/logs
     rm -f /var/bb10rt/data/misc/keychain/cacerts-added/*.0
     rm -f /var/bb10rt/bb10_exec /var/bb10rt/android43_ctl /var/bb10rt/pb_grab \
-          /var/bb10rt/a43 /var/bb10rt/start-android43.sh /var/bb10rt/stop-android43.sh \
+          /var/bb10rt/uid-owner-repair /var/bb10rt/a43 \
+          /var/bb10rt/start-android43.sh /var/bb10rt/stop-android43.sh \
           /var/bb10rt/PBLauncher.apk
 fi
 unzip -oq /var/tmp/bb10rt.zip -d /var
