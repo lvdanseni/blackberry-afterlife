@@ -434,14 +434,19 @@ struct al_egl_backend {
     int host_fd;
 };
 
+static EGLint (*g_egl_get_error)(void) = NULL;
+
 static void *egl_create(int host_fd)
 {
     /* Load system libEGL.so.1 and libGLESv2.so.1 into global symbol scope
      * before libepoxy dlopen()s libGLESv2.so.2. QNX libGLESv2.so.1 lacks
      * DT_NEEDED libEGL.so.1 (it references _egl_tls / _gles2_fntbl), and
      * preloading libEGL.so.1 via LD_PRELOAD crashes QNX 8.0 _egl_tls init. */
-    if (!dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL))
+    void *egl_lib = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
+    if (!egl_lib)
         fprintf(stderr, "[al-wpe] dlopen(libEGL.so.1) failed: %s\n", dlerror());
+    else
+        g_egl_get_error = (EGLint (*)(void))dlsym(egl_lib, "eglGetError");
     if (!dlopen("libGLESv2.so.1", RTLD_NOW | RTLD_GLOBAL))
         fprintf(stderr, "[al-wpe] dlopen(libGLESv2.so.1) failed: %s\n", dlerror());
 
@@ -563,22 +568,32 @@ static void apply_window_geometry_locked(struct al_egl_target *t, bool recreate_
         int src_pos[2] = { 0, pos_y };
         int bsize[2] = { (int)full_w, (int)full_h };
 
-        /* t->win is created with SCREEN_USAGE_ROTATION on BB10 so QNX Screen
-         * reconfigures its existing 3 EGL buffers in-place on BUFFER_SIZE
-         * change (matching BB10 native apps like sys.keyboard): zero WFD
-         * buffer reallocation, zero screen memory leak, zero EFAULT races. */
-        int brc = screen_set_window_property_iv(t->win, SCREEN_PROPERTY_BUFFER_SIZE, bsize);
-        if (brc != 0)
-            fprintf(stderr, "[al-wpe] SCREEN_PROPERTY_BUFFER_SIZE(%ux%u) failed: %s\n",
-                    full_w, full_h, strerror(errno));
+        /* On BB10 Adreno (QNX 8.0), GLContextEGL::releaseSurfaceForResize()
+         * has just destroyed the old EGLSurface before calling resize(), and
+         * recreateSurfaceAfterResize() will create a fresh EGLSurface right
+         * after we return. Wait for WFD scanout idle, destroy the old window
+         * buffers (so no in-flight scanout buffer from the previous surface
+         * state can cause Adreno200-EGLSUB screenGetBackBuffer EGL_BAD_ALLOC),
+         * then recreate 3 clean buffers at the new orientation size and flush
+         * synchronously before eglCreateWindowSurface(). */
+        screen_flush_context(t->backend->screen_ctx, SCREEN_WAIT_IDLE);
+        screen_destroy_window_buffers(t->win);
         screen_set_window_property_iv(t->win, SCREEN_PROPERTY_POSITION, pos);
         screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SIZE, size);
         screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_POSITION, src_pos);
         screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_SIZE, size);
+        int brc = screen_set_window_property_iv(t->win, SCREEN_PROPERTY_BUFFER_SIZE, bsize);
+        if (brc != 0)
+            fprintf(stderr, "[al-wpe] SCREEN_PROPERTY_BUFFER_SIZE(%ux%u) failed: %s\n",
+                    full_w, full_h, strerror(errno));
+        if (screen_create_window_buffers(t->win, 3) != 0 &&
+            screen_create_window_buffers(t->win, 2) != 0)
+            fprintf(stderr, "[al-wpe] screen_create_window_buffers(%ux%u) failed: %s\n",
+                    full_w, full_h, strerror(errno));
         t->buf_w = full_w;
         t->buf_h = full_h;
         t->y = pos_y;
-        screen_flush_context(t->backend->screen_ctx, 0);
+        screen_flush_context(t->backend->screen_ctx, SCREEN_WAIT_IDLE);
         return;
     }
 
@@ -821,7 +836,17 @@ static void egl_target_frame_rendered(void *data)
     static int fps_init = 0;
     static int fps_log = 0;
     static int fps_cnt = 0;
+    static int egl_err_cnt = 0;
     static struct timespec fps_t0 = {0, 0};
+    if (g_egl_get_error) {
+        EGLint err = g_egl_get_error();
+        if (err != EGL_SUCCESS && egl_err_cnt < 10) {
+            egl_err_cnt++;
+            fprintf(stderr, "[al-wpe] eglSwapBuffers error=0x%x (count=%d)\n",
+                    (unsigned)err, egl_err_cnt);
+            fflush(stderr);
+        }
+    }
     if (!fps_init) {
         const char *env = getenv("AL_WPE_FPS_LOG");
         fps_log = (env && env[0] == '1');

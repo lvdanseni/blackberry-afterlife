@@ -670,7 +670,8 @@ static void init_fs_exit_overlay(struct al_app *app)
 
     double s = app->ui_scale;
     int margin = (int)(14.0 * s + 0.5);
-    int usage = SCREEN_USAGE_WRITE | SCREEN_USAGE_NATIVE;
+    int usage = SCREEN_USAGE_WRITE | SCREEN_USAGE_NATIVE |
+                (is_bb10_os() ? SCREEN_USAGE_ROTATION : 0);
     int format = SCREEN_FORMAT_RGBA8888;
     int transp = SCREEN_TRANSPARENCY_SOURCE_OVER;
     int zorder = 10;
@@ -699,7 +700,8 @@ static void init_fs_exit_overlay(struct al_app *app)
             screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_POSITION, pos);
             screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_SIZE, size);
             screen_set_window_property_iv(app->fs_btn_win, SCREEN_PROPERTY_BUFFER_SIZE, size);
-            if (screen_create_window_buffers(app->fs_btn_win, 1) == 0)
+            if (screen_create_window_buffers(app->fs_btn_win, 2) == 0 ||
+                screen_create_window_buffers(app->fs_btn_win, 1) == 0)
                 render_fs_exit_btn(app);
             else {
                 screen_destroy_window(app->fs_btn_win);
@@ -717,6 +719,8 @@ static void init_fs_exit_overlay(struct al_app *app)
         app->fs_ctrl_h = ch;
         app->fs_scrub_row_h = (int)(36.0 * s + 0.5);
         app->fs_ctrl_active_btn = -1;
+        app->last_ctrl_sec = -1;
+        app->last_ctrl_dur = -1;
 
         if (screen_create_window_type(&app->fs_ctrl_win, app->screen_ctx, SCREEN_CHILD_WINDOW) == 0) {
             screen_join_window_group(app->fs_ctrl_win, app->group_name);
@@ -735,7 +739,8 @@ static void init_fs_exit_overlay(struct al_app *app)
             screen_set_window_property_iv(app->fs_ctrl_win, SCREEN_PROPERTY_SOURCE_POSITION, src_pos);
             screen_set_window_property_iv(app->fs_ctrl_win, SCREEN_PROPERTY_SOURCE_SIZE, size);
             screen_set_window_property_iv(app->fs_ctrl_win, SCREEN_PROPERTY_BUFFER_SIZE, bsize);
-            if (screen_create_window_buffers(app->fs_ctrl_win, 1) == 0)
+            if (screen_create_window_buffers(app->fs_ctrl_win, 2) == 0 ||
+                screen_create_window_buffers(app->fs_ctrl_win, 1) == 0)
                 render_fs_ctrl_bar(app);
             else {
                 screen_destroy_window(app->fs_ctrl_win);
@@ -766,7 +771,8 @@ static void init_fs_exit_overlay(struct al_app *app)
             screen_set_window_property_iv(app->vid_fs_win, SCREEN_PROPERTY_POSITION, pos);
             screen_set_window_property_iv(app->vid_fs_win, SCREEN_PROPERTY_SIZE, size);
             screen_set_window_property_iv(app->vid_fs_win, SCREEN_PROPERTY_BUFFER_SIZE, size);
-            if (screen_create_window_buffers(app->vid_fs_win, 1) == 0)
+            if (screen_create_window_buffers(app->vid_fs_win, 2) == 0 ||
+                screen_create_window_buffers(app->vid_fs_win, 1) == 0)
                 render_vid_fs_btn(app);
             else {
                 screen_destroy_window(app->vid_fs_win);
@@ -805,8 +811,18 @@ static void on_al_media_message(WebKitUserContentManager *ucm,
         }
         update_vid_fs_visibility(app);
         if (app->in_fullscreen && app->fs_btn_visible && !app->fs_scrub_active) {
-            render_fs_ctrl_bar(app);
-            screen_flush_context(app->screen_ctx, 0);
+            int cur_s = (int)(app->vid_time + 0.5);
+            int dur_s = (int)(app->vid_duration + 0.5);
+            if (cur_s != app->last_ctrl_sec || dur_s != app->last_ctrl_dur ||
+                app->vid_paused != app->last_ctrl_paused ||
+                app->vid_muted != app->last_ctrl_muted) {
+                app->last_ctrl_sec = cur_s;
+                app->last_ctrl_dur = dur_s;
+                app->last_ctrl_paused = app->vid_paused;
+                app->last_ctrl_muted = app->vid_muted;
+                render_fs_ctrl_bar(app);
+                screen_flush_context(app->screen_ctx, 0);
+            }
         }
     }
     g_free(str);
@@ -840,9 +856,17 @@ static bool on_wpe_fullscreen(void *userdata, bool enable)
      * enter/exit fullscreen cannot hit Play/Pause or a YouTube card underneath. */
     app->fs_touch_lockout_until_us = g_get_monotonic_time() + 450000;
     if (enable) {
+        if (app->fs_exit_fallback_timer_id) {
+            g_source_remove(app->fs_exit_fallback_timer_id);
+            app->fs_exit_fallback_timer_id = 0;
+        }
+        int idle_mode = SCREEN_IDLE_MODE_KEEP_AWAKE;
+        if (app->win)
+            screen_set_window_property_iv(app->win, SCREEN_PROPERTY_IDLE_MODE, &idle_mode);
         app->editing_url = false;
         virtualkeyboard_hide();
         app->fs_scrub_active = false;
+        app->last_ctrl_sec = -1;
         update_vid_fs_visibility(app);
         al_wpe_view_set_geometry(app->wpe_backend, 0, 0,
                                  (uint32_t)app->screen_w, (uint32_t)app->screen_h);
@@ -851,6 +875,13 @@ static bool on_wpe_fullscreen(void *userdata, bool enable)
         show_fs_btn_briefly(app);
         g_idle_add(finish_enter_fs_cb, app);
     } else {
+        if (app->fs_exit_fallback_timer_id) {
+            g_source_remove(app->fs_exit_fallback_timer_id);
+            app->fs_exit_fallback_timer_id = 0;
+        }
+        int idle_mode = SCREEN_IDLE_MODE_NORMAL;
+        if (app->win)
+            screen_set_window_property_iv(app->win, SCREEN_PROPERTY_IDLE_MODE, &idle_mode);
         if (app->fs_btn_timer_id) {
             g_source_remove(app->fs_btn_timer_id);
             app->fs_btn_timer_id = 0;
@@ -1869,6 +1900,7 @@ static void handle_bar_tap(struct al_app *app, int x)
     }
     app->bar_dirty = true;
     render_top_bar(app);
+    screen_flush_context(app->screen_ctx, 0);
     g_timeout_add(160, clear_btn_highlight_cb, app);
 }
 
@@ -2041,6 +2073,15 @@ static void handle_screen_event(struct al_app *app, screen_event_t sev)
         if (type != SCREEN_EVENT_MTOUCH_TOUCH)
             return;
 
+        /* Always allow immediate taps on the browser's own top toolbar (Home/Back/Reload)
+         * even during the short post-fullscreen viewport tap lockout. */
+        if (!app->in_fullscreen && pos[1] < app->top_bar_h) {
+            app->bar_touch_active = true;
+            app->bar_touch_id = id;
+            handle_bar_tap(app, pos[0]);
+            return;
+        }
+
         if (g_get_monotonic_time() < app->fs_touch_lockout_until_us) {
             app->bar_touch_active = true;
             app->bar_touch_id = id;
@@ -2153,13 +2194,6 @@ static void handle_screen_event(struct al_app *app, screen_event_t sev)
                 run_media_cmd(app, "fs", 0.0);
                 return;
             }
-        }
-
-        if (!app->in_fullscreen && pos[1] < app->top_bar_h) {
-            app->bar_touch_active = true;
-            app->bar_touch_id = id;
-            handle_bar_tap(app, pos[0]);
-            return;
         }
 
         if (app->web_touch_active)
@@ -2281,8 +2315,11 @@ static void handle_geolocation_event(struct al_app *app, bps_event_t *ev)
 static gboolean force_exit_fs_fallback_cb(gpointer user_data)
 {
     struct al_app *app = (struct al_app *)user_data;
-    if (app && app->in_fullscreen)
-        on_wpe_fullscreen(app, false);
+    if (app) {
+        app->fs_exit_fallback_timer_id = 0;
+        if (app->in_fullscreen)
+            on_wpe_fullscreen(app, false);
+    }
     return G_SOURCE_REMOVE;
 }
 
@@ -2299,7 +2336,11 @@ static void request_exit_fullscreen(struct al_app *app)
             "else if(document.webkitFullscreenElement)document.webkitExitFullscreen();}catch(e){}",
             NULL, NULL, NULL);
     }
-    g_timeout_add(450, force_exit_fs_fallback_cb, app);
+    if (app->fs_exit_fallback_timer_id) {
+        g_source_remove(app->fs_exit_fallback_timer_id);
+        app->fs_exit_fallback_timer_id = 0;
+    }
+    app->fs_exit_fallback_timer_id = g_timeout_add(3000, force_exit_fs_fallback_cb, app);
 }
 
 static void handle_orientation_change(struct al_app *app, int angle)
@@ -2818,6 +2859,10 @@ int main(int argc, char **argv)
     if (app.fs_btn_timer_id) {
         g_source_remove(app.fs_btn_timer_id);
         app.fs_btn_timer_id = 0;
+    }
+    if (app.fs_exit_fallback_timer_id) {
+        g_source_remove(app.fs_exit_fallback_timer_id);
+        app.fs_exit_fallback_timer_id = 0;
     }
     if (app.fs_ctrl_hl_timer_id) {
         g_source_remove(app.fs_ctrl_hl_timer_id);

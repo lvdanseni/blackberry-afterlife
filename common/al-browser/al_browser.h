@@ -79,6 +79,7 @@ struct al_app {
     bool fs_btn_visible;
     bool fs_btn_pressed;
     guint fs_btn_timer_id;
+    guint fs_exit_fallback_timer_id;
 
     /* Native bottom fullscreen playback bar (allocated once, cropped on rotate) */
     screen_window_t fs_ctrl_win;
@@ -92,6 +93,10 @@ struct al_app {
     int fs_scrub_id;
     double fs_scrub_ratio;
     guint fs_ctrl_hl_timer_id;
+    int last_ctrl_sec;
+    int last_ctrl_dur;
+    bool last_ctrl_paused;
+    bool last_ctrl_muted;
 
     /* Native inline floating [ Fullscreen ] pill shown when a video is visible */
     screen_window_t vid_fs_win;
