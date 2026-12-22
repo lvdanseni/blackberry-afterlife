@@ -204,6 +204,111 @@ static const char *AL_COMPAT_POLYFILL_JS =
     "  } catch(e) {}"
     "})();";
 
+static const char *AL_MEDIA_UI_JS =
+    "(function(){"
+    "  if (location.protocol === 'al:' || location.protocol === 'about:') return;"
+    "  function injectCss(){"
+    "    if (document.getElementById('al-media-ui-css')) return;"
+    "    var st = document.createElement('style');"
+    "    st.id = 'al-media-ui-css';"
+    "    var css = 'video:fullscreen::-webkit-media-controls,video:-webkit-full-screen::-webkit-media-controls,'"
+    "      + 'video:fullscreen::-webkit-media-controls-enclosure,video:-webkit-full-screen::-webkit-media-controls-enclosure,'"
+    "      + 'video:fullscreen::-webkit-media-controls-panel,video:-webkit-full-screen::-webkit-media-controls-panel,'"
+    "      + 'video:fullscreen::-webkit-media-controls-overlay-play-button,video:-webkit-full-screen::-webkit-media-controls-overlay-play-button'"
+    "      + '{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}';"
+    "    if (/(^|\\.)youtube\\.com$/i.test(location.hostname)) {"
+    "      css += '.ytp-pause-overlay,.ytp-ce-element,.ytp-suggestion-set,.ytp-scroll-min,'"
+    "        + '.ytm-autonav-endscreen-countdown-container,ytm-player-endscreen,.ytm-endscreen-overlay'"
+    "        + '{display:none!important;pointer-events:none!important;}';"
+    "    }"
+    "    st.textContent = css;"
+    "    (document.head || document.documentElement).appendChild(st);"
+    "  }"
+    "  if (document.documentElement) injectCss();"
+    "  document.addEventListener('DOMContentLoaded', injectCss, {once:true});"
+    "  function pickVideo(){"
+    "    var fs = document.fullscreenElement || document.webkitFullscreenElement;"
+    "    if (fs && fs.tagName === 'VIDEO') return fs;"
+    "    if (fs && fs.querySelector) { var fv = fs.querySelector('video'); if (fv) return fv; }"
+    "    var vs = document.querySelectorAll('video');"
+    "    var best = null, bestScore = -1;"
+    "    var vh = window.innerHeight || 600, vw = window.innerWidth || 720;"
+    "    for (var i = 0; i < vs.length; i++) {"
+    "      var v = vs[i];"
+    "      var r = v.getBoundingClientRect();"
+    "      if (r.width < 80 || r.height < 50) continue;"
+    "      var vis = (r.bottom > 24 && r.top < vh - 24 && r.right > 24 && r.left < vw - 24);"
+    "      if (!vis) continue;"
+    "      var ready = (v.readyState >= 1 || v.videoWidth > 0 || v.currentSrc);"
+    "      if (!ready) continue;"
+    "      var score = (v.paused ? 0 : 1000000) + (r.width * r.height);"
+    "      if (score > bestScore) { bestScore = score; best = v; }"
+    "    }"
+    "    return best;"
+    "  }"
+    "  var lastMsg = '';"
+    "  function report(force){"
+    "    try {"
+    "      var mh = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.alMedia;"
+    "      if (!mh) return;"
+    "      var v = pickVideo();"
+    "      var msg;"
+    "      if (!v) {"
+    "        msg = '0|1|0|0|0';"
+    "      } else {"
+    "        var ct = isFinite(v.currentTime) ? v.currentTime : 0;"
+    "        var dur = (isFinite(v.duration) && v.duration > 0) ? v.duration : 0;"
+    "        msg = '1|' + (v.paused ? '1' : '0') + '|' + (v.muted ? '1' : '0') + '|'"
+    "          + ct.toFixed(1) + '|' + dur.toFixed(1);"
+    "      }"
+    "      if (force || msg !== lastMsg) { lastMsg = msg; mh.postMessage(msg); }"
+    "    } catch(e) {}"
+    "  }"
+    "  window.__alMediaCmd = function(cmd, val){"
+    "    try {"
+    "      var v = pickVideo() || document.querySelector('video');"
+    "      if (!v) return;"
+    "      if (cmd === 'fs') {"
+    "        if (v.paused && v.currentTime < 0.5) { try { v.play(); } catch(e) {} }"
+    "        if (v.webkitRequestFullscreen) v.webkitRequestFullscreen();"
+    "        else if (v.requestFullscreen) v.requestFullscreen();"
+    "      } else if (cmd === 'playpause') {"
+    "        if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function(){}); }"
+    "        else v.pause();"
+    "      } else if (cmd === 'seekrel') {"
+    "        var dur = (isFinite(v.duration) && v.duration > 0) ? v.duration : 1e9;"
+    "        var nt = (isFinite(v.currentTime) ? v.currentTime : 0) + Number(val || 0);"
+    "        if (nt < 0) nt = 0; if (nt > dur) nt = dur;"
+    "        v.currentTime = nt;"
+    "      } else if (cmd === 'seekabs') {"
+    "        var dur2 = (isFinite(v.duration) && v.duration > 0) ? v.duration : 0;"
+    "        if (dur2 > 0) {"
+    "          var nt2 = Number(val || 0);"
+    "          if (nt2 < 0) nt2 = 0; if (nt2 > dur2) nt2 = dur2;"
+    "          v.currentTime = nt2;"
+    "        }"
+    "      } else if (cmd === 'mute') {"
+    "        v.muted = !v.muted;"
+    "        if (!v.muted && v.volume === 0) v.volume = 1.0;"
+    "      }"
+    "      setTimeout(function(){ report(true); }, 60);"
+    "    } catch(e) {}"
+    "  };"
+    "  var evs = ['play','pause','volumechange','loadedmetadata','durationchange','ended','webkitfullscreenchange','fullscreenchange'];"
+    "  for (var i = 0; i < evs.length; i++) {"
+    "    document.addEventListener(evs[i], function(){ report(false); }, true);"
+    "  }"
+    "  var scTimer = 0;"
+    "  window.addEventListener('scroll', function(){"
+    "    if (scTimer) return;"
+    "    scTimer = setTimeout(function(){ scTimer = 0; report(false); }, 250);"
+    "  }, {passive:true});"
+    "  setInterval(function(){"
+    "    if (document.querySelector('video')) report(false);"
+    "    else if (lastMsg && lastMsg[0] === '1') report(false);"
+    "  }, 500);"
+    "})();";
+
 static const char *AL_LAZY_IMAGES_JS =
     "(function(){"
     "  if (location.protocol === 'al:' || location.protocol === 'about:') return;"
@@ -398,6 +503,12 @@ void al_content_init(struct al_app *app)
         WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
         NULL, NULL);
 
+    app->media_ui_script = webkit_user_script_new(
+        AL_MEDIA_UI_JS,
+        WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+        NULL, NULL);
+
     app->lazy_img_script = webkit_user_script_new(
         AL_LAZY_IMAGES_JS,
         WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
@@ -421,6 +532,8 @@ void al_content_apply(struct al_app *app)
     webkit_user_content_manager_remove_all_scripts(app->ucm);
     if (app->compat_script)
         webkit_user_content_manager_add_script(app->ucm, app->compat_script);
+    if (app->media_ui_script)
+        webkit_user_content_manager_add_script(app->ucm, app->media_ui_script);
 
     if (app->media_cap_script) {
         webkit_user_script_unref(app->media_cap_script);

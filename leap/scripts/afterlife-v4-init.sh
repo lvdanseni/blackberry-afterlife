@@ -125,7 +125,7 @@ fi
 # 5. Trust AL Browser binaries & libs on every boot (RAM-only PathTrust)
 if [ -x /proc/boot/pathtrust ]; then
     if [ -d /var/albrowser ]; then
-        for f in /var/albrowser/bin/* /var/albrowser/lib/*.so* /var/albrowser/lib/gio/modules/*.so; do
+        for f in /var/albrowser/bin/* /var/albrowser/lib/*.so* /var/albrowser/lib/gio/modules/*.so /var/albrowser/lib/gstreamer-1.0/*.so; do
             if [ -f "$f" ] && [ ! -L "$f" ]; then
                 /proc/boot/pathtrust !"$f" 2>/dev/null || true
             fi

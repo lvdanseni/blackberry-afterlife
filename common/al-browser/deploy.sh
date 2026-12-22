@@ -147,6 +147,13 @@ for f in /var/albrowser/bin/* /var/albrowser/lib/*.so* /var/albrowser/lib/gio/mo
         [ -x /proc/boot/pathtrust ] && /proc/boot/pathtrust !"$f" 2>/dev/null || true
     fi
 done
+# Ensure existing BB10 cold-boot init script trusts GStreamer plugins before first app launch
+if [ -f /var/addons/afterlife/init/start.sh ] && ! grep -q "gstreamer-1.0" /var/addons/afterlife/init/start.sh 2>/dev/null; then
+    sed "s|/var/albrowser/lib/gio/modules/\*\.so;|/var/albrowser/lib/gio/modules/*.so /var/albrowser/lib/gstreamer-1.0/*.so;|g" \
+        /var/addons/afterlife/init/start.sh > /var/addons/afterlife/init/start.sh.tmp \
+        && chmod 755 /var/addons/afterlife/init/start.sh.tmp \
+        && mv /var/addons/afterlife/init/start.sh.tmp /var/addons/afterlife/init/start.sh
+fi
 '
 
 echo "=== Installing $(basename "$BAR_FILE") on $HOST ==="

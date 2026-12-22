@@ -77,7 +77,41 @@ struct al_app {
     int fs_btn_w;
     int fs_btn_h;
     bool fs_btn_visible;
+    bool fs_btn_pressed;
     guint fs_btn_timer_id;
+
+    /* Native bottom fullscreen playback bar (allocated once, cropped on rotate) */
+    screen_window_t fs_ctrl_win;
+    int fs_ctrl_buf_w;
+    int fs_ctrl_h;
+    int fs_scrub_x0;
+    int fs_scrub_w;
+    int fs_scrub_row_h;
+    int fs_ctrl_active_btn; /* -1 none, 0=-10s, 1=play/pause, 2=+10s, 3=mute */
+    bool fs_scrub_active;
+    int fs_scrub_id;
+    double fs_scrub_ratio;
+    guint fs_ctrl_hl_timer_id;
+
+    /* Native inline floating [ Fullscreen ] pill shown when a video is visible */
+    screen_window_t vid_fs_win;
+    int vid_fs_x;
+    int vid_fs_y;
+    int vid_fs_w;
+    int vid_fs_h;
+    bool vid_fs_visible;
+    bool vid_fs_pressed;
+    guint vid_fs_hl_timer_id;
+    bool fs_transition_busy;
+    gint64 fs_touch_lockout_until_us;
+
+    /* Live HTML5 video state reported by AL_MEDIA_UI_JS */
+    bool vid_has_visible;
+    bool vid_paused;
+    bool vid_muted;
+    double vid_time;
+    double vid_duration;
+
     char group_name[64];
     char profile_dir[256];
 
@@ -112,6 +146,7 @@ struct al_app {
     WebKitUserContentFilter *filter_fonts;
     WebKitUserScript *compat_script;
     WebKitUserScript *media_cap_script;
+    WebKitUserScript *media_ui_script;
     WebKitUserScript *lazy_img_script;
     WebKitGeolocationManager *geo_mgr;
     WebKitWebView *web_view;
