@@ -12,7 +12,7 @@ Everything here was built and cold-boot verified on a **BlackBerry Leap (STR100-
 
 BlackBerry 10 phones were built with solid hardware, crisp displays, physical keyboards (on Q10/Q5/Classic/Passport), headphone jacks, microSD slots, and a genuine QNX POSIX OS with a built-in **Android 4.3** compatibility layer. On **January 4, 2022**, BlackBerry shut down its cloud servers, leaving stock BB10 phones stuck on a broken setup wizard, cluttered with dead apps (BBM, Blend, Amazon Appstore, BlackBerry World), and running an Android 4.3 layer locked to TLS 1.0 with expired 2018 certificates.
 
-**Afterlife** cleans up the dead cloud clutter, fixes and hardens persistent root, upgrades Android 4.3 to modern TLS 1.2 + 2026 root certificates, adds our native **AL Browser** (TLS 1.3 + Mobile/Desktop toggle), and lets you install modern open-source Android apps headlessly from Linux.
+**Afterlife** cleans up the dead cloud clutter, fixes and hardens persistent root, upgrades Android 4.3 to modern TLS 1.2 + 2026 root certificates, adds our flagship native **AL Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM, 30 fps NEON YouTube, portrait/landscape auto-rotation, native fullscreen controls, zero-RAM tabs, bookmarks, and ad/font blockers), and lets you install modern open-source Android apps headlessly from Linux.
 
 > **Using another BlackBerry 10 model?** The Leap shares its `Z30` autoloader (`STA100`) with the **Z30** and **Classic**. **Z10**, **Q10/Q5**, and **Passport** use their own model-specific autoloaders and AutoRoot images, but once rooted on BB10 10.3.3, our hardening, CA sync, TLS 1.2 unlock, debloat, headless APK installer, clock sync, and **AL Browser** (which auto-detects screen resolution, GPU driver, and RAM) apply across BB10 10.3.3 devices.
 
@@ -23,7 +23,7 @@ BlackBerry 10 phones were built with solid hardware, crisp displays, physical ke
 | Capability | Stock BB10 10.3.3 (in 2026) | Revived BB10 (Afterlife) |
 | --- | --- | --- |
 | **Setup & dead bloat** | Broken BBID setup, 16 dead cloud apps, Amazon Appstore auto-reinstalls on boot | Setup skipped, 16 dead apps uninstalled, Amazon reinstall permanently blocked, **0 dead cloud daemons** |
-| **Web browsing** | 2012 stock WebKit1 (breaks on modern JS/CSS) | Native **AL Browser** (WPE WebKit 2.36.8, OpenSSL 3.5.0 TLS 1.3 + ML-KEM, Mobile/Desktop toggle, instant page halt) + **Fennec 68.12** |
+| **Web browsing & YouTube** | 2012 stock WebKit1 (breaks on modern JS/CSS/video) | Flagship native **AL Browser** (WPE WebKit 2.36.8, OpenSSL 3.5.0 TLS 1.3 + ML-KEM, **30 fps 480p/720p NEON YouTube**, portrait/landscape auto-rotation, native fullscreen controls + inline `[ Fullscreen ]` pill, zero-RAM tabs, bookmarks, ad/font blockers, Reader Mode, camera/mic/GPS, crash recovery) + **Fennec 68.12** |
 | **Android 4.3 HTTPS** | Locked to TLS 1.0 with 204 expired 2018 CAs | **TLS 1.2 + ECDHE-AES-GCM** shim in `zygote` + **118 clean SHA-1 2026 Mozilla CAs** (replacing the 204 stock CAs), RAM-overlaid so signed `/apps` stays stock |
 | **Video playback** | Native Videos app only | **VLC 3.7.1** (2026 build) using Qualcomm MSM8960 hardware decode (**44.7 fps** 720p / **34.5 fps** 1080p H.264, **56.4 fps** MPEG-4) |
 | **E-books & PDFs** | Legacy Adobe Reader only | **KOReader v2026.07.1** (2026 build, EPUB/PDF/DJVU/MOBI/CBZ with built-in modern OpenSSL) |
@@ -34,14 +34,14 @@ BlackBerry 10 phones were built with solid hardware, crisp displays, physical ke
 
 ## Recommended open-source apps
 
-The two core additions are **F-Droid** (the on-device store that opens the door to installing thousands of compatible Android 4.3 open-source apps) and **AL Browser** (a basic, modern TLS 1.3 web browser). Everything else below is optional: those are simply example apps tested for my own personal use cases, not requirements.
+The two core additions are **AL Browser** (our flagship native TLS 1.3 web and YouTube browser) and **F-Droid** (the on-device store that opens the door to installing thousands of compatible Android 4.3 open-source apps). Everything else below is optional: those are simply example apps tested for my own personal use cases, not requirements.
 
 We do not host or link directly to third-party APK files. Obtain open-source releases from their official project release pages or F-Droid and check the SHA-256 hash:
 
 | App | Project / License | Version & Build Date | Role | Verified APK SHA-256 |
 | --- | --- | --- | --- | --- |
+| **AL Browser** *(core)* | Afterlife (MIT / LGPL-2.1) | Build-date releases (`vYYYY.MM.DD`, [common/al-browser/](../common/al-browser/)) | Flagship native QNX browser (WPE WebKit 2.36.8 + OpenSSL 3.5.0, TLS 1.3 + ML-KEM) with 30 fps 480p/720p NEON YouTube, portrait/landscape auto-rotation, native fullscreen controls, zero-RAM tabs, bookmarks, ad/font blockers, Reader Mode, camera/mic/GPS, and crash recovery | *(pre-built via `fetch-prebuilt.sh` or built from source)* |
 | **F-Droid** *(core)* | F-Droid (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid client supporting Android 4.0-5.0 (API 14-21); on-device open-source app store with our static Android 4.3 catalog | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
-| **AL Browser** *(core)* | Afterlife (MIT / LGPL-2.1) | Native QNX ([common/al-browser/](../common/al-browser/)) | Minimal modern WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), Mobile/Desktop toggle, instant halt & cache clear on navigation, zero Android overhead | *(built from source)* |
 | **KOReader** *(optional example)* | KOReader (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) with bundled modern OpenSSL; turns a 5" 720p BB10 screen into a crisp pocket reader | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
 | **VLC for Android** *(optional example)* | VideoLAN (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; leverages hardware H.264/MPEG-4/VC-1 decode up to 1080p30 | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
 | **Open Camera** *(optional example)* | Open Camera (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Last Open Camera version supporting Android 4.3; adds manual ISO/exposure/focus, grid overlays, and HDR | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
@@ -59,7 +59,7 @@ It is a 2015 phone with a dual-core 1.5 GHz Krait CPU, 2 GB RAM, and Android 4.3
 
 - **Pocket e-reader & document viewer:** KOReader v2026.07.1 on a sharp 5-inch 720p screen with microSD storage and multi-day standby battery.
 - **Offline media player & bedside white-noise machine:** VLC 3.7.1 with hardware 1080p H.264 decode, 3.5 mm headphone jack, and Chroma Doze 4.4.
-- **Distraction-free web lookup & IMAP email:** Native **AL Browser** (TLS 1.3, fast Mobile mode) plus **BlackBerry Hub** for standard email/calendar without modern smartphone clutter.
+- **Smooth YouTube & distraction-free modern web:** Native **AL Browser** (TLS 1.3, 30 fps 480p/720p NEON YouTube with portrait/landscape auto-rotation and large native fullscreen controls, ad/font blockers, Reader Mode, zero-RAM tabs) plus **BlackBerry Hub** for standard IMAP email without modern smartphone clutter.
 - **Simple camera, voice notes, and offline utilities:** Open Camera, Voice Recorder, offline calculator/notes, and classic ARMv7 Android 4.x apps.
 
 ---

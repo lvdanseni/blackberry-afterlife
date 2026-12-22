@@ -16,7 +16,7 @@ Released in **April 2011**, the BlackBerry PlayBook had solid hardware for its t
 
 Its biggest disappointment was software support. PlayBook shipped with an early **Android 2.3.3** compatibility layer that could only run pure-Java apps (no native ARM libraries). BlackBerry promised to bring **BlackBerry 10** and its much better **Android 4.3** runtime to the PlayBook, then canceled the upgrade in **June 2013**. Years of neglect followed, and on **January 4, 2022**, BlackBerry shut down its backend services altogether, leaving stock PlayBooks stuck with dead cloud apps, a TLS 1.0 browser that fails on modern HTTPS sites, and an obsolete 2010 Android layer.
 
-**This repository makes good on the canceled BlackBerry 10 promise** by porting BlackBerry 10's full Android 4.3 runtime (with native ARMv7 app support and hardware-accelerated video decoding) onto the PlayBook, adding our modern TLS 1.3 **AL Browser**, updating root certificates across the device, hardening the root kit, and stripping out the dead BlackBerry services.
+**This repository makes good on the canceled BlackBerry 10 promise** by shipping our flagship native **AL Browser** (modern TLS 1.3 WebKit with **Ducati IVA-HD hardware-accelerated YouTube playback**), porting BlackBerry 10's full Android 4.3 runtime (with native ARMv7 app support and 5-codec hardware video decoding) onto the PlayBook, updating root certificates across the device, hardening the root kit, and stripping out the dead BlackBerry services.
 
 > **Why did BlackBerry never ship this?** PlayBook 2.1 already shared the QNX 6.6 kernel and PowerVR SGX graphics family with BlackBerry 10, so BB10's Android 4.3 runtime runs cleanly on top of Tablet OS 2.1's lighter shell once Dalvik heaps are trimmed for 1 GB RAM (`48m`/`64m`). Running the *full* BlackBerry 10 OS and Android 4.3 together inside 1 GB of non-overcommit QNX RAM (BB10 phones had 2 GB) would have been genuinely tight, and once BlackBerry canceled BB10 for PlayBook in June 2013, they never funded a standalone Android 4.3 backport to Tablet OS 2.1.
 
@@ -28,7 +28,7 @@ Its biggest disappointment was software support. PlayBook shipped with an early 
 | --- | --- | --- |
 | **Android runtime** | Android 2.3.3 (API 10), pure-Java only | **Android 4.3 (API 18)** ported from BB10, with **ARMv7 native NDK** support |
 | **Android apps** | No VLC, no modern media/NDK apps | Runs compatible APKs including **VLC 3.7.1** (2026), **Chroma Doze 4.4** (2025), **KOReader v2026.07.1** (2026), and **Open Camera 1.53.1** |
-| **Web browsing & TLS** | 2012 Browser stuck on TLS 1.0 / expired CAs | **3 working browsers:** **AL Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM), upgraded stock Browser (TLS 1.2 + 236 CAs), and Android 4.3 Browser (TLS 1.2 + ECDHE-GCM + 236 CAs) |
+| **Web browsing & YouTube** | 2012 Browser stuck on TLS 1.0 / expired CAs / broken video | **3 working browsers, led by flagship AL Browser:** WPE WebKit 2.36.8, TLS 1.3 + ML-KEM, **Ducati IVA-HD hardware YouTube video (26-28 fps)**, native fullscreen controls, zero-RAM tabs, bookmarks, ad/font blockers, Reader Mode, camera/mic/GPS, crash recovery + upgraded stock Browser (TLS 1.2 + 236 CAs) + Android 4.3 Browser (TLS 1.2 + ECDHE-GCM + 236 CAs) |
 | **Hardware video playback** | Stock player only | **5 hardware codecs** in VLC via OMAP4430 Ducati DSP (H.264, MPEG-4, H.263, MPEG-2, WMV3/VC-1 up to 720p/1080p) + 360p SW decode for VP8/VP9/HEVC/AV1 |
 | **Hardware in Android 4.3** | Limited | Physical touch, PlayBook virtual keyboard, 48 kHz audio + Sound Recorder, Wi-Fi, 5 MP front/rear Camera, GPS, Bluetooth 2.1+EDR |
 | **Dead BlackBerry bloat** | 20 broken cloud apps (App World, Bridge, Weather...) | Removed cleanly (keeping `sys.bbbridge` needed by the stock Browser) |
@@ -50,10 +50,10 @@ Ported from BlackBerry 10.3.3 using clean-room QNX compatibility shims, Android 
 - Tuned for PlayBook's 1 GB RAM: Dalvik heaps capped at `48m`/`96m`, boot-cached Android apps trimmed automatically, single-app mode auto-stops closed apps on return to PBLauncher, and unused/dead-cloud PlayBook daemons (`ema`, `printd`, `ebm`, `pim`, `bbidd`, `bbio-cm`, `bbio-drp`, `bbio-httpproxy`, `bbio-ippp`, `paymentsystem`, `appupdatenotifier`) are stopped on root. Includes an animated boot splash with live stage progress + `MM:SS` stopwatch and a top-bezel swipe Controls overlay (`HOME`, `CLOSE APP`, `BACK`, `KEYBOARD`, `PORTRAIT`/`LANDSCAPE`, `VOL -`, `VOL +`, and `STOP ANDROID` to fully shut down Android 4.3 and reclaim ~376 MB RAM).
 - Full details and build steps: [android-runtime/README.md](android-runtime/README.md).
 
-### 2. Three upgraded web browsers
+### 2. Flagship AL Browser (hardware-accelerated YouTube + modern TLS 1.3 web) + two backup browsers
 You have three working ways to browse the modern HTTPS web on the PlayBook:
 
-1. **AL Browser (recommended):** Our standalone **WPE WebKit 2.36.8** port with ARMv7 JIT, **OpenSSL 3.5.0 (TLS 1.3 + post-quantum ML-KEM)**, HTTP/2, CSS Grid/Flexbox/SVG/WebP, 60 fps SGX 540 GPU compositing, momentum touch scrolling, virtual keyboard input, Mobile/Desktop toggle, and instant page halt/cache cleanup ([../common/al-browser/](../common/al-browser/)). Full engine cross-compile guide: [WPE-WEBKIT-BUILD-GUIDE.md](WPE-WEBKIT-BUILD-GUIDE.md).
+1. **AL Browser (flagship, pinned to dock slot #1):** Arguably the most capable web and YouTube experience available on a BlackBerry PlayBook. Built natively on QNX (zero Android overhead) with **WPE WebKit 2.36.8**, ARMv7 JIT, **OpenSSL 3.5.0 (TLS 1.3 + post-quantum ML-KEM)**, HTTP/2, CSS Grid/Flexbox/SVG/WebP, and **GStreamer 1.20.7 + OMAP4430 Ducati IVA-HD hardware H.264 decoding** (`6.0 ms` DSP decode + dual-core ARMv7 NEON conversion + direct-scanout `RGBX8888` viewport, delivering **28.7 fps** at 360p, **26.0 - 27.6 fps** with 0 drops at 480p fullscreen, and smooth live `m.youtube.com` playback). Includes a floating inline **`[ Fullscreen ]`** pill, large native fullscreen video controls (**`X Exit`**, **`-10s`**, **Play/Pause**, **`+10s`**, **Sound/Muted**, scrub bar, keep-screen-awake), native WebKit DFA ad & tracker blocker, remote web-font blocker, zero-RAM frozen tabs (up to 16), bookmarks, history, Reader Mode, per-site Mobile/Desktop memory, `getUserMedia` camera/mic, BPS GPS geolocation, and graceful crash recovery (`al://crashed`). Full details: [../common/al-browser/README.md](../common/al-browser/README.md) (source build guide: [WPE-WEBKIT-BUILD-GUIDE.md](WPE-WEBKIT-BUILD-GUIDE.md)).
 2. **Upgraded stock PlayBook Browser:** Drop-in **OpenSSL 1.0.2u** build unlocking TLS 1.2 plus **236 combined stock + Mozilla root CAs** persisted on `/var`, re-applied automatically on re-root.
 3. **Android 4.3 Browser:** Unlocked to **TLS 1.2 + ECDHE-GCM** with **236 2026 Mozilla root CAs** and a PowerVR SGX 540 WebView fence fix so pages render without stalling.
 
@@ -78,14 +78,14 @@ Measured live on PlayBook hardware:
 
 ## Recommended open-source apps
 
-The two core additions are **F-Droid** (the on-device store that opens the door to installing thousands of compatible Android 4.3 open-source apps) and **AL Browser** (a basic, modern TLS 1.3 web browser). The other apps below are optional examples tested for my own personal use cases, not requirements.
+The two core additions are **AL Browser** (our flagship native TLS 1.3 web and hardware-accelerated YouTube browser) and **F-Droid** (the on-device store that opens the door to installing thousands of compatible Android 4.3 open-source apps). The other apps below are optional examples tested for my own personal use cases, not requirements.
 
 We do not host or link directly to third-party APK binaries. Obtain open-source releases from their official project pages or F-Droid and verify with the SHA-256 hash below:
 
 | App | Project / License | Version & Build Date | Role | Verified APK SHA-256 |
 | --- | --- | --- | --- | --- |
+| **AL Browser** *(core)* | Afterlife (MIT / LGPL-2.1) | Build-date releases (`vYYYY.MM.DD`, [../common/al-browser/](../common/al-browser/)) | Flagship native QNX browser (WPE WebKit 2.36.8 + OpenSSL 3.5.0, TLS 1.3 + ML-KEM) with Ducati IVA-HD HW YouTube video (26-28 fps), native fullscreen controls, zero-RAM tabs, bookmarks, ad/font blockers, Reader Mode, camera/mic/GPS, and crash recovery | *(pre-built via `fetch-prebuilt.sh` or built from source)* |
 | **F-Droid** *(core)* | [F-Droid](https://f-droid.org/en/docs/Running_on_old_Android_versions/) (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid client for Android 4.0-5.0 (API 14-21); on-device open-source app store for installing any compatible Android 4.3 apps | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
-| **AL Browser** *(core)* | Afterlife (MIT / LGPL-2.1) | Native QNX ([../common/al-browser/](../common/al-browser/)) | Minimal modern WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), GPU composited, tuned for 1 GB RAM | *(pre-built via `fetch-prebuilt.sh` or built from source)* |
 | **VLC for Android** *(optional example)* | [VideoLAN](https://code.videolan.org/videolan/vlc-android) (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; drives all 5 OMAP4430 Ducati hardware video codecs | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
 | **Chroma Doze** *(optional example)* | [ChromaDoze](https://github.com/pmarks-net/chromadoze) (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Bedside white-noise generator over PlayBook's stereo speakers with low RAM use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
 | **KOReader** *(optional example)* | [KOReader](https://github.com/koreader/koreader) (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) targeting Android 4.3 | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
@@ -97,7 +97,8 @@ We do not host or link directly to third-party APK binaries. Obtain open-source 
 
 It is still a 2011 tablet with 1 GB of RAM, so it will not replace a modern iPad for heavy web apps or social media. Where it still genuinely shines:
 
-- **Dedicated media player:** Play local H.264, MPEG-2, MPEG-4, or old `.wmv` files, or stream H.264 from a home Jellyfin/Plex/DLNA/HTTP server in VLC 3.7.1 (with loud front-facing stereo speakers and micro-HDMI output).
+- **YouTube & modern web video tablet:** Watch YouTube in **AL Browser** with Ducati IVA-HD hardware decoding, large native fullscreen controls, built-in ad blocking, and PlayBook's loud front-facing stereo speakers (arguably the cleanest YouTube experience on a PlayBook).
+- **Dedicated offline/LAN media player:** Play local H.264, MPEG-2, MPEG-4, or old `.wmv` files, or stream H.264 from a home Jellyfin/Plex/DLNA/HTTP server in VLC 3.7.1 (with stereo speakers and micro-HDMI output).
 - **Bedside white-noise / ambient sound machine:** Chroma Doze 4.4 runs smoothly over PlayBook's surprisingly good stereo speakers with plenty of free RAM.
 - **Distraction-free reader & light web lookup:** Wikipedia, documentation, text-heavy sites, PDFs/EPUBs (KOReader, built-in Adobe Reader / Docs To Go), and lightweight search via AL Browser.
 - **Simple camera, voice recorder, or retro Android 4.3 apps:** Front/rear 5 MP photos, 48 kHz voice notes, offline calculators/utilities, and classic ARMv7 Android 4.0-4.3 apps or emulators.
