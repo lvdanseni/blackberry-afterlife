@@ -20,20 +20,42 @@ OUT_DIR = os.path.join(LEAP_DIR, "out")
 OUT_SO = os.path.join(OUT_DIR, "libtls12_unlock.so")
 
 
+def compiler_usable(cc):
+    """A Linux x86_64 cross-compiler exists in the repo but cannot run on macOS."""
+    if not (os.path.isfile(cc) and os.access(cc, os.X_OK)):
+        return False
+    try:
+        subprocess.run(
+            [cc, "--version"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=10,
+        )
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def main():
     force = "--force" in sys.argv[1:]
+    usable = compiler_usable(CC)
     if not force and os.path.isfile(OUT_SO):
         if os.path.getmtime(OUT_SO) >= os.path.getmtime(SRC):
             size = os.path.getsize(OUT_SO)
             print(f"Using up-to-date {OUT_SO} ({size} bytes; pass --force to rebuild)")
             return
-        if not os.path.isfile(CC):
+        if not usable:
             size = os.path.getsize(OUT_SO)
-            print(f"Using pre-built {OUT_SO} ({size} bytes; cross-compiler not installed)")
+            print(f"Using pre-built {OUT_SO} ({size} bytes; cross-compiler not runnable on this host)")
             return
 
-    if not os.path.isfile(CC):
-        print(f"ERROR: cross-compiler not found: {CC}", file=sys.stderr)
+    if not usable:
+        if os.path.isfile(OUT_SO) and os.path.getsize(OUT_SO) > 0:
+            size = os.path.getsize(OUT_SO)
+            print(f"Using pre-built {OUT_SO} ({size} bytes; cross-compiler not runnable on this host)")
+            return
+        print(f"ERROR: cross-compiler not runnable: {CC}", file=sys.stderr)
         print("Tip: run common/scripts/fetch-prebuilt.sh to download pre-built binaries and skip building,", file=sys.stderr)
         print("or set QNX_TARGET to your Psyden GCC 9.3 QNX toolchain root.", file=sys.stderr)
         sys.exit(1)

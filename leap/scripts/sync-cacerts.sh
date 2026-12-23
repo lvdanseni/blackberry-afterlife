@@ -23,12 +23,14 @@ if [ ! -f "$SYNC_PY" ]; then
     exit 1
 fi
 
-TMPDIR="$(mktemp -d)"
-trap 'rm -rf "$TMPDIR"' EXIT
+# Do not overwrite TMPDIR: some hosts' safe-delete guards derive the OS temp
+# root from TMPDIR, and pointing it at the scratch dir itself breaks that check.
+CA_TMPDIR="$(mktemp -d)"
+trap 'rm -rf "$CA_TMPDIR"' EXIT
 
-python3 "$SYNC_PY" --sha1-only "$BUNDLE" "$TMPDIR"
+python3 "$SYNC_PY" --sha1-only "$BUNDLE" "$CA_TMPDIR"
 
-tar -cf - -C "$TMPDIR" . | timeout 60 ssh $SSH_OPTS "$HOST" '
+tar -cf - -C "$CA_TMPDIR" . | timeout 60 ssh $SSH_OPTS "$HOST" '
 set -e
 APP=/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns
 SYS_CA="$APP/native/system/etc/security/cacerts"
