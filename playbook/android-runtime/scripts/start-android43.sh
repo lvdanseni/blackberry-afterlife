@@ -24,6 +24,9 @@ export ANDROID_DATA=/data
 
 # 0. Self-heal permissions and phase2 asset symlinks that reset on fresh flash or cold boot
 chmod 1777 /tmp 2>/dev/null
+rm -f /tmp/android43_ready
+echo "5|PREPARING RUNTIME..." > /tmp/android43_stage
+chmod 666 /tmp/android43_stage
 for sub in images system sbin scripts; do
     [ -e "/var/bb10rt/phase2/$sub" ] || ln -sf "/var/bb10rt/native/$sub" "/var/bb10rt/phase2/$sub" 2>/dev/null
 done
@@ -73,9 +76,12 @@ ChargerInfo:json:{"ChargerState":"$PB_CHG"}
 EOF
 chmod 666 /pps/services/BattMgr/status 2>/dev/null
 
-# 2b. Stop stock PlayBook Android 2.3 core if running (e.g. after 1-tap Chroma Doze root)
+# 2b. Stop stock PlayBook Android 2.3 core if running (e.g. after tethered re-root)
 if [ -x /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/scripts/kill-android-core.sh ]; then
-    if pidin -F "%n" | grep -qE "lowmemorykiller|android_fsys"; then
+    SYS_TGT=$(ls -ld /system 2>/dev/null || true)
+    if pidin -F "%n" | grep -qE "lowmemorykiller|android_fsys" || { [ -e /dev/binder ] && ! echo "$SYS_TGT" | grep -q "/var/bb10rt/"; }; then
+        echo "10|STOPPING STOCK ANDROID 2.3..." > /tmp/android43_stage
+        chmod 666 /tmp/android43_stage
         /apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/scripts/kill-android-core.sh >/dev/null 2>&1
         sleep 1
     fi
@@ -155,6 +161,9 @@ mkdir -p /var/bb10rt/logs
 : > /var/bb10rt/logs/p2-logcat.txt
 chmod 666 /var/bb10rt/logs/slog2.log /var/bb10rt/logs/p2-logcat.txt
 
+# Preserve PlayBook's current speaker volume across Android AudioService startup
+SAVED_SPK_VOL=$(sed -n 's/^output\.speaker\.volume:n://p' /pps/services/audio/status 2>/dev/null | sed -n '1p')
+
 # Clear stale PPS android status so Zygote does not think system_server is already running
 if [ -e /pps/services/android/status ]; then
     cat <<EOF > /pps/services/android/status
@@ -163,9 +172,60 @@ mode::stopped
 EOF
 fi
 
+# Refresh /pps/services/clock/status datechange to the current QNX epoch before Android
+# init starts so BB10's QNXSettingsSync never rewinds the system clock to an old
+# timestamp left behind by a previous sync-time.sh run.
+if [ -w /pps/services/clock/status ]; then
+    NOW_EPOCH=$(date -u +%s 2>/dev/null || true)
+    if [ -n "$NOW_EPOCH" ] && [ "$NOW_EPOCH" -gt 1700000000 ] 2>/dev/null; then
+        echo "datechange::$NOW_EPOCH" >> /pps/services/clock/status 2>/dev/null || true
+    fi
+fi
+
+# Auto-populate hide_backbar=1 in qnx_settings.db (app_settings table) for every
+# installed package before SystemUI starts, reclaiming 47 px and preventing
+# SGX 540 wsegl-screen.so NavigationBar resize crashes when switching apps.
+QNX_DB=/var/bb10rt/data/data/com.android.systemui/databases/qnx_settings.db
+if [ -x /base/usr/bin/python2.7 ] && [ -d /var/bb10rt/data/data ]; then
+    mkdir -p /var/bb10rt/data/data/com.android.systemui/databases 2>/dev/null
+    rm -f "${QNX_DB}-journal" 2>/dev/null
+    /base/usr/bin/python2.7 - "$QNX_DB" <<'PY' 2>/dev/null || true
+import os, sqlite3, sys
+db = sys.argv[1]
+con = sqlite3.connect(db)
+con.execute("""CREATE TABLE IF NOT EXISTS app_settings (
+    _id INTEGER PRIMARY KEY,
+    application TEXT,
+    hide_backbar INTEGER,
+    onm_warning_displayed INTEGER,
+    compat_tip_displayed INTEGER,
+    UNIQUE (application) ON CONFLICT IGNORE)""")
+pkgs = set(["com.local.pblauncher", "com.android.settings"])
+for name in os.listdir("/var/bb10rt/data/data"):
+    if "." in name and os.path.isdir("/var/bb10rt/data/data/" + name):
+        pkgs.add(name)
+for pkg in sorted(pkgs):
+    con.execute(
+        "INSERT OR REPLACE INTO app_settings (application, hide_backbar, onm_warning_displayed, compat_tip_displayed) VALUES (?, 1, 1, 1)",
+        (pkg,),
+    )
+con.commit()
+con.close()
+PY
+    chmod 666 "$QNX_DB" 2>/dev/null || true
+fi
+
 rm -f /tmp/android43_ready
 echo "15|STARTING CORE DAEMONS..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage
+
+# Repair data-directory owners left as android_root by failed installd chown.
+# Run under real QNX root before init, using Bionic's actual UID translation.
+if [ -x /var/bb10rt/uid-owner-repair ]; then
+    (umask 077; LD_PRELOAD=/var/bb10rt/shims/libbb10_compat.so.1 \
+        /var/bb10rt/uid-owner-repair --apply > /var/bb10rt/uid-ownership.log 2>&1) ||
+        echo "Warning: see /var/bb10rt/uid-ownership.log for ownership repair status"
+fi
 
 # 4. Start the 4 BB10 core daemons (lowmemorykiller intentionally omitted in standalone mode)
 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/android_resmgr </dev/null >/dev/null 2>&1 &
@@ -184,56 +244,76 @@ if [ -x /var/bb10rt/android43_ctl ] && ! pidin -F "%n" | grep -q "android43_ctl"
 fi
 LD_PRELOAD=/var/bb10rt/shims/libbb10_compat.so.1 /var/bb10rt/bb10_exec /var/bb10rt/native/system/bin/init </dev/null >/var/bb10rt/logs/init-p2.log 2>&1 &
 
-# 6. Wait for boot, then wake Android PowerManager if it booted asleep
+# 6. Wait for boot (up to 150s so dexopt + QNXSettingsSync finish before timezone sync)
+# Stream honest stage updates to /tmp/android43_stage as Android 4.3 advances.
 i=0
-while [ $i -lt 65 ]; do
+STAGE_SENT=0
+while [ $i -lt 150 ]; do
     if grep -q "Boot is finished" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null; then
         break
+    fi
+    if [ "$STAGE_SENT" -lt 3 ] && grep -q "Running dexopt on:" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null; then
+        echo "72|OPTIMIZING APPS..." > /tmp/android43_stage
+        chmod 666 /tmp/android43_stage
+        STAGE_SENT=3
+    elif [ "$STAGE_SENT" -lt 2 ] && grep -q "Package Manager" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null; then
+        echo "60|SCANNING APPS..." > /tmp/android43_stage
+        chmod 666 /tmp/android43_stage
+        STAGE_SENT=2
+    elif [ "$STAGE_SENT" -lt 1 ] && grep -q "Entered the Android system server" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null; then
+        echo "48|STARTING SERVICES..." > /tmp/android43_stage
+        chmod 666 /tmp/android43_stage
+        STAGE_SENT=1
     fi
     sleep 1
     i=$((i + 1))
 done
-echo "85|SYNCING CLOCK & DISPLAY..." > /tmp/android43_stage
+echo "85|SYNCING CLOCK AND DISPLAY..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage
-sleep 3
+sleep 2
 
-# 7. Map PlayBook's POSIX TZ string (e.g. EST05EDT04,M3.2.0/2,M11.1.0/2) to an
-# Android tzdata ID. BB10's QNXSettingsSync pushes the raw POSIX string from
+# 7. Map PlayBook's timezone to a canonical Android tzdata ID. BB10's QNXSettingsSync
+# pushes the raw POSIX string (e.g. EST05EDT04,M3.2.0/2,M11.1.0/2) from
 # /pps/services/clock/status, which Java TimeZone rejects and falls back to UTC.
-PB_TZ=""
-if [ -r /pps/services/clock/status ]; then
-    PB_TZ=$(sed -n 's/^timezonechange:[^:]*://p' /pps/services/clock/status | sed -n '1p')
-fi
 AND_TZ=""
-case "$PB_TZ" in
-    EST05EDT*|EST5EDT*) AND_TZ="EST5EDT" ;;
-    CST06CDT*|CST6CDT*) AND_TZ="CST6CDT" ;;
-    MST07MDT*|MST7MDT*) AND_TZ="MST7MDT" ;;
-    PST08PDT*|PST8PDT*) AND_TZ="PST8PDT" ;;
-    EST05|EST5)         AND_TZ="EST" ;;
-    MST07|MST7)         AND_TZ="MST" ;;
-    HST*)               AND_TZ="HST" ;;
-    CET*)               AND_TZ="CET" ;;
-    EET*)               AND_TZ="EET" ;;
-    WET*)               AND_TZ="WET" ;;
-    MET*)               AND_TZ="MET" ;;
-    UTC*|GMT*)          AND_TZ="UTC" ;;
-    *)
-        OFF=$(date +%z 2>/dev/null)
-        SIGN=$(echo "$OFF" | sed 's/^\([+-]\).*/\1/')
-        HRS=$(echo "$OFF" | sed 's/^[+-]0*\([0-9][0-9]*\)..$/\1/')
-        MINS=$(echo "$OFF" | sed 's/^[+-]..\([0-9][0-9]\)$/\1/')
-        if [ "$MINS" = "00" ] && [ -n "$HRS" ]; then
-            if [ "$HRS" = "0" ]; then
-                AND_TZ="UTC"
-            elif [ "$SIGN" = "-" ]; then
-                AND_TZ="Etc/GMT+$HRS"
-            elif [ "$SIGN" = "+" ]; then
-                AND_TZ="Etc/GMT-$HRS"
+if [ -r /var/bb10rt/timezone ]; then
+    AND_TZ=$(sed -n '1s/\r//g;1p' /var/bb10rt/timezone 2>/dev/null)
+fi
+if [ -z "$AND_TZ" ]; then
+    PB_TZ=""
+    if [ -r /pps/services/clock/status ]; then
+        PB_TZ=$(sed -n 's/^timezonechange:[^:]*://p' /pps/services/clock/status | sed -n '1p')
+    fi
+    case "$PB_TZ" in
+        EST05EDT*|EST5EDT*) AND_TZ="America/New_York" ;;
+        CST06CDT*|CST6CDT*) AND_TZ="America/Chicago" ;;
+        MST07MDT*|MST7MDT*) AND_TZ="America/Denver" ;;
+        PST08PDT*|PST8PDT*) AND_TZ="America/Los_Angeles" ;;
+        EST05|EST5)         AND_TZ="EST" ;;
+        MST07|MST7)         AND_TZ="MST" ;;
+        HST*)               AND_TZ="Pacific/Honolulu" ;;
+        CET*)               AND_TZ="Europe/Berlin" ;;
+        EET*)               AND_TZ="Europe/Athens" ;;
+        WET*)               AND_TZ="Europe/London" ;;
+        MET*)               AND_TZ="MET" ;;
+        UTC*|GMT*)          AND_TZ="UTC" ;;
+        *)
+            OFF=$(date +%z 2>/dev/null)
+            SIGN=$(echo "$OFF" | sed 's/^\([+-]\).*/\1/')
+            HRS=$(echo "$OFF" | sed 's/^[+-]0*\([0-9][0-9]*\)..$/\1/')
+            MINS=$(echo "$OFF" | sed 's/^[+-]..\([0-9][0-9]\)$/\1/')
+            if [ "$MINS" = "00" ] && [ -n "$HRS" ]; then
+                if [ "$HRS" = "0" ]; then
+                    AND_TZ="UTC"
+                elif [ "$SIGN" = "-" ]; then
+                    AND_TZ="Etc/GMT+$HRS"
+                elif [ "$SIGN" = "+" ]; then
+                    AND_TZ="Etc/GMT-$HRS"
+                fi
             fi
-        fi
-        ;;
-esac
+            ;;
+    esac
+fi
 # Wake display and open PBLauncher FIRST so no slow/hung broadcast receiver can ever
 # leave SurfaceFlinger asleep on a black screen. Never send keyevent 26 twice rapidly
 # (KEYCODE_POWER is a toggle and can put the screen back to sleep).
@@ -247,13 +327,29 @@ fi
 echo "95|OPENING HOME..." > /tmp/android43_stage
 chmod 666 /tmp/android43_stage
 /var/bb10rt/a43 am start -n com.local.pblauncher/.LauncherActivity >/dev/null 2>&1 || true
-sleep 2
+# Wait until PBLauncher has actually drawn its first frame before lifting the boot splash
+w=0
+while [ $w -lt 15 ]; do
+    if grep -q "Displayed com.local.pblauncher/.LauncherActivity" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null; then
+        break
+    fi
+    sleep 1
+    w=$((w + 1))
+done
 if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q "mScreenOn=false"; then
     /var/bb10rt/a43 input keyevent 26 >/dev/null 2>&1 || true
+    sleep 1
 fi
 echo "100|READY" > /tmp/android43_stage
 echo "1" > /tmp/android43_ready
 chmod 666 /tmp/android43_stage /tmp/android43_ready
+if [ -n "$SAVED_SPK_VOL" ] && [ -w /pps/services/audio/control ]; then
+    cat <<EOF >> /pps/services/audio/control
+msg::set_output_level
+id::restore_vol
+dat:json:{"name":"speaker","level":$SAVED_SPK_VOL}
+EOF
+fi
 
 # Run non-critical post-boot broadcasts/cleanup asynchronously with hard 15s caps so
 # a slow receiver (e.g. F-Droid BOOT_COMPLETED scan) can never block Android 4.3 startup.
@@ -277,6 +373,40 @@ chmod 666 /tmp/android43_stage /tmp/android43_ready
     # Route ACTION_VIEW_DOWNLOADS and ACTION_INSTALL_PACKAGE/UNINSTALL_PACKAGE to clean-room PBLauncher activities
     run_capped /var/bb10rt/a43 pm disable com.android.providers.downloads.ui
     run_capped /var/bb10rt/a43 pm disable com.android.packageinstaller
+    # Disable user-app BOOT_COMPLETED receivers so third-party apps never pre-boot into 1 GB RAM
+    # (persists in package-restrictions.xml; already-disabled components are skipped in <15 ms).
+    PR_XML=/var/bb10rt/data/system/users/0/package-restrictions.xml
+    USER_BOOT_COMPS=$(/var/bb10rt/a43 dumpsys package resolvers 2>/dev/null | awk '
+        /android\.intent\.action\.BOOT_COMPLETED:/ { in_boot=1; next }
+        in_boot && /^      [^ ]/ { in_boot=0 }
+        in_boot && NF >= 2 {
+            comp = $2
+            if (comp ~ /^android\// || comp ~ /^com\.android\./ || comp ~ /^com\.qnx\./ || comp ~ /^com\.rim\./ || comp ~ /^com\.local\.pblauncher\//) next
+            if (comp ~ /\//) print comp
+        }
+    ' | sort -u)
+    for comp in $USER_BOOT_COMPS; do
+        pkg=$(echo "$comp" | cut -d'/' -f1)
+        cls=$(echo "$comp" | cut -d'/' -f2)
+        case "$cls" in
+            .*) cls="${pkg}${cls}" ;;
+        esac
+        # Skip if already disabled under this exact <pkg> block in package-restrictions.xml
+        if [ -r "$PR_XML" ] && awk -v p="$pkg" -v c="$cls" '
+            index($0, "<pkg name=\"" p "\"") > 0 { in_pkg=1; in_dis=0; next }
+            in_pkg && index($0, "</pkg>") > 0 { in_pkg=0; in_dis=0 }
+            in_pkg && index($0, "<disabled-components>") > 0 { in_dis=1; next }
+            in_pkg && index($0, "</disabled-components>") > 0 { in_dis=0 }
+            in_dis && index($0, "name=\"" c "\"") > 0 { found=1; exit 0 }
+            END { exit(found ? 0 : 1) }
+        ' "$PR_XML"; then
+            continue
+        fi
+        run_capped /var/bb10rt/a43 pm disable "$comp"
+        if ! /var/bb10rt/a43 dumpsys window windows 2>/dev/null | grep -E "mCurrentFocus|mFocusedApp" | grep -q "$pkg"; then
+            run_capped /var/bb10rt/a43 am force-stop "$pkg"
+        fi
+    done
     # Trim boot-cached background Android apps to keep 1 GB PlayBook RAM free for the active app
     for bgpkg in com.android.gallery3d com.android.musicfx com.android.defcontainer com.android.keychain com.android.contacts com.android.providers.contacts com.android.providers.calendar com.android.deskclock com.svox.pico; do
         run_capped /var/bb10rt/a43 am force-stop "$bgpkg"

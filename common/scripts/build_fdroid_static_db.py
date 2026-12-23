@@ -263,9 +263,9 @@ def format_desc(text: str | None) -> str:
     return "".join("<p>" + html.escape(p).replace("\n", "<br>") + "</p>" for p in paras) or "No description available"
 
 
-def fetch_index(url: str, cache_dir: str | None, repo_id: int) -> dict:
+def fetch_index(url: str, cache_dir: str | None, repo_id: int, refresh: bool = False) -> dict:
     cache_path = os.path.join(cache_dir, f"index-v1-{repo_id}.jar") if cache_dir else None
-    if cache_path and os.path.isfile(cache_path) and os.path.getsize(cache_path) > 1000:
+    if not refresh and cache_path and os.path.isfile(cache_path) and os.path.getsize(cache_path) > 1000:
         with open(cache_path, "rb") as f:
             data = f.read()
     else:
@@ -273,13 +273,15 @@ def fetch_index(url: str, cache_dir: str | None, repo_id: int) -> dict:
         data = urllib.request.urlopen(req, timeout=45).read()
         if cache_path:
             os.makedirs(cache_dir, exist_ok=True)
-            with open(cache_path, "wb") as f:
+            tmp_cache = cache_path + ".tmp"
+            with open(tmp_cache, "wb") as f:
                 f.write(data)
+            os.replace(tmp_cache, cache_path)
     with zipfile.ZipFile(io.BytesIO(data)) as zf:
         return json.loads(zf.read("index-v1.json"))
 
 
-def build_db(out_path: str, max_apks: int, target_sdk: int, cache_dir: str | None) -> dict:
+def build_db(out_path: str, max_apks: int, target_sdk: int, cache_dir: str | None, refresh: bool = False) -> dict:
     tmp_path = out_path + ".tmp"
     if os.path.exists(tmp_path):
         os.remove(tmp_path)
@@ -299,7 +301,7 @@ def build_db(out_path: str, max_apks: int, target_sdk: int, cache_dir: str | Non
 
     for rspec in REPOS:
         try:
-            idx = fetch_index(rspec["url"], cache_dir, rspec["id"])
+            idx = fetch_index(rspec["url"], cache_dir, rspec["id"], refresh=refresh)
         except Exception as e:
             print(f"  [WARN] Failed to fetch {rspec['name']} ({rspec['url']}): {e}", file=sys.stderr)
             continue
@@ -560,9 +562,10 @@ def main() -> int:
     ap.add_argument("--max-apks", type=int, default=2, help="Max compatible APKs to keep per app per repo (default: 2)")
     ap.add_argument("--target-sdk", type=int, default=TARGET_SDK, help="Target Android API level (default: 18)")
     ap.add_argument("--cache-dir", help="Optional directory to cache downloaded index-v1.jar files")
+    ap.add_argument("--refresh", action="store_true", help="Ignore cached index-v1.jar files and fetch fresh copies")
     args = ap.parse_args()
 
-    stats = build_db(args.out, args.max_apks, args.target_sdk, args.cache_dir)
+    stats = build_db(args.out, args.max_apks, args.target_sdk, args.cache_dir, refresh=args.refresh)
     mb = stats["size_bytes"] / (1024 * 1024)
     print(
         f"Built static F-Droid DB ({args.out}): {mb:.2f} MB | "

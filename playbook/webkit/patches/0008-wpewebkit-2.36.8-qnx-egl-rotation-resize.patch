@@ -1,0 +1,106 @@
+# WPE WebKit 2.36.8 QNX EGL surface recreation on portrait <-> landscape rotation:
+#   On QNX Screen (BB10 Adreno), changing SCREEN_PROPERTY_BUFFER_SIZE on an
+#   active EGL window without destroying and recreating the EGLSurface makes
+#   eglSwapBuffers() return EGL_FALSE. Recreate the window EGLSurface (while
+#   keeping the EGLContext and all GL textures alive) in ThreadedCompositor
+#   only when viewport orientation/bounds exceed the current surface size.
+#   Fullscreen toggles within the same orientation never touch EGLSurface.
+--- a/Source/WebCore/platform/graphics/GLContext.h
++++ b/Source/WebCore/platform/graphics/GLContext.h
+@@ -105,6 +105,8 @@
+     virtual bool canRenderToDefaultFramebuffer() = 0;
+     virtual IntSize defaultFrameBufferSize() = 0;
+     virtual void swapInterval(int) = 0;
++    virtual void releaseSurfaceForResize() { }
++    virtual bool recreateSurfaceAfterResize(GLNativeWindowType) { return true; }
+ 
+     virtual bool isEGLContext() const = 0;
+ 
+--- a/Source/WebCore/platform/graphics/egl/GLContextEGL.h
++++ b/Source/WebCore/platform/graphics/egl/GLContextEGL.h
+@@ -87,6 +87,8 @@
+     bool canRenderToDefaultFramebuffer() override;
+     IntSize defaultFrameBufferSize() override;
+     void swapInterval(int) override;
++    void releaseSurfaceForResize() override;
++    bool recreateSurfaceAfterResize(GLNativeWindowType) override;
+     bool isEGLContext() const override { return true; }
+ 
+     GCGLContext platformContext() override;
+--- a/Source/WebCore/platform/graphics/egl/GLContextEGL.cpp
++++ b/Source/WebCore/platform/graphics/egl/GLContextEGL.cpp
+@@ -534,6 +534,43 @@
+     eglSwapInterval(m_display.eglDisplay(), interval);
+ }
+ 
++void GLContextEGL::releaseSurfaceForResize()
++{
++    if (m_type != WindowSurface || m_surface == EGL_NO_SURFACE)
++        return;
++
++    EGLDisplay display = m_display.eglDisplay();
++    if (display != EGL_NO_DISPLAY) {
++        if (eglGetCurrentContext() == m_context)
++            eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
++        eglDestroySurface(display, m_surface);
++    }
++    m_surface = EGL_NO_SURFACE;
++}
++
++bool GLContextEGL::recreateSurfaceAfterResize(GLNativeWindowType window)
++{
++    if (m_type != WindowSurface || !window)
++        return true;
++
++    EGLDisplay display = m_display.eglDisplay();
++    if (display == EGL_NO_DISPLAY)
++        return false;
++
++    EGLSurface surface = EGL_NO_SURFACE;
++#if USE(WPE_RENDERER)
++    if (m_display.type() == PlatformDisplay::Type::WPE)
++        surface = createWindowSurfaceWPE(display, m_config, window);
++#endif
++    if (surface == EGL_NO_SURFACE)
++        surface = eglCreateWindowSurface(display, m_config, static_cast<EGLNativeWindowType>(window), nullptr);
++    if (surface == EGL_NO_SURFACE)
++        return false;
++
++    m_surface = surface;
++    return eglMakeCurrent(display, m_surface, m_surface, m_context) == EGL_TRUE;
++}
++
+ GCGLContext GLContextEGL::platformContext()
+ {
+     return m_context;
+--- a/Source/WebKit/Shared/CoordinatedGraphics/threadedcompositor/ThreadedCompositor.cpp
++++ b/Source/WebKit/Shared/CoordinatedGraphics/threadedcompositor/ThreadedCompositor.cpp
+@@ -225,9 +225,28 @@
+     // everything inside the will-render and did-render scope is done for a constant-sized scene,
+     // and similarly all GL operations are done inside that specific scope.
+ 
++#if defined(__QNXNTO__)
++    bool needsSurfaceRecreate = false;
++    if (needsResize && m_nativeSurfaceHandle) {
++        auto curSize = m_context->defaultFrameBufferSize();
++        if (!curSize.isEmpty() && ((viewportSize.width() > curSize.width() || viewportSize.height() > curSize.height())
++            || (curSize.width() > curSize.height()) != (viewportSize.width() > viewportSize.height())))
++            needsSurfaceRecreate = true;
++    }
++    if (needsSurfaceRecreate)
++        m_context->releaseSurfaceForResize();
++#endif
++
+     if (needsResize)
+         m_client.resize(viewportSize);
+ 
++#if defined(__QNXNTO__)
++    if (needsSurfaceRecreate) {
++        if (!m_context->recreateSurfaceAfterResize(reinterpret_cast<GLNativeWindowType>(m_nativeSurfaceHandle)))
++            return;
++    }
++#endif
++
+     m_client.willRenderFrame();
+ 
+     if (needsResize)

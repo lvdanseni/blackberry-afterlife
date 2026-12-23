@@ -9,14 +9,24 @@ HOST="${1:-bb10}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 PB_ROOT="$REPO_ROOT/playbook"
-DIST="$PB_ROOT/webkit/pb-browser/dist"
+DIST="${AL_BROWSER_DIST:-$PB_ROOT/webkit/pb-browser/dist}"
 SYS="$PB_ROOT/webkit/sysroot"
 SDK_GCC_LIB="$PB_ROOT/sdk/psyden-gcc9/playbook-gcc9/qnx650/arm-blackberry-qnx8eabi/lib"
 OUT="$SCRIPT_DIR/build"
 
 if [ ! -f "$OUT/bin/al-browser" ] || [ ! -f "$OUT/al-browser-bb10.bar" ]; then
+    if [ ! -d "$DIST/lib" ]; then
+        echo "ERROR: AL Browser binaries not found ($OUT/bin/al-browser, $DIST/lib)." >&2
+        echo "Run common/scripts/fetch-prebuilt.sh to download pre-built binaries, or build WPE WebKit from source (see playbook/WPE-WEBKIT-BUILD-GUIDE.md)." >&2
+        exit 1
+    fi
     echo "Build outputs missing; running common/al-browser/build.sh..."
     "$SCRIPT_DIR/build.sh"
+fi
+if [ ! -f "$DIST/bin/WPEWebProcess" ]; then
+    echo "ERROR: WPE WebKit runtime missing at $DIST/bin/WPEWebProcess." >&2
+    echo "Run common/scripts/fetch-prebuilt.sh to download pre-built AL Browser binaries." >&2
+    exit 1
 fi
 
 SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2)
@@ -38,6 +48,24 @@ cp "$DIST/bin/WPENetworkProcess" "$STAGE/bin/WPENetworkProcess"
 cp "$OUT/lib/libWPEBackend-al.so" "$STAGE/lib/libWPEBackend-al.so"
 cp "$DIST/lib/gio/modules/libgioopenssl.so" "$STAGE/lib/gio/modules/"
 cp "$DIST/lib/gio/modules/giomodule.cache" "$STAGE/lib/gio/modules/"
+if [ -d "$DIST/lib/gstreamer-1.0" ]; then
+    mkdir -p "$STAGE/lib/gstreamer-1.0"
+    if [ "$PLATFORM" = "bb10" ]; then
+        for f in "$DIST/lib/gstreamer-1.0/"*.so; do
+            [ -f "$f" ] || continue
+            base="$(basename "$f")"
+            if [ -f "$DIST/lib-bb10/gstreamer-1.0/$base" ]; then
+                cp "$DIST/lib-bb10/gstreamer-1.0/$base" "$STAGE/lib/gstreamer-1.0/$base"
+            elif [ -f "$SYS/lib/gstreamer-1.0/$base" ]; then
+                cp -L "$SYS/lib/gstreamer-1.0/$base" "$STAGE/lib/gstreamer-1.0/$base"
+            else
+                cp -a "$f" "$STAGE/lib/gstreamer-1.0/$base"
+            fi
+        done
+    else
+        cp -a "$DIST/lib/gstreamer-1.0/"*.so "$STAGE/lib/gstreamer-1.0/"
+    fi
+fi
 
 if [ "$PLATFORM" = "bb10" ]; then
     # BB10 QNX 8.0 ldqnx.so.2 misparses stripped ELF sonames on a few libs
@@ -51,7 +79,9 @@ if [ "$PLATFORM" = "bb10" ]; then
                 cp -a "$f" "$STAGE/lib/$base"
                 ;;
             *)
-                if [ -f "$SYS/lib/$base" ] && [ ! -L "$SYS/lib/$base" ]; then
+                if [ -f "$DIST/lib-bb10/$base" ]; then
+                    cp "$DIST/lib-bb10/$base" "$STAGE/lib/$base"
+                elif [ -f "$SYS/lib/$base" ] && [ ! -L "$SYS/lib/$base" ]; then
                     cp "$SYS/lib/$base" "$STAGE/lib/$base"
                 elif [ -e "$SYS/lib/$base" ]; then
                     cp -L "$SYS/lib/$base" "$STAGE/lib/$base"
@@ -70,7 +100,9 @@ if [ "$PLATFORM" = "bb10" ]; then
     elif [ -f "$DIST/lib/libicudataso.71" ]; then
         cp -a "$DIST/lib/libicudataso.71" "$STAGE/lib/libicudataso.71"
     fi
-    if [ -f "$SDK_GCC_LIB/libgcc_s.so.1" ]; then
+    if [ -f "$DIST/lib-bb10/libgcc_s.so.1" ]; then
+        cp "$DIST/lib-bb10/libgcc_s.so.1" "$STAGE/lib/libgcc_s.so.1"
+    elif [ -f "$SDK_GCC_LIB/libgcc_s.so.1" ]; then
         cp -L "$SDK_GCC_LIB/libgcc_s.so.1" "$STAGE/lib/libgcc_s.so.1"
     else
         cp -L "$DIST/lib/libgcc_s.so.1" "$STAGE/lib/libgcc_s.so.1"
@@ -126,12 +158,19 @@ if [ -d /base/usr/share/zoneinfo ]; then
 else
     ln -sf /usr/lib/libGLESv2.so.1 /var/albrowser/lib/libGLESv2.so.2
 fi
-for f in /var/albrowser/bin/* /var/albrowser/lib/*.so* /var/albrowser/lib/gio/modules/*.so; do
+for f in /var/albrowser/bin/* /var/albrowser/lib/*.so* /var/albrowser/lib/gio/modules/*.so /var/albrowser/lib/gstreamer-1.0/*.so; do
     if [ -f "$f" ] && [ ! -L "$f" ]; then
         chmod 755 "$f"
         [ -x /proc/boot/pathtrust ] && /proc/boot/pathtrust !"$f" 2>/dev/null || true
     fi
 done
+# Ensure existing BB10 cold-boot init script trusts GStreamer plugins before first app launch
+if [ -f /var/addons/afterlife/init/start.sh ] && ! grep -q "gstreamer-1.0" /var/addons/afterlife/init/start.sh 2>/dev/null; then
+    sed "s|/var/albrowser/lib/gio/modules/\*\.so;|/var/albrowser/lib/gio/modules/*.so /var/albrowser/lib/gstreamer-1.0/*.so;|g" \
+        /var/addons/afterlife/init/start.sh > /var/addons/afterlife/init/start.sh.tmp \
+        && chmod 755 /var/addons/afterlife/init/start.sh.tmp \
+        && mv /var/addons/afterlife/init/start.sh.tmp /var/addons/afterlife/init/start.sh
+fi
 '
 
 echo "=== Installing $(basename "$BAR_FILE") on $HOST ==="
@@ -163,21 +202,52 @@ grep -E "^(result|actual_dname)::" "$JOB" 2>/dev/null || true
 rm -f "$JOB"
 EOF
 else
-    P=/pps/system/installer/upd/current/external_albrowser
-    rm -f "$P"
-    touch "$P" && chmod 666 "$P"
-    cat > "$P" << "EOF"
+    pb_upd_job() {
+        P=/pps/system/installer/upd/current/external_albrowser
+        rm -f "$P"
+        touch "$P" && chmod 666 "$P"
+        cat > "$P"
+        i=0
+        while [ "$i" -lt 20 ]; do
+            grep -q "^result::" "$P" 2>/dev/null && break
+            sleep 1; i=$((i+1))
+        done
+        cat "$P"
+        rm -f "$P"
+    }
+    RES=$(pb_upd_job << "EOF"
 action::install
 package_location::/var/tmp/al-browser.bar
 extras::source::developer
 EOF
-    i=0
-    while [ "$i" -lt 20 ]; do
-        grep -q "^result::" "$P" 2>/dev/null && break
-        sleep 1; i=$((i+1))
-    done
-    grep -E "^(result|actual_dname|error_message)::" "$P" 2>/dev/null || true
-    rm -f "$P"
+)
+    echo "$RES" | grep -E "^(result|actual_dname|error_message)::" || true
+    # On PlayBook, upgrading a BAR whose permissions changed can fail with
+    # 550 ApplicationModeMismatchError and leave navigator with disableAppIcon set.
+    # Cleanly uninstall and reinstall in that case.
+    if echo "$RES" | grep -q "ApplicationModeMismatchError"; then
+        echo "PlayBook 550 ApplicationModeMismatchError: uninstalling previous AL Browser BAR and reinstalling..."
+        pb_upd_job << "EOF" | grep -E "^(result|error_message)::" || true
+action::uninstall
+package_id::testEAlBrowserWpe2368ArmV7a
+package_name::com.afterlife.browser
+extras::source::developer
+EOF
+        RES2=$(pb_upd_job << "EOF"
+action::install
+package_location::/var/tmp/al-browser.bar
+extras::source::developer
+EOF
+)
+        echo "$RES2" | grep -E "^(result|actual_dname|error_message)::" || true
+        if ! echo "$RES2" | grep -q "^result::success"; then
+            echo "ERROR: PlayBook BAR reinstall failed" >&2
+            exit 1
+        fi
+    elif ! echo "$RES" | grep -q "^result::success"; then
+        echo "ERROR: PlayBook BAR install failed" >&2
+        exit 1
+    fi
 fi
 rm -f /var/tmp/al-browser.bar
 FOUND=0
@@ -193,5 +263,12 @@ if [ "$FOUND" -ne 1 ]; then
     exit 1
 fi
 '
+
+# On PlayBook, BAR install/reinstall drops AL Browser to the end of core.all.
+# Restore the saved Home screen layout so AL Browser stays icon #1 in the dock.
+if [ "$PLATFORM" = "playbook" ] && [ -x "$PB_ROOT/scripts/restore-layout.sh" ]; then
+    echo "=== Restoring PlayBook Home screen layout (AL Browser icon #1) ==="
+    "$PB_ROOT/scripts/restore-layout.sh" "$HOST"
+fi
 
 echo "=== AL Browser deployed cleanly to $HOST ($PLATFORM) ==="

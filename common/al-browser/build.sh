@@ -39,7 +39,9 @@ arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra -fPIC -shared \
     -Wl,-soname,libWPEBackend-al.so
 
 echo "=== 2. Building al-browser ==="
+BUILD_DATE="${AL_BROWSER_BUILD_DATE:-$(date +%Y-%m-%d)}"
 arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra -shared-libgcc \
+    -DAL_BROWSER_BUILD_DATE="\"$BUILD_DATE\"" \
     -I"$WPE/DerivedSources/ForwardingHeaders/wpe" \
     -I"$WPE/DerivedSources/WebKit" \
     -I"$WPE/DerivedSources/ForwardingHeaders/wpe-jsc" \
@@ -52,15 +54,38 @@ arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra -shared-libgcc \
     -I"$SYS/include/libsoup-3.0" \
     -I"$SCRIPT_DIR" \
     "$SCRIPT_DIR/al_browser.c" \
+    "$SCRIPT_DIR/al_profile.c" \
+    "$SCRIPT_DIR/al_content.c" \
+    "$SCRIPT_DIR/al_pages.c" \
     -o "$OUT/bin/al-browser" \
     -L"$WPE/lib" -L"$OUT/lib" -L"$DIST/lib" -L"$SYS/lib" \
     -Wl,-rpath-link,"$OUT/lib:$DIST/lib:$SYS/lib:$SDKLIB/lib:$SDKLIB/usr/lib" \
-    -lWPEWebKit-1.1 -lWPEBackend-al -lwpe-1.0 -lcairo -lgobject-2.0 -lglib-2.0 -lbps -lscreen -lsocket -lqnxcompat
+    -lWPEWebKit-1.1 -lWPEBackend-al -lwpe-1.0 -lcairo -lgio-2.0 -lgobject-2.0 -lglib-2.0 -lbps -lscreen -lsocket -lqnxcompat -lm
 
 echo "=== 3. Building al-launcher ==="
 arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra \
     "$SCRIPT_DIR/al_launcher.c" \
     -o "$OUT/bin/al-launcher"
+
+if [ -d "$SYS/include/gstreamer-1.0" ] && [ -f "$PB_ROOT/webkit/qnx-compat/qnx_media_compat.h" ]; then
+    echo "=== 3b. Building libgstqnxmedia.so (QNX audio/mic/camera + PlayBook Ducati IVA-HD) ==="
+    mkdir -p "$SYS/lib/gstreamer-1.0" "$DIST/lib/gstreamer-1.0"
+    arm-blackberry-qnx8eabi-gcc -O2 -march=armv7-a -mtune=cortex-a9 -mfpu=neon -mfloat-abi=softfp \
+        -Wall -Wextra -fPIC -shared -shared-libgcc \
+        -include "$PB_ROOT/webkit/qnx-compat/qnx_media_compat.h" \
+        -I"$SYS/include/gstreamer-1.0" \
+        -I"$SYS/include/glib-2.0" \
+        -I"$SYS/lib/glib-2.0/include" \
+        "$SCRIPT_DIR/gst_qnx_media.c" \
+        "$SCRIPT_DIR/gst_qnx_ducati.c" \
+        -o "$SYS/lib/gstreamer-1.0/libgstqnxmedia.so" \
+        -L"$SYS/lib" -lgstaudio-1.0 -lgstvideo-1.0 -lgstbase-1.0 -lgstreamer-1.0 \
+        -lgobject-2.0 -lglib-2.0 -lasound -lcamapi -lm \
+        -Wl,-rpath-link,"$SYS/lib:$SDKLIB/lib:$SDKLIB/usr/lib" \
+        -Wl,--allow-shlib-undefined
+    cp -f "$SYS/lib/gstreamer-1.0/libgstqnxmedia.so" "$DIST/lib/gstreamer-1.0/libgstqnxmedia.so"
+    arm-blackberry-qnx8eabi-strip --strip-unneeded "$DIST/lib/gstreamer-1.0/libgstqnxmedia.so"
+fi
 
 echo "=== 4. Generating icons ==="
 python3 "$SCRIPT_DIR/make_icon.py" "$OUT/icons"
@@ -102,15 +127,15 @@ def build_bar(bar_path, platform):
             "Package-Author-Id: testEAfterlifeAuthor0000001",
             "Package-Name: com.afterlife.browser",
             "Package-Id: testEAlBrowserWpe2368ArmV7a",
-            "Package-Version: 1.0.0.1",
-            "Package-Version-Id: testEAlBrowserWpeVer1000001",
+            "Package-Version: 1.0.0.2",
+            "Package-Version-Id: testEAlBrowserWpeVer1000002",
             "Package-Architecture: armle-v7",
             "",
             "Application-Name: AL Browser",
             "Application-Id: testEAlBrowserWpeApp0000001",
             "Application-Description: Afterlife modern WPE WebKit browser with TLS 1.3",
-            "Application-Version: 1.0.0.1",
-            "Application-Version-Id: testEAlBrowserWpeVer1000001",
+            "Application-Version: 1.0.0.2",
+            "Application-Version-Id: testEAlBrowserWpeVer1000002",
             "Application-Category: core.internet",
             "Application-Requires-System: BlackBerry 10/10.0.9.0",
             "Application-Development-Mode: true",
@@ -120,8 +145,8 @@ def build_bar(bar_path, platform):
             "Entry-Point-Icon: {86x86}native/icon_86.png:{110x110}native/icon_110.png:{144x144}native/icon_144.png",
             "Entry-Point-Type: Qnx/Elf",
             "Entry-Point: app/native/al-launcher",
-            "Entry-Point-Orientation: portrait",
-            "Entry-Point-User-Actions: access_internet,run_native",
+            "Entry-Point-Orientation: auto",
+            "Entry-Point-User-Actions: access_internet,read_geolocation,use_camera,record_audio,run_native",
             "Entry-Point-System-Actions: run_native",
             "",
         ]
@@ -139,14 +164,14 @@ def build_bar(bar_path, platform):
             "Package-Author-Id: testEAfterlifeAuthor0000001",
             "Package-Name: com.afterlife.browser",
             "Package-Id: testEAlBrowserWpe2368ArmV7a",
-            "Package-Version: 1.0.0.1",
-            "Package-Version-Id: testEAlBrowserWpeVer1000001",
+            "Package-Version: 1.0.0.2",
+            "Package-Version-Id: testEAlBrowserWpeVer1000002",
             "Package-Architecture: armle-v7",
             "",
             "Application-Name: AL Browser",
             "Application-Id: testEAlBrowserWpeApp0000001",
-            "Application-Version: 1.0.0.1",
-            "Application-Version-Id: testEAlBrowserWpeVer1000001",
+            "Application-Version: 1.0.0.2",
+            "Application-Version-Id: testEAlBrowserWpeVer1000002",
             "Application-Category: core.internet",
             "Application-Requires-System: Tablet OS/2.1.0.0",
             "Application-Development-Mode: true",
@@ -156,7 +181,7 @@ def build_bar(bar_path, platform):
             "Entry-Point-Type: Qnx/Elf",
             "Entry-Point: app/native/al-launcher",
             "Entry-Point-Orientation: landscape",
-            "Entry-Point-User-Actions: access_internet,run_native",
+            "Entry-Point-User-Actions: access_internet,read_geolocation,use_camera,record_audio,run_native",
             "Entry-Point-System-Actions: run_native",
             "",
         ]

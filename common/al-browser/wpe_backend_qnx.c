@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <glib.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -20,6 +21,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <EGL/egl.h>
@@ -39,6 +41,7 @@ struct al_ipc_msg {
     int32_t y;
     uint32_t width;
     uint32_t height;
+    int32_t rotation;
     char group_name[64];
 };
 
@@ -145,6 +148,7 @@ struct al_view_backend {
     int32_t y;
     uint32_t width;
     uint32_t height;
+    int32_t rotation;
     char group_name[64];
     char sock_path[104];
     char tok_path[128];
@@ -162,6 +166,7 @@ static void view_send_init(struct al_view_backend *v)
     msg.y = v->y;
     msg.width = v->width;
     msg.height = v->height;
+    msg.rotation = v->rotation;
     snprintf(msg.group_name, sizeof(msg.group_name), "%s", v->group_name);
     write_all_nonfatal(v->host_fd, &msg, sizeof(msg));
     v->sent_init = true;
@@ -347,6 +352,7 @@ void al_wpe_view_set_window_group(struct wpe_view_backend *backend,
         msg.y = y;
         msg.width = width;
         msg.height = height;
+        msg.rotation = v->rotation;
         snprintf(msg.group_name, sizeof(msg.group_name), "%s", v->group_name);
         write_all_nonfatal(v->host_fd, &msg, sizeof(msg));
         v->sent_init = true;
@@ -378,9 +384,47 @@ void al_wpe_view_set_geometry(struct wpe_view_backend *backend,
         msg.y = y;
         msg.width = width;
         msg.height = height;
+        msg.rotation = v->rotation;
         snprintf(msg.group_name, sizeof(msg.group_name), "%s", v->group_name);
         write_all_nonfatal(v->host_fd, &msg, sizeof(msg));
     }
+}
+
+void al_wpe_view_set_orientation(struct wpe_view_backend *backend,
+                                 int32_t rotation,
+                                 int32_t x, int32_t y,
+                                 uint32_t width, uint32_t height)
+{
+    if (!backend)
+        return;
+    struct wpe_view_backend_base *base = (struct wpe_view_backend_base *)backend;
+    struct al_view_backend *v = (struct al_view_backend *)base->interface_data;
+    if (!v)
+        return;
+
+    v->rotation = rotation;
+    v->x = x;
+    v->y = y;
+    v->width = width;
+    v->height = height;
+
+    /* Send AL_CMD_RESIZE before dispatching set_size so WPEWebProcess's
+     * egl_target_resize() can drain the new rotation/position/size atomically
+     * right between GLContextEGL surface release and recreate. */
+    if (v->host_fd >= 0 && v->sent_init) {
+        struct al_ipc_msg msg;
+        memset(&msg, 0, sizeof(msg));
+        msg.cmd = AL_CMD_RESIZE;
+        msg.x = x;
+        msg.y = y;
+        msg.width = width;
+        msg.height = height;
+        msg.rotation = rotation;
+        snprintf(msg.group_name, sizeof(msg.group_name), "%s", v->group_name);
+        write_all_nonfatal(v->host_fd, &msg, sizeof(msg));
+    }
+
+    wpe_view_backend_dispatch_set_size(backend, width, height);
 }
 
 /* ---------- Renderer Backend EGL (WPEWebProcess) ---------- */
@@ -390,14 +434,19 @@ struct al_egl_backend {
     int host_fd;
 };
 
+static EGLint (*g_egl_get_error)(void) = NULL;
+
 static void *egl_create(int host_fd)
 {
     /* Load system libEGL.so.1 and libGLESv2.so.1 into global symbol scope
      * before libepoxy dlopen()s libGLESv2.so.2. QNX libGLESv2.so.1 lacks
      * DT_NEEDED libEGL.so.1 (it references _egl_tls / _gles2_fntbl), and
      * preloading libEGL.so.1 via LD_PRELOAD crashes QNX 8.0 _egl_tls init. */
-    if (!dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL))
+    void *egl_lib = dlopen("libEGL.so.1", RTLD_NOW | RTLD_GLOBAL);
+    if (!egl_lib)
         fprintf(stderr, "[al-wpe] dlopen(libEGL.so.1) failed: %s\n", dlerror());
+    else
+        g_egl_get_error = (EGLint (*)(void))dlsym(egl_lib, "eglGetError");
     if (!dlopen("libGLESv2.so.1", RTLD_NOW | RTLD_GLOBAL))
         fprintf(stderr, "[al-wpe] dlopen(libGLESv2.so.1) failed: %s\n", dlerror());
 
@@ -449,6 +498,7 @@ static struct wpe_renderer_backend_egl_interface s_egl_interface = {
 struct al_egl_target {
     struct wpe_renderer_backend_egl_target *target;
     struct al_egl_backend *backend;
+    pthread_mutex_t lock;
     screen_window_t win;
     int fd;
     guint io_watch_id;
@@ -456,16 +506,111 @@ struct al_egl_target {
     int32_t y;
     uint32_t width;
     uint32_t height;
+    int32_t rotation;
+    int is_playbook;
+    uint32_t native_short;
+    uint32_t native_long;
+    uint32_t buf_w;
+    uint32_t buf_h;
 };
 
-static void apply_window_geometry(struct al_egl_target *t)
+static bool drain_ipc_locked(struct al_egl_target *t)
+{
+    if (t->fd < 0)
+        return false;
+    bool got = false;
+    struct al_ipc_msg msg;
+    while (read(t->fd, &msg, sizeof(msg)) == (ssize_t)sizeof(msg)) {
+        if (msg.cmd == AL_CMD_RESIZE) {
+            t->x = msg.x;
+            t->y = msg.y;
+            t->width = msg.width > 0 ? msg.width : 1;
+            t->height = msg.height > 0 ? msg.height : 1;
+            t->rotation = msg.rotation;
+            got = true;
+        }
+    }
+    return got;
+}
+
+static bool target_needs_buf_resize_locked(const struct al_egl_target *t)
+{
+    if (t->is_playbook || t->buf_w == 0 || t->buf_h == 0)
+        return false;
+    return (t->width > t->buf_w || t->height > t->buf_h) ||
+           ((t->buf_w > t->buf_h) != (t->width > t->height));
+}
+
+static void apply_window_geometry_locked(struct al_egl_target *t, bool recreate_buffers)
 {
     if (!t->win || !t->backend || !t->backend->screen_ctx)
         return;
-    int pos[2] = { t->x, t->y };
-    int size[2] = { (int)t->width, (int)t->height };
+
+    if (recreate_buffers && !t->is_playbook) {
+        /* Called from egl_target_resize() on the Compositor thread while
+         * GLContextEGL has released the EGLSurface (patch 0008). Recreate the
+         * QNX Screen buffers at the new full orientation size so BB10 Adreno
+         * keeps exact screen-sized EGL buffers with zero fillrate penalty.
+         * Note: t->win is a SCREEN_CHILD_WINDOW and inherits parent app->win's
+         * SCREEN_PROPERTY_ROTATION, so do NOT set ROTATION on t->win (doing so
+         * double-rotates the child window sideways!).
+         * Derive full_w/full_h and pos_y from native screen dimensions rather
+         * than t->y so an out-of-order AL_CMD_RESIZE can never miscompute the
+         * buffer size or y offset. */
+        bool landscape = (t->width > t->height);
+        uint32_t full_w = landscape ? t->native_long : t->native_short;
+        uint32_t full_h = landscape ? t->native_short : t->native_long;
+        if (full_w < t->width) full_w = t->width;
+        if (full_h < t->height) full_h = t->height;
+        int32_t pos_y = (full_h > t->height) ? (int32_t)(full_h - t->height) : 0;
+        int pos[2] = { t->x, pos_y };
+        int size[2] = { (int)t->width, (int)t->height };
+        int src_pos[2] = { 0, pos_y };
+        int bsize[2] = { (int)full_w, (int)full_h };
+
+        /* On BB10 Adreno (QNX 8.0), GLContextEGL::releaseSurfaceForResize()
+         * has just destroyed the old EGLSurface before calling resize(), and
+         * recreateSurfaceAfterResize() will create a fresh EGLSurface right
+         * after we return. Wait for WFD scanout idle, destroy the old window
+         * buffers (so no in-flight scanout buffer from the previous surface
+         * state can cause Adreno200-EGLSUB screenGetBackBuffer EGL_BAD_ALLOC),
+         * then recreate 3 clean buffers at the new orientation size and flush
+         * synchronously before eglCreateWindowSurface(). */
+        screen_flush_context(t->backend->screen_ctx, SCREEN_WAIT_IDLE);
+        screen_destroy_window_buffers(t->win);
+        screen_set_window_property_iv(t->win, SCREEN_PROPERTY_POSITION, pos);
+        screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SIZE, size);
+        screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_POSITION, src_pos);
+        screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_SIZE, size);
+        int brc = screen_set_window_property_iv(t->win, SCREEN_PROPERTY_BUFFER_SIZE, bsize);
+        if (brc != 0)
+            fprintf(stderr, "[al-wpe] SCREEN_PROPERTY_BUFFER_SIZE(%ux%u) failed: %s\n",
+                    full_w, full_h, strerror(errno));
+        if (screen_create_window_buffers(t->win, 3) != 0 &&
+            screen_create_window_buffers(t->win, 2) != 0)
+            fprintf(stderr, "[al-wpe] screen_create_window_buffers(%ux%u) failed: %s\n",
+                    full_w, full_h, strerror(errno));
+        t->buf_w = full_w;
+        t->buf_h = full_h;
+        t->y = pos_y;
+        screen_flush_context(t->backend->screen_ctx, SCREEN_WAIT_IDLE);
+        return;
+    }
+
+    /* Within the same orientation (e.g. fullscreen enter/exit), never resize
+     * BUFFER_SIZE: crop via SOURCE_POSITION/SOURCE_SIZE to match glViewport. */
+    uint32_t sw = t->width > t->buf_w ? t->buf_w : t->width;
+    uint32_t sh = t->height > t->buf_h ? t->buf_h : t->height;
+    int32_t pos_y = (t->buf_h > sh) ? (int32_t)(t->buf_h - sh) : 0;
+    int pos[2] = { t->x, pos_y };
+    int size[2] = { (int)sw, (int)sh };
+    int src_pos[2] = { 0, pos_y };
+    int src_size[2] = { (int)sw, (int)sh };
+    t->y = pos_y;
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_POSITION, pos);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SIZE, size);
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_POSITION, src_pos);
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_SIZE, src_size);
     screen_flush_context(t->backend->screen_ctx, 0);
 }
 
@@ -476,15 +621,13 @@ static gboolean target_io_cb(GIOChannel *src, GIOCondition cond, gpointer user_d
     if (cond & (G_IO_HUP | G_IO_ERR | G_IO_NVAL))
         return G_SOURCE_REMOVE;
 
-    struct al_ipc_msg msg;
-    ssize_t n = read(t->fd, &msg, sizeof(msg));
-    if (n == (ssize_t)sizeof(msg) && msg.cmd == AL_CMD_RESIZE) {
-        t->x = msg.x;
-        t->y = msg.y;
-        t->width = msg.width > 0 ? msg.width : 1;
-        t->height = msg.height > 0 ? msg.height : 1;
-        apply_window_geometry(t);
-    }
+    /* Drain IPC only; never call libscreen from the main thread because
+     * t->backend->screen_ctx and t->win are owned by the Compositor thread
+     * (egl_target_resize + Adreno EGL). Every geometry/fullscreen/rotation
+     * change triggers wpe_view_backend_dispatch_set_size -> egl_target_resize. */
+    pthread_mutex_lock(&t->lock);
+    drain_ipc_locked(t);
+    pthread_mutex_unlock(&t->lock);
     return G_SOURCE_CONTINUE;
 }
 
@@ -493,6 +636,7 @@ static void *egl_target_create(struct wpe_renderer_backend_egl_target *target, i
     struct al_egl_target *t = (struct al_egl_target *)calloc(1, sizeof(*t));
     if (!t)
         return NULL;
+    pthread_mutex_init(&t->lock, NULL);
     t->target = target;
     t->fd = host_fd;
     t->x = 0;
@@ -527,6 +671,7 @@ static void egl_target_destroy(void *data)
     }
     if (t->fd >= 0)
         close(t->fd);
+    pthread_mutex_destroy(&t->lock);
     free(t);
 }
 
@@ -581,6 +726,7 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
             t->y = msg.y;
             if (msg.width > 0) t->width = msg.width;
             if (msg.height > 0) t->height = msg.height;
+            t->rotation = msg.rotation;
             if (msg.group_name[0])
                 snprintf(group_name, sizeof(group_name), "%s", msg.group_name);
         }
@@ -608,13 +754,29 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
                     group_name, strerror(errno));
     }
 
-    int usage = SCREEN_USAGE_OPENGL_ES2;
-    int format = SCREEN_FORMAT_RGBA8888;
+    /* Allocate EGL buffers at exact full screen size (width x (height + y)) so
+     * entering/exiting fullscreen never resizes BUFFER_SIZE, without wasting
+     * fillrate on an oversized square buffer. */
+    t->is_playbook = (access("/usr/lib/graphics/omap4430", F_OK) == 0);
+    t->buf_w = t->width;
+    t->buf_h = t->height + (t->y > 0 ? (uint32_t)t->y : 0u);
+    t->native_short = t->buf_w < t->buf_h ? t->buf_w : t->buf_h;
+    t->native_long = t->buf_w > t->buf_h ? t->buf_w : t->buf_h;
+
+    int usage = SCREEN_USAGE_OPENGL_ES2 | (t->is_playbook ? 0 : SCREEN_USAGE_ROTATION);
+    /* PlayBook's OMAP4430 io-winmgr alpha-blends RGBA8888 windows on the GPU
+     * (~62 ms/frame); RGBX8888 marks the opaque WebKit viewport for direct
+     * scanout (~16 ms/frame) while triple buffering avoids double-buffer
+     * stalls between SGX540 and io-winmgr. Keep RGBA8888 on BB10 where we
+     * have not verified RGBX8888 against Adreno's EGL config matching. */
+    int format = t->is_playbook ? SCREEN_FORMAT_RGBX8888 : SCREEN_FORMAT_RGBA8888;
     int interval = 1;
     int zorder = 5;
     int sens = SCREEN_SENSITIVITY_NEVER;
     int pos[2] = { t->x, t->y };
     int size[2] = { (int)t->width, (int)t->height };
+    int src_pos[2] = { 0, (int)(t->buf_h > t->height ? (t->buf_h - t->height) : 0) };
+    int bsize[2] = { (int)t->buf_w, (int)t->buf_h };
 
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_USAGE, &usage);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_FORMAT, &format);
@@ -623,9 +785,12 @@ static void egl_target_initialize(void *data, void *backend_data, uint32_t width
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SENSITIVITY, &sens);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_POSITION, pos);
     screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SIZE, size);
-    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_BUFFER_SIZE, size);
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_POSITION, src_pos);
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_SOURCE_SIZE, size);
+    screen_set_window_property_iv(t->win, SCREEN_PROPERTY_BUFFER_SIZE, bsize);
 
-    if (screen_create_window_buffers(t->win, 2) != 0)
+    if (screen_create_window_buffers(t->win, 3) != 0 &&
+        screen_create_window_buffers(t->win, 2) != 0)
         fprintf(stderr, "[al-wpe] screen_create_window_buffers failed: %s\n", strerror(errno));
     screen_flush_context(b->screen_ctx, 0);
 }
@@ -641,21 +806,74 @@ static void egl_target_resize(void *data, uint32_t width, uint32_t height)
     struct al_egl_target *t = (struct al_egl_target *)data;
     uint32_t nw = width > 0 ? width : 1;
     uint32_t nh = height > 0 ? height : 1;
-    if (nw == t->width && nh == t->height)
-        return;
+    pthread_mutex_lock(&t->lock);
+    drain_ipc_locked(t);
     t->width = nw;
     t->height = nh;
-    apply_window_geometry(t);
+    bool need_buf = target_needs_buf_resize_locked(t);
+    apply_window_geometry_locked(t, need_buf);
+    pthread_mutex_unlock(&t->lock);
 }
+
+static struct timespec g_will_ts = {0, 0};
+static struct timespec g_done_ts = {0, 0};
+static double g_render_sum = 0.0;
+static double g_gap_sum = 0.0;
 
 static void egl_target_frame_will_render(void *data)
 {
     (void)data;
+    clock_gettime(CLOCK_MONOTONIC, &g_will_ts);
+    if (g_done_ts.tv_sec != 0) {
+        g_gap_sum += (g_will_ts.tv_sec - g_done_ts.tv_sec) * 1000.0 +
+                     (g_will_ts.tv_nsec - g_done_ts.tv_nsec) / 1e6;
+    }
 }
 
 static void egl_target_frame_rendered(void *data)
 {
     struct al_egl_target *t = (struct al_egl_target *)data;
+    static int fps_init = 0;
+    static int fps_log = 0;
+    static int fps_cnt = 0;
+    static int egl_err_cnt = 0;
+    static struct timespec fps_t0 = {0, 0};
+    if (g_egl_get_error) {
+        EGLint err = g_egl_get_error();
+        if (err != EGL_SUCCESS && egl_err_cnt < 10) {
+            egl_err_cnt++;
+            fprintf(stderr, "[al-wpe] eglSwapBuffers error=0x%x (count=%d)\n",
+                    (unsigned)err, egl_err_cnt);
+            fflush(stderr);
+        }
+    }
+    if (!fps_init) {
+        const char *env = getenv("AL_WPE_FPS_LOG");
+        fps_log = (env && env[0] == '1');
+        fps_init = 1;
+        if (fps_log)
+            clock_gettime(CLOCK_MONOTONIC, &fps_t0);
+    }
+    if (fps_log) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (g_will_ts.tv_sec != 0) {
+            g_render_sum += (now.tv_sec - g_will_ts.tv_sec) * 1000.0 +
+                            (now.tv_nsec - g_will_ts.tv_nsec) / 1e6;
+        }
+        g_done_ts = now;
+        fps_cnt++;
+        double dt = (now.tv_sec - fps_t0.tv_sec) + (now.tv_nsec - fps_t0.tv_nsec) / 1e9;
+        if (dt >= 2.0) {
+            fprintf(stderr, "[al-wpe] swap_fps=%.1f (%d frames in %.2fs, avg_render=%.1fms, avg_gap=%.1fms)\n",
+                    fps_cnt / dt, fps_cnt, dt, g_render_sum / fps_cnt, g_gap_sum / fps_cnt);
+            fflush(stderr);
+            fps_cnt = 0;
+            g_render_sum = 0.0;
+            g_gap_sum = 0.0;
+            fps_t0 = now;
+        }
+    }
     if (t->fd >= 0) {
         uint8_t b = AL_CMD_FRAME;
         write_all_nonfatal(t->fd, &b, 1);
@@ -711,17 +929,33 @@ static void egl_offscreen_initialize(void *data, void *backend_data)
     if (!b || !b->screen_ctx)
         return;
 
-    if (screen_create_window(&o->win, b->screen_ctx) != 0) {
+    /* Create as an invisible SCREEN_CHILD_WINDOW joined to AL_WPE_GROUP so
+     * PlayBook sys.navigator never mistakes the offscreen EGL dummy for a
+     * second top-level app window (which desyncs navigator on exit/crash). */
+    const char *env_group = getenv("AL_WPE_GROUP");
+    if (!env_group || !env_group[0])
+        env_group = getenv("PB_WPE_GROUP");
+    int rc = (env_group && env_group[0])
+        ? screen_create_window_type(&o->win, b->screen_ctx, SCREEN_CHILD_WINDOW)
+        : screen_create_window(&o->win, b->screen_ctx);
+    if (rc != 0) {
         o->win = NULL;
         return;
     }
+    if (env_group && env_group[0])
+        screen_join_window_group(o->win, env_group);
+
     int usage = SCREEN_USAGE_OPENGL_ES2;
     int format = SCREEN_FORMAT_RGBA8888;
     int visible = 0;
+    int sens = SCREEN_SENSITIVITY_NEVER;
+    int zorder = -10;
     int size[2] = { 1, 1 };
     screen_set_window_property_iv(o->win, SCREEN_PROPERTY_USAGE, &usage);
     screen_set_window_property_iv(o->win, SCREEN_PROPERTY_FORMAT, &format);
     screen_set_window_property_iv(o->win, SCREEN_PROPERTY_VISIBLE, &visible);
+    screen_set_window_property_iv(o->win, SCREEN_PROPERTY_SENSITIVITY, &sens);
+    screen_set_window_property_iv(o->win, SCREEN_PROPERTY_ZORDER, &zorder);
     screen_set_window_property_iv(o->win, SCREEN_PROPERTY_SIZE, size);
     screen_set_window_property_iv(o->win, SCREEN_PROPERTY_BUFFER_SIZE, size);
     screen_create_window_buffers(o->win, 1);

@@ -11,24 +11,27 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 /*
- * PlayBook QNX Screen host window + top-bezel App Switcher for BB10 Android 4.3.
+ * PlayBook QNX Screen host window + top-bezel Controls overlay for BB10 Android 4.3.
  *
  * - Hosts BB10's SurfaceFlinger child window (android.framebuffer) fullscreen
  *   at 1024x600 inside window group "android43-host-group".
- * - Swiping down from the top bezel (NAVIGATOR_SWIPE_DOWN) toggles an on-device
- *   touch App Switcher & control bar (no SSH needed to switch apps, send Back/
- *   Home/Wake, or adjust PlayBook speaker volume).
- * - Selected app/key actions are written to /tmp/android43_cmd and executed by
- *   the android43_ctl loop launched by start-android43.sh.
+ * - Swiping down from the top bezel (NAVIGATOR_SWIPE_DOWN) toggles a clean,
+ *   icon-driven Controls overlay (Home, Close App, Back, Keyboard, Portrait/
+ *   Landscape toggle, Volume -/+) without needing SSH.
+ * - Actions are written to /tmp/android43_cmd and executed by the root
+ *   android43_ctl daemon.
  */
-static const char *GROUP_NAME = "android43-host-group";
-static const char *GROUP_FILE = "/tmp/android43_group";
-static const char *CMD_FILE   = "/tmp/android43_cmd";
-static const char *STAGE_FILE = "/tmp/android43_stage";
-static const char *READY_FILE = "/tmp/android43_ready";
+static const char *GROUP_NAME  = "android43-host-group";
+static const char *GROUP_FILE  = "/tmp/android43_group";
+static const char *CMD_FILE    = "/tmp/android43_cmd";
+static const char *STAGE_FILE  = "/tmp/android43_stage";
+static const char *READY_FILE  = "/tmp/android43_ready";
+static const char *VOL_FILE    = "/tmp/android43_vol";
+static const char *ORIENT_FILE = "/tmp/android43_orient";
 static const char *LAUNCHER_COMPONENT = "com.local.pblauncher/.LauncherActivity";
 
 #define WIN_W 1024
@@ -83,6 +86,7 @@ static void fill_rect(uint8_t *ptr, int stride, int x0, int y0, int w, int h,
     if (y0 < 0) { h += y0; y0 = 0; }
     if (x0 + w > WIN_W) w = WIN_W - x0;
     if (y0 + h > WIN_H) h = WIN_H - y0;
+    if (w <= 0 || h <= 0) return;
     for (int y = y0; y < y0 + h; y++) {
         uint8_t *row = ptr + y * stride + x0 * 4;
         for (int x = 0; x < w; x++) {
@@ -128,28 +132,44 @@ static void draw_text_centered(uint8_t *ptr, int stride, int bx, int by, int bw,
     draw_text(ptr, stride, bx + (bw - tw) / 2, by + (bh - th) / 2, scale, text, r, g, b);
 }
 
-static double read_speaker_volume(void) {
-    FILE *f = fopen("/pps/services/audio/status", "r");
-    if (!f) return 50.0;
-    char line[256];
-    double vol = 50.0;
-    while (fgets(line, sizeof(line), f)) {
-        if (strncmp(line, "output.speaker.volume:n:", 24) == 0) {
-            vol = atof(line + 24);
-            break;
+static int read_speaker_volume_pct(void) {
+    /* Prefer live volume cached by root android43_ctl */
+    FILE *f = fopen(VOL_FILE, "r");
+    if (f) {
+        int v = -1;
+        if (fscanf(f, "%d", &v) == 1 && v >= 0 && v <= 100) {
+            fclose(f);
+            return v;
+        }
+        fclose(f);
+    }
+    /* Fallback: single-read PPS status (avoids EMSGSIZE from small fgets buffers) */
+    int fd = open("/pps/services/audio/status", O_RDONLY);
+    if (fd >= 0) {
+        char buf[4096];
+        ssize_t n = read(fd, buf, sizeof(buf) - 1);
+        close(fd);
+        if (n > 0) {
+            buf[n] = '\0';
+            char *p = strstr(buf, "output.speaker.volume:n:");
+            if (p) {
+                int v = (int)(atof(p + 24) + 0.5);
+                if (v < 0) v = 0;
+                if (v > 100) v = 100;
+                return v;
+            }
         }
     }
-    fclose(f);
-    return vol;
+    return 50;
 }
 
-static void set_speaker_volume(double vol) {
-    if (vol < 0.0) vol = 0.0;
-    if (vol > 100.0) vol = 100.0;
-    FILE *f = fopen("/pps/services/audio/control", "w");
-    if (!f) return;
-    fprintf(f, "msg::set_output_level\nid::1\ndat:json:{\"name\":\"speaker\",\"level\":%.2f}\n", vol);
+static int read_portrait_mode(void) {
+    FILE *f = fopen(ORIENT_FILE, "r");
+    if (!f) return 0;
+    int v = 0;
+    if (fscanf(f, "%d", &v) != 1) v = 0;
     fclose(f);
+    return (v != 0) ? 1 : 0;
 }
 
 static void fill_circle(uint8_t *ptr, int stride, int cx, int cy, int r,
@@ -163,6 +183,28 @@ static void fill_circle(uint8_t *ptr, int stride, int cx, int cy, int r,
             if (x < 0 || x >= WIN_W) continue;
             int dx = x - cx;
             if (dx * dx + dy * dy <= r * r) {
+                uint8_t *p = ptr + y * stride + x * 4;
+                p[0] = cb;
+                p[1] = cg;
+                p[2] = cr;
+                p[3] = 0xff;
+            }
+        }
+    }
+}
+
+static void draw_ring(uint8_t *ptr, int stride, int cx, int cy, int r_out, int r_in,
+                      uint8_t cr, uint8_t cg, uint8_t cb) {
+    int r2o = r_out * r_out;
+    int r2i = r_in * r_in;
+    for (int y = cy - r_out; y <= cy + r_out; y++) {
+        if (y < 0 || y >= WIN_H) continue;
+        int dy = y - cy;
+        for (int x = cx - r_out; x <= cx + r_out; x++) {
+            if (x < 0 || x >= WIN_W) continue;
+            int dx = x - cx;
+            int d2 = dx * dx + dy * dy;
+            if (d2 <= r2o && d2 >= r2i) {
                 uint8_t *p = ptr + y * stride + x * 4;
                 p[0] = cb;
                 p[1] = cg;
@@ -196,6 +238,99 @@ static void draw_thick_line(uint8_t *ptr, int stride, int x0, int y0, int x1, in
         int y = y0 + (dy * i) / steps;
         fill_circle(ptr, stride, x, y, r, 0, cr, cg, cb);
     }
+}
+
+/* Vector icons for the top-bezel Controls overlay */
+static void draw_icon_home(uint8_t *ptr, int stride, int cx, int cy,
+                           uint8_t r, uint8_t g, uint8_t b,
+                           uint8_t bg_r, uint8_t bg_g, uint8_t bg_b) {
+    /* Roof */
+    draw_thick_line(ptr, stride, cx, cy - 22, cx - 24, cy - 1, 3, r, g, b);
+    draw_thick_line(ptr, stride, cx, cy - 22, cx + 24, cy - 1, 3, r, g, b);
+    /* House body + doorway cutout */
+    fill_rect(ptr, stride, cx - 17, cy - 2, 34, 24, r, g, b);
+    fill_rect(ptr, stride, cx - 5, cy + 7, 10, 15, bg_r, bg_g, bg_b);
+}
+
+static void draw_icon_close_app(uint8_t *ptr, int stride, int cx, int cy,
+                                uint8_t r, uint8_t g, uint8_t b) {
+    draw_ring(ptr, stride, cx, cy, 22, 18, r, g, b);
+    draw_thick_line(ptr, stride, cx - 9, cy - 9, cx + 9, cy + 9, 2, r, g, b);
+    draw_thick_line(ptr, stride, cx + 9, cy - 9, cx - 9, cy + 9, 2, r, g, b);
+}
+
+static void draw_icon_back(uint8_t *ptr, int stride, int cx, int cy,
+                           uint8_t r, uint8_t g, uint8_t b) {
+    draw_thick_line(ptr, stride, cx - 16, cy, cx + 16, cy, 2, r, g, b);
+    draw_thick_line(ptr, stride, cx - 16, cy, cx - 4, cy - 12, 2, r, g, b);
+    draw_thick_line(ptr, stride, cx - 16, cy, cx - 4, cy + 12, 2, r, g, b);
+}
+
+static void draw_icon_keyboard(uint8_t *ptr, int stride, int cx, int cy,
+                               uint8_t r, uint8_t g, uint8_t b) {
+    draw_border(ptr, stride, cx - 24, cy - 15, 48, 30, 3, r, g, b);
+    /* Top and middle key rows */
+    for (int i = 0; i < 5; i++) {
+        fill_rect(ptr, stride, cx - 18 + i * 8, cy - 9, 5, 5, r, g, b);
+        fill_rect(ptr, stride, cx - 18 + i * 8, cy - 1, 5, 5, r, g, b);
+    }
+    /* Spacebar */
+    fill_rect(ptr, stride, cx - 12, cy + 7, 24, 4, r, g, b);
+}
+
+static void draw_icon_rotate(uint8_t *ptr, int stride, int cx, int cy, int portrait,
+                             uint8_t r, uint8_t g, uint8_t b) {
+    /* Draw target device outline (tall phone for portrait, wide tablet for landscape) */
+    if (portrait) {
+        draw_border(ptr, stride, cx - 11, cy - 19, 22, 38, 3, r, g, b);
+        fill_rect(ptr, stride, cx - 3, cy + 13, 6, 3, r, g, b);
+    } else {
+        draw_border(ptr, stride, cx - 19, cy - 12, 38, 24, 3, r, g, b);
+        fill_rect(ptr, stride, cx + 12, cy - 3, 3, 6, r, g, b);
+    }
+    /* Small curved indicator ticks at top-right */
+    draw_thick_line(ptr, stride, cx + 16, cy - 18, cx + 22, cy - 12, 1, r, g, b);
+    draw_thick_line(ptr, stride, cx + 22, cy - 12, cx + 16, cy - 12, 1, r, g, b);
+}
+
+static void draw_icon_volume(uint8_t *ptr, int stride, int cx, int cy, int is_plus,
+                             uint8_t r, uint8_t g, uint8_t b) {
+    /* Speaker body + cone on the left */
+    int sx = cx - 12;
+    fill_rect(ptr, stride, sx - 10, cy - 6, 8, 12, r, g, b);
+    for (int i = 0; i <= 10; i++) {
+        int hh = 6 + i;
+        fill_rect(ptr, stride, sx - 2 + i, cy - hh, 1, hh * 2, r, g, b);
+    }
+    /* Minus or Plus sign on the right */
+    int px = cx + 13;
+    fill_rect(ptr, stride, px - 7, cy - 2, 14, 4, r, g, b);
+    if (is_plus) {
+        fill_rect(ptr, stride, px - 2, cy - 7, 4, 14, r, g, b);
+    }
+}
+
+static void draw_icon_power(uint8_t *ptr, int stride, int cx, int cy,
+                            uint8_t r, uint8_t g, uint8_t b,
+                            uint8_t bg_r, uint8_t bg_g, uint8_t bg_b) {
+    draw_ring(ptr, stride, cx, cy + 1, 11, 8, r, g, b);
+    /* Notch at top of ring + vertical stem */
+    fill_rect(ptr, stride, cx - 4, cy - 11, 8, 7, bg_r, bg_g, bg_b);
+    fill_rect(ptr, stride, cx - 2, cy - 12, 4, 11, r, g, b);
+}
+
+static void draw_icon_stopwatch(uint8_t *ptr, int stride, int cx, int cy,
+                                uint8_t r, uint8_t g, uint8_t b) {
+    /* Stopwatch case ring */
+    draw_ring(ptr, stride, cx, cy + 1, 9, 7, r, g, b);
+    /* Top crown button + stem */
+    fill_rect(ptr, stride, cx - 3, cy - 11, 6, 2, r, g, b);
+    fill_rect(ptr, stride, cx - 1, cy - 9, 2, 2, r, g, b);
+    /* Top-right stopwatch side pusher */
+    fill_rect(ptr, stride, cx + 6, cy - 8, 3, 3, r, g, b);
+    /* Clock hands inside face */
+    fill_rect(ptr, stride, cx - 1, cy - 4, 2, 6, r, g, b);
+    fill_rect(ptr, stride, cx, cy, 4, 2, r, g, b);
 }
 
 static void draw_android_logo(uint8_t *ptr, int stride, int cx, int dome_y) {
@@ -242,8 +377,16 @@ static void send_cmd(const char *cmd) {
     write_file_atomic_single(CMD_FILE, buf);
 }
 
-static void read_boot_stage(int *out_pct, char *out_msg, size_t msg_sz) {
-    *out_pct = 10;
+static long mono_seconds(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+        return (long)ts.tv_sec;
+    }
+    return (long)time(NULL);
+}
+
+static void read_boot_stage(int *out_pct, char *out_msg, size_t msg_sz, int ready_exists) {
+    *out_pct = 5;
     snprintf(out_msg, msg_sz, "STARTING...");
     FILE *f = fopen(STAGE_FILE, "r");
     if (!f) return;
@@ -257,6 +400,11 @@ static void read_boot_stage(int *out_pct, char *out_msg, size_t msg_sz) {
             int p = atoi(line);
             if (p < 0) p = 0;
             if (p > 100) p = 100;
+            /* Ignore stale 100|READY text left over from a prior run if READY_FILE is absent */
+            if (!ready_exists && (p >= 100 || strcmp(bar + 1, "READY") == 0)) {
+                fclose(f);
+                return;
+            }
             *out_pct = p;
             snprintf(out_msg, msg_sz, "%s", bar + 1);
         }
@@ -266,7 +414,7 @@ static void read_boot_stage(int *out_pct, char *out_msg, size_t msg_sz) {
 
 static void render_host_frame(screen_context_t ctx, screen_window_t win,
                               int menu_open, int booting, int pct, int anim_tick,
-                              const char *stage_msg) {
+                              int elapsed_sec, const char *stage_msg) {
     screen_buffer_t buf = NULL;
     screen_get_window_property_pv(win, SCREEN_PROPERTY_RENDER_BUFFERS, (void **)&buf);
     if (!buf) return;
@@ -307,52 +455,98 @@ static void render_host_frame(screen_context_t ctx, screen_window_t win,
             char pbuf[16];
             snprintf(pbuf, sizeof(pbuf), "%d%%", pct);
             draw_text_centered(ptr, stride, 0, 414, WIN_W, 24, 2, pbuf, 0x8A, 0xA4, 0xC4);
+            if (elapsed_sec >= 0) {
+                char tbuf[16];
+                int mins = elapsed_sec / 60;
+                int secs = elapsed_sec % 60;
+                snprintf(tbuf, sizeof(tbuf), "%02d:%02d", mins, secs);
+                int tlen = (int)strlen(tbuf);
+                int tw = (tlen * 6 - 1) * 2;
+                int total_w = 19 + 10 + tw;
+                int x0 = (WIN_W - total_w) / 2;
+                draw_icon_stopwatch(ptr, stride, x0 + 9, 457, 0x6B, 0x86, 0xA8);
+                draw_text(ptr, stride, x0 + 29, 450, 2, tbuf, 0x6B, 0x86, 0xA8);
+            }
         } else {
             draw_text_centered(ptr, stride, 0, 328, WIN_W, 30, 2, "LOADING APPS...", 0xF0, 0x8A, 0x24);
             draw_text_centered(ptr, stride, 0, 374, WIN_W, 30, 2, "SWIPE DOWN FROM TOP BEZEL FOR CONTROLS", 0x8A, 0xA4, 0xC4);
         }
     } else {
+        int vol = read_speaker_volume_pct();
+        int portrait = read_portrait_mode();
+
         /* Top header bar */
         fill_rect(ptr, stride, 0, 0, WIN_W, 74, 0x14, 0x28, 0x44);
         fill_rect(ptr, stride, 0, 72, WIN_W, 2, 0xF0, 0x8A, 0x24);
-        draw_text(ptr, stride, 28, 26, 3, "ANDROID 4.3 CONTROLS", 0xFF, 0xFF, 0xFF);
+        draw_text(ptr, stride, 28, 26, 3, "ANDROID 4.3", 0xFF, 0xFF, 0xFF);
+
+        /* Status indicators in header: Orientation + Volume */
+        const char *mode_txt = portrait ? "PORTRAIT" : "LANDSCAPE";
+        draw_text(ptr, stride, 370, 28, 2, mode_txt, 0x8A, 0xC4, 0xF8);
 
         char vbuf[32];
-        snprintf(vbuf, sizeof(vbuf), "VOL: %d%%", (int)(read_speaker_volume() + 0.5));
-        draw_text(ptr, stride, 610, 28, 3, vbuf, 0xF0, 0x8A, 0x24);
+        snprintf(vbuf, sizeof(vbuf), "VOL: %d%%", vol);
+        draw_text(ptr, stride, 620, 28, 3, vbuf, 0xF0, 0x8A, 0x24);
 
         /* Close button (top-right: x=856..996, y=14..60) */
         fill_rect(ptr, stride, 856, 14, 140, 46, 0xF0, 0x8A, 0x24);
         draw_text_centered(ptr, stride, 856, 14, 140, 46, 2, "CLOSE", 0x0E, 0x16, 0x24);
 
-        /* Primary top row: ALL APPS / HOME (left, blue) + FORCE CLOSE (right, orange) */
-        fill_rect(ptr, stride, 62, 140, 520, 140, 0x1B, 0x4F, 0x8A);
-        draw_border(ptr, stride, 62, 140, 520, 140, 3, 0x5B, 0x9B, 0xD5);
-        draw_text_centered(ptr, stride, 62, 168, 520, 44, 3, "ALL APPS / HOME", 0xFF, 0xFF, 0xFF);
-        draw_text_centered(ptr, stride, 62, 224, 520, 30, 2, "DYNAMIC LAUNCHER", 0xA8, 0xD0, 0xF5);
+        /* Primary top row: HOME (left, blue) + CLOSE APP (right, orange) */
+        fill_rect(ptr, stride, 52, 114, 448, 154, 0x1B, 0x4F, 0x8A);
+        draw_border(ptr, stride, 52, 114, 448, 154, 3, 0x5B, 0x9B, 0xD5);
+        draw_icon_home(ptr, stride, 52 + 224, 166, 0xFF, 0xFF, 0xFF, 0x1B, 0x4F, 0x8A);
+        draw_text_centered(ptr, stride, 52, 212, 448, 40, 3, "HOME", 0xFF, 0xFF, 0xFF);
 
-        fill_rect(ptr, stride, 610, 140, 352, 140, 0xB8, 0x5A, 0x14);
-        draw_border(ptr, stride, 610, 140, 352, 140, 3, 0xF5, 0xA6, 0x42);
-        draw_text_centered(ptr, stride, 610, 168, 352, 44, 3, "FORCE CLOSE", 0xFF, 0xFF, 0xFF);
-        draw_text_centered(ptr, stride, 610, 224, 352, 30, 2, "KILL APP + HOME", 0xFF, 0xDF, 0xB8);
+        fill_rect(ptr, stride, 524, 114, 448, 154, 0xB8, 0x5A, 0x14);
+        draw_border(ptr, stride, 524, 114, 448, 154, 3, 0xF5, 0xA6, 0x42);
+        draw_icon_close_app(ptr, stride, 524 + 224, 166, 0xFF, 0xFF, 0xFF);
+        draw_text_centered(ptr, stride, 524, 212, 448, 40, 3, "CLOSE APP", 0xFF, 0xFF, 0xFF);
 
-        /* Quick navigation & audio control strip: y = 340..448, 4 buttons */
-        const char *ctl_labels[4] = {"BACK", "KEYBOARD", "VOL -", "VOL +"};
-        for (int i = 0; i < 4; i++) {
-            int bx = 62 + i * 234;
-            int by = 340;
-            int bw = 198;
-            int bh = 108;
-            int accent = (i >= 2);
-            fill_rect(ptr, stride, bx, by, bw, bh,
-                      accent ? 0xC8 : 0x22, accent ? 0x6E : 0x35, accent ? 0x1A : 0x4E);
-            draw_border(ptr, stride, bx, by, bw, bh, 2,
-                        accent ? 0xF5 : 0x5B, accent ? 0xA6 : 0x9B, accent ? 0x42 : 0xD5);
-            draw_text_centered(ptr, stride, bx, by, bw, bh, 2, ctl_labels[i], 0xFF, 0xFF, 0xFF);
+        /* Quick navigation, layout, and audio strip: y = 304..456, 5 buttons */
+        const char *ctl_labels[5] = {
+            "BACK",
+            "KEYBOARD",
+            portrait ? "LANDSCAPE" : "PORTRAIT",
+            "VOL -",
+            "VOL +"
+        };
+        for (int i = 0; i < 5; i++) {
+            int bx = 52 + i * 187;
+            int by = 304;
+            int bw = 172;
+            int bh = 152;
+            int is_vol = (i >= 3);
+            int is_active_orient = (i == 2 && portrait);
+            uint8_t fr = is_vol ? 0xC8 : (is_active_orient ? 0x1B : 0x1E);
+            uint8_t fg = is_vol ? 0x6E : (is_active_orient ? 0x58 : 0x33);
+            uint8_t fb = is_vol ? 0x1A : (is_active_orient ? 0x96 : 0x4D);
+            uint8_t br = is_vol ? 0xF5 : (is_active_orient ? 0x8A : 0x5B);
+            uint8_t bg = is_vol ? 0xA6 : (is_active_orient ? 0xC4 : 0x9B);
+            uint8_t bb = is_vol ? 0x42 : (is_active_orient ? 0xF8 : 0xD5);
+
+            fill_rect(ptr, stride, bx, by, bw, bh, fr, fg, fb);
+            draw_border(ptr, stride, bx, by, bw, bh, is_active_orient ? 3 : 2, br, bg, bb);
+
+            int icx = bx + bw / 2;
+            int icy = by + 56;
+            if (i == 0) draw_icon_back(ptr, stride, icx, icy, 0xFF, 0xFF, 0xFF);
+            else if (i == 1) draw_icon_keyboard(ptr, stride, icx, icy, 0xFF, 0xFF, 0xFF);
+            else if (i == 2) draw_icon_rotate(ptr, stride, icx, icy, !portrait, 0xFF, 0xFF, 0xFF);
+            else if (i == 3) draw_icon_volume(ptr, stride, icx, icy, 0, 0xFF, 0xFF, 0xFF);
+            else if (i == 4) draw_icon_volume(ptr, stride, icx, icy, 1, 0xFF, 0xFF, 0xFF);
+
+            draw_text_centered(ptr, stride, bx, by + 104, bw, 36, 2, ctl_labels[i], 0xFF, 0xFF, 0xFF);
         }
 
-        draw_text_centered(ptr, stride, 0, 506, WIN_W, 30, 2,
-                           "SWIPE DOWN AGAIN OR TAP CLOSE TO RETURN TO APP", 0x8A, 0xA4, 0xC4);
+        draw_text(ptr, stride, 52, 508, 2,
+                  "SWIPE DOWN OR TAP CLOSE TO RETURN", 0x8A, 0xA4, 0xC4);
+
+        /* STOP ANDROID button (bottom-right: x=716..972, y=488..544) - stops Android 4.3 only */
+        fill_rect(ptr, stride, 716, 488, 256, 56, 0x4A, 0x22, 0x08);
+        draw_border(ptr, stride, 716, 488, 256, 56, 2, 0xF5, 0xA6, 0x42);
+        draw_icon_power(ptr, stride, 748, 516, 0xFF, 0xFF, 0xFF, 0x4A, 0x22, 0x08);
+        draw_text(ptr, stride, 774, 509, 2, "STOP ANDROID", 0xFF, 0xFF, 0xFF);
     }
 
     int dirty[4] = {0, 0, WIN_W, WIN_H};
@@ -413,38 +607,52 @@ int main(void) {
     write_file_atomic_single(GROUP_FILE, grp_buf);
 
     screen_create_window_buffers(win, 1);
-    int booting = (access("/dev/binder", F_OK) != 0);
+    /* Always base boot state on READY_FILE, never /dev/binder (stock Android 2.3
+     * after re-root or a mid-boot runtime both create /dev/binder before ready). */
+    int ready_now = (access(READY_FILE, F_OK) == 0);
+    int booting = !ready_now;
     int menu_open = 0;
     int kb_visible = 0;
     int anim_tick = 0;
-    int disp_pct = 8;
-    int target_pct = 10;
+    int disp_pct = 5;
+    int target_pct = 5;
+    long boot_start_sec = mono_seconds();
     char stage_msg[96] = "STARTING...";
     screen_window_t child_win = NULL;
-    if (booting) read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg));
-    render_host_frame(ctx, win, menu_open, booting, disp_pct, anim_tick, stage_msg);
+    if (booting) read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg), 0);
+    render_host_frame(ctx, win, menu_open, booting, disp_pct, anim_tick, 0, stage_msg);
 
     int running = 1;
     while (running) {
         if (booting) {
-            read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg));
+            ready_now = (access(READY_FILE, F_OK) == 0);
+            read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg), ready_now);
             if (disp_pct < target_pct) {
                 disp_pct += 2;
                 if (disp_pct > target_pct) disp_pct = target_pct;
-            } else if (disp_pct < 92 && (anim_tick % 6) == 0) {
+            } else if (disp_pct < 94 && (anim_tick % 8) == 0) {
                 /* Gentle creep while Android framework preloads so progress never looks stuck */
                 disp_pct++;
             }
             anim_tick++;
 
-            if ((access(READY_FILE, F_OK) == 0 || anim_tick >= 600) && child_win != NULL) {
+            int elapsed_sec = (int)(mono_seconds() - boot_start_sec);
+            if (elapsed_sec < 0) elapsed_sec = 0;
+
+            /* Never drop the splash to a black screen on a fixed timeout while READY_FILE is absent. */
+            if (ready_now && child_win != NULL) {
                 booting = 0;
                 disp_pct = 100;
                 menu_open = 0;
                 set_child_visible(ctx, child_win, 1);
-                render_host_frame(ctx, win, 0, 0, 100, 0, "READY");
+                render_host_frame(ctx, win, 0, 0, 100, 0, -1, "READY");
             } else {
-                render_host_frame(ctx, win, 0, 1, disp_pct, anim_tick, stage_msg);
+                /* Keep SurfaceFlinger's black boot framebuffer hidden behind our splash even if
+                 * libframebuffer_screen re-asserts VISIBLE=1 or ZORDER during EGL init. */
+                if (child_win != NULL) {
+                    set_child_visible(ctx, child_win, 0);
+                }
+                render_host_frame(ctx, win, 0, 1, disp_pct, anim_tick, elapsed_sec, stage_msg);
             }
         }
 
@@ -459,7 +667,7 @@ int main(void) {
                 if (kb_visible) virtualkeyboard_hide();
                 menu_open = !menu_open;
                 set_child_visible(ctx, child_win, !menu_open);
-                render_host_frame(ctx, win, menu_open, 0, 100, 0, stage_msg);
+                render_host_frame(ctx, win, menu_open, 0, 100, 0, -1, stage_msg);
             }
         } else if (dom == virtualkeyboard_get_domain()) {
             unsigned int code = bps_event_get_code(ev);
@@ -486,10 +694,11 @@ int main(void) {
                     child_win = NULL;
                     booting = 1;
                     menu_open = 0;
-                    disp_pct = 10;
+                    disp_pct = 5;
                     anim_tick = 0;
-                    read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg));
-                    render_host_frame(ctx, win, 0, 1, disp_pct, anim_tick, stage_msg);
+                    boot_start_sec = mono_seconds();
+                    read_boot_stage(&target_pct, stage_msg, sizeof(stage_msg), 0);
+                    render_host_frame(ctx, win, 0, 1, disp_pct, anim_tick, 0, stage_msg);
                 }
             } else if (type == SCREEN_EVENT_MTOUCH_RELEASE && menu_open) {
                 int pos[2] = {0, 0};
@@ -500,44 +709,56 @@ int main(void) {
                 if (x >= 856 && x <= 996 && y >= 14 && y <= 60) {
                     menu_open = 0;
                     set_child_visible(ctx, child_win, 1);
-                    render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
+                    render_host_frame(ctx, win, 0, 0, 100, 0, -1, stage_msg);
                     continue;
                 }
 
-                /* Primary ALL APPS / HOME button (x=62..582, y=140..280) */
-                if (x >= 62 && x <= 582 && y >= 140 && y <= 280) {
+                /* Primary HOME button (x=52..500, y=114..268) */
+                if (x >= 52 && x <= 500 && y >= 114 && y <= 268) {
                     char cmd[128];
                     snprintf(cmd, sizeof(cmd), "launch %s", LAUNCHER_COMPONENT);
                     send_cmd(cmd);
                     menu_open = 0;
                     set_child_visible(ctx, child_win, 1);
-                    render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
+                    render_host_frame(ctx, win, 0, 0, 100, 0, -1, stage_msg);
                     continue;
                 }
 
-                /* FORCE CLOSE button (x=610..962, y=140..280): kill current foreground app + go Home */
-                if (x >= 610 && x <= 962 && y >= 140 && y <= 280) {
-                    send_cmd("kill_fg");
+                /* Primary CLOSE APP button (x=524..972, y=114..268): graceful Back then force-stop fallback */
+                if (x >= 524 && x <= 972 && y >= 114 && y <= 268) {
+                    send_cmd("close_fg");
                     menu_open = 0;
                     set_child_visible(ctx, child_win, 1);
-                    render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
+                    render_host_frame(ctx, win, 0, 0, 100, 0, -1, stage_msg);
                     continue;
                 }
 
-                /* Quick controls strip: y = 340..448, 4 buttons */
-                if (y >= 340 && y <= 448) {
-                    for (int i = 0; i < 4; i++) {
-                        int bx = 62 + i * 234;
-                        if (x >= bx && x <= bx + 198) {
+                /* STOP ANDROID button (x=716..972, y=488..544): fully stop Android 4.3 runtime only */
+                if (x >= 716 && x <= 972 && y >= 488 && y <= 544) {
+                    unlink(GROUP_FILE);
+                    menu_open = 0;
+                    set_child_visible(ctx, child_win, 0);
+                    render_host_frame(ctx, win, 0, 1, 100, 0, -1, "STOPPING ANDROID 4.3...");
+                    send_cmd("stop_android");
+                    usleep(150000);
+                    running = 0;
+                    continue;
+                }
+
+                /* Quick controls strip: y = 304..456, 5 buttons */
+                if (y >= 304 && y <= 456) {
+                    for (int i = 0; i < 5; i++) {
+                        int bx = 52 + i * 187;
+                        if (x >= bx && x <= bx + 172) {
                             if (i == 0) {
                                 send_cmd("key 4"); /* BACK */
                                 menu_open = 0;
                                 set_child_visible(ctx, child_win, 1);
-                                render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
+                                render_host_frame(ctx, win, 0, 0, 100, 0, -1, stage_msg);
                             } else if (i == 1) {
                                 menu_open = 0;
                                 set_child_visible(ctx, child_win, 1);
-                                render_host_frame(ctx, win, 0, 0, 100, 0, stage_msg);
+                                render_host_frame(ctx, win, 0, 0, 100, 0, -1, stage_msg);
                                 if (kb_visible) {
                                     virtualkeyboard_hide();
                                 } else {
@@ -546,11 +767,18 @@ int main(void) {
                                     virtualkeyboard_show();
                                 }
                             } else if (i == 2) {
-                                set_speaker_volume(read_speaker_volume() - 10.0);
-                                render_host_frame(ctx, win, 1, 0, 100, 0, stage_msg);
+                                send_cmd("toggle_orient");
+                                menu_open = 0;
+                                set_child_visible(ctx, child_win, 1);
+                                render_host_frame(ctx, win, 0, 0, 100, 0, -1, stage_msg);
                             } else if (i == 3) {
-                                set_speaker_volume(read_speaker_volume() + 10.0);
-                                render_host_frame(ctx, win, 1, 0, 100, 0, stage_msg);
+                                send_cmd("vol_down");
+                                usleep(260000);
+                                render_host_frame(ctx, win, 1, 0, 100, 0, -1, stage_msg);
+                            } else if (i == 4) {
+                                send_cmd("vol_up");
+                                usleep(260000);
+                                render_host_frame(ctx, win, 1, 0, 100, 0, -1, stage_msg);
                             }
                             break;
                         }

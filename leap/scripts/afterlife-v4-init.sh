@@ -11,6 +11,7 @@
 #   5. Register PathTrust for AL Browser and libtls12_unlock.so
 #   6. Apply RAM-only Mozilla 2026 CA overlays (native /etc/openssl/certs + Android 4.3)
 #      and Android 4.3 TLS 1.2 + ECDHE-GCM init.cfg overlay without touching /apps on disk.
+#   7. Auto-disable third-party Android 4.3 BOOT_COMPLETED receivers (persists across boots).
 
 LOG=/tmp/afterlife-init.log
 DONE=/tmp/afterlife-init.done
@@ -42,17 +43,22 @@ if [ -x /proc/boot/pathtrust ]; then
 fi
 
 if [ -e /var/rootdata/use.usb-sshd ] || [ -e /var/rootdata/use.sshd ]; then
-    # Pin USB networking to 169.254.0.1 (v4.5 libscs only sets this when use.sshd exists)
+    # Pin USB networking to /var/rootdata/usb.ip (default 169.254.0.1; allows dual-USB setups)
+    USB_IP="169.254.0.1"
+    if [ -r /var/rootdata/usb.ip ]; then
+        _uip=$(sed -n '1s/[[:space:]]//g;1p' /var/rootdata/usb.ip 2>/dev/null)
+        [ -n "$_uip" ] && USB_IP="$_uip"
+    fi
     w=0
     while [ "$w" -lt 15 ] && [ ! -e /pps/services/usbd/settings ]; do
         sleep 1
         w=$((w + 1))
     done
     usbd_changed=0
-    if [ -e /pps/services/usbd/settings ] && ! grep -q '^usbdnet_ipaddr::169\.254\.0\.1$' /pps/services/usbd/settings 2>/dev/null; then
-        echo "usbdnet_ipaddr::169.254.0.1" >> /pps/services/usbd/settings
+    if [ -e /pps/services/usbd/settings ] && ! grep -q "^usbdnet_ipaddr::${USB_IP}\$" /pps/services/usbd/settings 2>/dev/null; then
+        echo "usbdnet_ipaddr::${USB_IP}" >> /pps/services/usbd/settings
         usbd_changed=1
-        log "pinned usbdnet_ipaddr::169.254.0.1"
+        log "pinned usbdnet_ipaddr::${USB_IP}"
     fi
 
     # Stop any stock restart wrapper around sshd so ifwatchd owns the USB listener cleanly
@@ -122,7 +128,7 @@ fi
 # 5. Trust AL Browser binaries & libs on every boot (RAM-only PathTrust)
 if [ -x /proc/boot/pathtrust ]; then
     if [ -d /var/albrowser ]; then
-        for f in /var/albrowser/bin/* /var/albrowser/lib/*.so* /var/albrowser/lib/gio/modules/*.so; do
+        for f in /var/albrowser/bin/* /var/albrowser/lib/*.so* /var/albrowser/lib/gio/modules/*.so /var/albrowser/lib/gstreamer-1.0/*.so; do
             if [ -f "$f" ] && [ ! -L "$f" ]; then
                 /proc/boot/pathtrust !"$f" 2>/dev/null || true
             fi
@@ -144,7 +150,6 @@ if [ -d "$MOZ_CA" ] && ls "$MOZ_CA"/*.0 >/dev/null 2>&1; then
         mkdir -p /var/rootdata/orig-backup/native-cacerts /var/rootdata/native-cacerts
         for f in /etc/openssl/certs/*; do
             [ -f "$f" ] && cp -f "$f" /var/rootdata/orig-backup/native-cacerts/ 2>/dev/null || true
-            [ -f "$f" ] && cp -f "$f" /var/rootdata/native-cacerts/ 2>/dev/null || true
         done
         cp -f "$MOZ_CA"/*.0 /var/rootdata/native-cacerts/ 2>/dev/null || true
         chown -R 0:0 /var/rootdata/native-cacerts 2>/dev/null || true
@@ -158,7 +163,7 @@ if [ -d /var/rootdata/native-cacerts ] && ls /var/rootdata/native-cacerts/*.0 >/
     log "applied native BB10 OpenSSL CA RAM overlay"
 fi
 
-# 7. Bootstrap + apply Android 4.3 RAM overlays (428 CAs + TLS 1.2/JarUtils init.cfg) without touching /apps on disk
+# 7. Bootstrap + apply Android 4.3 RAM overlays (clean SHA-1 2026 Mozilla CAs + TLS 1.2/JarUtils init.cfg) without touching /apps on disk
 APP=/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns
 USER_CA=/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/misc/keychain/cacerts-added
 NEED_ANDROID_RESTART=0
@@ -167,7 +172,6 @@ if [ -d "$MOZ_CA" ] && ls "$MOZ_CA"/*.0 >/dev/null 2>&1; then
     if [ ! -d /var/rootdata/cacerts ] && [ -d "$APP/native/system/etc/security/cacerts" ] && [ ! -L "$APP/native/system/etc/security/cacerts" ]; then
         mkdir -p /var/rootdata/orig-backup /var/rootdata/cacerts
         [ ! -f /var/rootdata/orig-backup/android-cacerts.tar ] && tar -cf /var/rootdata/orig-backup/android-cacerts.tar -C "$APP/native/system/etc/security/cacerts" . 2>/dev/null || true
-        cp -f "$APP/native/system/etc/security/cacerts"/*.0 /var/rootdata/cacerts/ 2>/dev/null || true
         cp -f "$MOZ_CA"/*.0 /var/rootdata/cacerts/ 2>/dev/null || true
         chown -R 89:10011 /var/rootdata/cacerts 2>/dev/null || true
         chmod 755 /var/rootdata/cacerts 2>/dev/null || true
@@ -200,10 +204,15 @@ if [ -f /var/rootdata/libtls12_unlock.so ] && [ ! -f /var/rootdata/init.cfg ] &&
     log "bootstrapped /var/rootdata/init.cfg for baked libtls12_unlock.so"
 fi
 
+ANDROID_WAS_ACTIVE=0
+if [ "$(ls -ld /proc/[0-9]*/as 2>/dev/null | grep -c ' android_')" -gt 0 ] || grep -qE "state::(initializing|running)" /pps/services/android/status 2>/dev/null; then
+    ANDROID_WAS_ACTIVE=1
+fi
+
 if [ -d /var/rootdata/cacerts ] && ls /var/rootdata/cacerts/*.0 >/dev/null 2>&1; then
     if [ ! -L "$APP/native/system/etc/security/cacerts" ]; then
         ln -sPf /var/rootdata/cacerts "$APP/native/system/etc/security/cacerts"
-        NEED_ANDROID_RESTART=1
+        [ "$ANDROID_WAS_ACTIVE" -eq 1 ] && NEED_ANDROID_RESTART=1
         log "applied Android system cacerts RAM overlay"
     fi
 fi
@@ -211,7 +220,7 @@ fi
 if [ -f /var/rootdata/init.cfg ] && [ -f /var/rootdata/libtls12_unlock.so ]; then
     if [ ! -L "$APP/native/init.cfg" ]; then
         ln -sPf /var/rootdata/init.cfg "$APP/native/init.cfg"
-        NEED_ANDROID_RESTART=1
+        [ "$ANDROID_WAS_ACTIVE" -eq 1 ] && NEED_ANDROID_RESTART=1
         log "applied Android init.cfg TLS 1.2 RAM overlay"
     fi
     zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
@@ -221,40 +230,134 @@ if [ -f /var/rootdata/init.cfg ] && [ -f /var/rootdata/libtls12_unlock.so ]; the
 fi
 
 if [ "$NEED_ANDROID_RESTART" -eq 1 ] && [ "$NO_RESTART" -eq 0 ]; then
-    # Wait briefly for Android runtime to finish initializing before restarting it cleanly
+    # Wait for Android runtime to finish initializing before restarting it cleanly
     w=0
     while [ "$w" -lt 45 ]; do
         grep -q "state::running" /pps/services/android/status 2>/dev/null && break
         sleep 2
         w=$((w + 2))
     done
-    log "restarting Android runtime so zygote loads TLS 1.2 shim + CAs"
-    # NEVER write "shrink:-20" to /dev/android/lowmemorykiller: it makes LMK kill
-    # every process with oom_adj >= -20 (incl. system_server) and crashes the runtime.
-    for proc in init shrimp lowmemorykiller android_resmgr epolld logd binder; do
-        slay -f "$proc" 2>/dev/null || true
-    done
-    for p in $(pidin -F "%a %A" 2>/dev/null | awk '/sys\.android|app_process|servicemanager|mediaserver|surfaceflinger|installd/ && !/awk/ {print $1}'); do
-        kill -9 "$p" 2>/dev/null || true
-    done
-    sleep 2
-    # A crashed runtime leaves a stale state::initializing PPS; launcher refuses a
-    # fresh msg::start until it is removed. Delete it so android_launcher reinitializes.
-    rm -f /pps/services/android/status
-    sleep 1
-    print "msg::start\ndat::sys.android.gYABgKAOw1czN6neiAT72SGO.ns,ORIENTATION=0\nid::afterlife_tls" >> /pps/services/launcher/control 2>/dev/null || true
-    # Wait for restarted Android runtime to reach state::running before marking init done
+    # Re-check: if zygote already booted with our shim after symlinks were placed, skip restart
+    zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
+    if [ -n "$zpid" ] && pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so" && grep -q "state::running" /pps/services/android/status 2>/dev/null; then
+        log "Android runtime already running with libtls12_unlock.so (zygote=$zpid); skipping restart"
+    else
+        log "restarting Android runtime so zygote loads TLS 1.2 shim + CAs"
+        # NEVER write "shrink:-20" to /dev/android/lowmemorykiller: it makes LMK kill
+        # every process with oom_adj >= -20 (incl. system_server) and crashes the runtime.
+        tries=0
+        while [ "$tries" -lt 8 ] && [ "$(ls -ld /proc/[0-9]*/as 2>/dev/null | grep -c ' android_')" -gt 0 ]; do
+            # Only skip killing if BB10 already finished auto-respawning a healthy runtime
+            zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
+            if [ -n "$zpid" ] && pidin -p "$zpid" mem 2>/dev/null | grep -q "libtls12_unlock.so" && grep -q "state::running" /pps/services/android/status 2>/dev/null; then
+                log "Android runtime auto-respawned cleanly with libtls12_unlock.so (zygote=$zpid)"
+                break
+            fi
+            sleep 1
+            for proc in init shrimp lowmemorykiller android_resmgr epolld logd binder; do
+                slay -f "$proc" 2>/dev/null || true
+            done
+            for p in $(pidin -F "%a %A" 2>/dev/null | awk '/zygote|system_server|servicemanager|mediaserver|surfaceflinger|epolld|installd/ && !/awk/ {print $1}'); do
+                kill -9 "$p" 2>/dev/null || true
+            done
+            sleep 2
+            tries=$((tries + 1))
+        done
+
+        # A crashed runtime leaves a stale state::initializing PPS; launcher refuses a
+        # fresh msg::start until it is removed. Delete it so android_launcher reinitializes.
+        zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
+        if [ -z "$zpid" ]; then
+            rm -f /pps/services/android/status
+            sleep 1
+        fi
+        if ! grep -q "state::running" /pps/services/android/status 2>/dev/null || [ -z "$zpid" ]; then
+            print "msg::start\ndat::sys.android.gYABgKAOw1czN6neiAT72SGO.ns,ORIENTATION=0\nid::afterlife_tls" >> /pps/services/launcher/control 2>/dev/null || true
+        fi
+
+        # Wait for restarted Android runtime to reach state::running; retry once if wedged
+        w=0
+        retried=0
+        while [ "$w" -lt 45 ]; do
+            zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
+            if [ -n "$zpid" ] && grep -q "state::running" /pps/services/android/status 2>/dev/null; then
+                log "Android runtime back up in ${w}s (zygote=$zpid)"
+                break
+            fi
+            if [ "$w" -eq 25 ] && [ "$retried" -eq 0 ] && [ -z "$zpid" ]; then
+                retried=1
+                log "WARN: Android runtime did not start after 25s; resetting PPS status and retrying"
+                rm -f /pps/services/android/status
+                sleep 1
+                print "msg::start\ndat::sys.android.gYABgKAOw1czN6neiAT72SGO.ns,ORIENTATION=0\nid::afterlife_tls_retry" >> /pps/services/launcher/control 2>/dev/null || true
+            fi
+            sleep 1
+            w=$((w + 1))
+        done
+    fi
+fi
+
+# 8. Disable third-party Android 4.3 BOOT_COMPLETED receivers so unused user apps never
+#    pre-boot into RAM (persists in package-restrictions.xml; skips already-disabled in <20 ms).
+(
     w=0
     while [ "$w" -lt 45 ]; do
-        zpid=$(pidin -F "%a %A" 2>/dev/null | awk '/zygote/ && !/awk/ {print $1; exit}')
-        if [ -n "$zpid" ] && grep -q "state::running" /pps/services/android/status 2>/dev/null; then
-            log "Android runtime back up in ${w}s (zygote=$zpid)"
-            break
-        fi
-        sleep 1
-        w=$((w + 1))
+        grep -q "state::running" /pps/services/android/status 2>/dev/null && break
+        sleep 2
+        w=$((w + 2))
     done
-fi
+    grep -q "state::running" /pps/services/android/status 2>/dev/null || exit 0
+    PR_XML=/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/system/users/0/package-restrictions.xml
+    USER_BOOT_COMPS=$(on -u 810:10011 /bin/sh -c '
+        export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+        export ANDROID_ROOT=/system ANDROID_DATA=/data
+        /system/bin/dumpsys package resolvers 2>/dev/null
+    ' | awk '
+        /android\.intent\.action\.BOOT_COMPLETED:/ { in_boot=1; next }
+        in_boot && /^      [^ ]/ { in_boot=0 }
+        in_boot && NF >= 2 {
+            comp = $2
+            if (comp ~ /^android\// || comp ~ /^com\.android\./ || comp ~ /^com\.qnx\./ || comp ~ /^com\.rim\./) next
+            if (comp ~ /\//) print comp
+        }
+    ' | sort -u)
+    for comp in $USER_BOOT_COMPS; do
+        pkg=$(echo "$comp" | cut -d'/' -f1)
+        cls=$(echo "$comp" | cut -d'/' -f2)
+        case "$cls" in
+            .*) cls="${pkg}${cls}" ;;
+        esac
+        if [ -r "$PR_XML" ] && awk -v p="$pkg" -v c="$cls" '
+            index($0, "<pkg name=\"" p "\"") > 0 { in_pkg=1; in_dis=0; next }
+            in_pkg && index($0, "</pkg>") > 0 { in_pkg=0; in_dis=0 }
+            in_pkg && index($0, "<disabled-components>") > 0 { in_dis=1; next }
+            in_pkg && index($0, "</disabled-components>") > 0 { in_dis=0 }
+            in_dis && index($0, "name=\"" c "\"") > 0 { found=1; exit 0 }
+            END { exit(found ? 0 : 1) }
+        ' "$PR_XML"; then
+            continue
+        fi
+        on -u 810:10011 /bin/sh -c "
+            export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+            export ANDROID_ROOT=/system ANDROID_DATA=/data CLASSPATH=/system/framework/pm.jar
+            export BOOTCLASSPATH=/system/framework/core.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/services.jar:/system/framework/apache-xml.jar
+            /system/bin/app_process /system/bin com.android.commands.pm.Pm disable '$comp' >/dev/null 2>&1
+        " || true
+        if ! on -u 810:10011 /bin/sh -c '
+            export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+            export ANDROID_ROOT=/system ANDROID_DATA=/data
+            /system/bin/dumpsys window windows 2>/dev/null
+        ' | grep -E "mCurrentFocus|mFocusedApp" | grep -q "$pkg"; then
+            on -u 810:10011 /bin/sh -c "
+                export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+                export ANDROID_ROOT=/system ANDROID_DATA=/data CLASSPATH=/system/framework/am.jar
+                export BOOTCLASSPATH=/system/framework/core.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/services.jar:/system/framework/apache-xml.jar
+                /system/bin/app_process /system/bin com.android.commands.am.Am force-stop '$pkg' >/dev/null 2>&1
+            " || true
+        fi
+        log "disabled user BOOT_COMPLETED receiver: $comp"
+    done
+) </dev/null >/dev/null 2>&1 &
 
 touch "$DONE"
 log "=== afterlife-v4-init finished ==="

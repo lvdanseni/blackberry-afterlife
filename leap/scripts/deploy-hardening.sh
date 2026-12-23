@@ -35,6 +35,13 @@ set -e
 /bin/sh -n < /tmp/afterlife-v4-init.sh
 /bin/sh -n < /var/rootdata/sshd-usb.sh
 /bin/sh -n < /var/rootdata/sshd-usb-down.sh
+# Preserve custom dual-USB IP (/var/rootdata/usb.ip) in sshd_config if configured
+if [ -r /var/rootdata/usb.ip ]; then
+    _uip=$(sed -n '1s/[[:space:]]//g;1p' /var/rootdata/usb.ip 2>/dev/null)
+    if [ -n "$_uip" ] && [ "$_uip" != "169.254.0.1" ]; then
+        sed "s/^ListenAddress 169\.254\.0\.1$/ListenAddress ${_uip}/" /var/etc/ssh/sshd_config.new > /var/etc/ssh/sshd_config.tmp && mv /var/etc/ssh/sshd_config.tmp /var/etc/ssh/sshd_config.new
+    fi
+fi
 /usr/sbin/sshd -t -f /var/etc/ssh/sshd_config.new
 
 mkdir -p /var/addons/afterlife/init

@@ -292,7 +292,7 @@ else
     cp -R /accounts/devuser/.ssh /root/
     sleep 0.5
 fi
-for svc in ema printd ebm pim; do
+for svc in ema printd ebm pim bbidd bbio-cm bbio-drp bbio-httpproxy bbio-ippp paymentsystem appupdatenotifier; do
     /base/scripts/startup.sh "$svc" stop >/dev/null 2>&1 || true
 done
 echo "red::off" >> /pps/services/led/status
@@ -315,7 +315,7 @@ if echo "$pid_output" | grep -q "AllowUsers=devuser -o DenyUsers=root" || ! echo
     slay -f sshd
     /usr/sbin/sshd -D &
 fi
-for svc in ema printd ebm pim; do
+for svc in ema printd ebm pim bbidd bbio-cm bbio-drp bbio-httpproxy bbio-ippp paymentsystem appupdatenotifier; do
     /base/scripts/startup.sh "$svc" stop >/dev/null 2>&1 || true
 done
 /accounts/devuser/sshd-watchdog.sh &
@@ -327,6 +327,10 @@ EOF
 
 chmod 755 /accounts/devuser/sshd-watchdog.sh /accounts/devuser/restart-launcher.sh /accounts/devuser/opt/www/cgi/RLogging.cgi /accounts/devuser/root.sh
 chmod -R go-w /accounts/devuser
+# After a reboot and Dev Mode re-enable, authorized_keys2 was gone while the root-owned
+# mirror below survived. SSH still worked, so step 2 skipped the key upload and the
+# chmod below stopped this script under set -e.
+[ -f /accounts/devuser/.ssh/authorized_keys2 ] || cp /accounts/devuser/.ssh/authorized_keys /accounts/devuser/.ssh/authorized_keys2
 chown -R devuser:devuser /accounts/devuser/.ssh
 chmod 700 /accounts/devuser/.ssh
 chmod 600 /accounts/devuser/.ssh/authorized_keys2
@@ -348,8 +352,8 @@ echo "-push" >> /pps/system/ota/serverurls
 echo "-push_appid" >> /pps/system/ota/serverurls
 echo "ad_serving_url::http://ad.blackberry.com/" >> /pps/services/bbads/configuration
 
-# Stop unused PlayBook daemons (+40 MB RAM) and restart hardened watchdog
-for svc in ema printd ebm pim; do
+# Stop unused and dead-cloud PlayBook daemons and restart hardened watchdog
+for svc in ema printd ebm pim bbidd bbio-cm bbio-drp bbio-httpproxy bbio-ippp paymentsystem appupdatenotifier; do
     /base/scripts/startup.sh "$svc" stop >/dev/null 2>&1 || true
 done
 for p in $(pidin arg | awk "/sshd-watchdog\.sh/ && !/awk/ {print \$1}"); do kill -9 "$p" 2>/dev/null || true; done
@@ -416,13 +420,13 @@ PY
 
 echo "=== 5. Staging OpenSSL 1.0.2u + Mozilla 2026 CAs for stock Browser ==="
 if [ ! -f "$PB_ROOT/openssl/out/libssl.so.2" ] || [ ! -f "$PB_ROOT/openssl/out/libcrypto.so.2" ]; then
-    if [ -x "$PB_ROOT/openssl/build.sh" ]; then
+    if [ -f "$PB_ROOT/sdk/bbndk-env.sh" ] && [ -x "$PB_ROOT/openssl/build.sh" ]; then
         echo "OpenSSL 1.0.2u libraries not built yet; running playbook/openssl/build.sh..."
         "$PB_ROOT/openssl/build.sh"
     fi
 fi
 if [ ! -f "$PB_ROOT/openssl/out/libssl.so.2" ] || [ ! -f "$PB_ROOT/openssl/out/libcrypto.so.2" ]; then
-    echo "WARNING: playbook/openssl/out/lib{ssl,crypto}.so.2 not available; skipping /var/tls102."
+    echo "WARNING: playbook/openssl/out/lib{ssl,crypto}.so.2 not available; skipping /var/tls102 (run common/scripts/fetch-prebuilt.sh to download pre-built binaries)."
 else
     if [ ! -d "$PB_ROOT/android-runtime/out/cacerts" ]; then
         python3 "$PB_ROOT/android-runtime/sync_cacerts.py"

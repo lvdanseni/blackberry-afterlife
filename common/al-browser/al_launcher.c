@@ -100,10 +100,30 @@ int main(int argc, char **argv)
 
     set_subdir_env(cwd, "data", "HOME");
     set_subdir_env(cwd, "data", "XDG_DATA_HOME");
-    set_subdir_env(cwd, "cache", "XDG_CACHE_HOME");
     set_subdir_env(cwd, "config", "XDG_CONFIG_HOME");
     set_subdir_env(cwd, "tmp", "XDG_RUNTIME_DIR");
     set_subdir_env(cwd, "tmp", "TMPDIR");
+
+    /* On BB10, cwd itself is apps:dev0 (0750), so mkdir(cwd/cache) fails with
+     * EACCES. Store XDG_CACHE_HOME and the GStreamer plugin registry under the
+     * writable data/albrowser/cache directory on both BB10 and PlayBook. */
+    char al_dir[512], cache_dir[560];
+    snprintf(al_dir, sizeof(al_dir), "%s/data/albrowser", cwd);
+    mkdir(al_dir, 0755);
+    snprintf(cache_dir, sizeof(cache_dir), "%s/cache", al_dir);
+    mkdir(cache_dir, 0755);
+    setenv("XDG_CACHE_HOME", cache_dir, 1);
+
+    /* GStreamer plugin discovery & in-process registry (no fork on QNX) */
+    char gst_dir[600], gst_reg[600];
+    snprintf(gst_dir, sizeof(gst_dir), "%s/lib/gstreamer-1.0", root);
+    snprintf(gst_reg, sizeof(gst_reg), "%s/gst-registry.bin", cache_dir);
+    if (file_exists(gst_dir)) {
+        setenv("GST_PLUGIN_PATH_1_0", gst_dir, 1);
+        setenv("GST_PLUGIN_SYSTEM_PATH_1_0", "", 1);
+        setenv("GST_REGISTRY_FORK", "no", 1);
+        setenv("GST_REGISTRY", gst_reg, 1);
+    }
 
     snprintf(bin_path, sizeof(bin_path), "%s/bin/al-browser", root);
     argv[0] = bin_path;

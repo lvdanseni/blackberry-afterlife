@@ -22,14 +22,20 @@ OUT_SO = os.path.join(OUT_DIR, "libtls12_unlock.so")
 
 def main():
     force = "--force" in sys.argv[1:]
-    if not force and os.path.isfile(OUT_SO) and os.path.getmtime(OUT_SO) >= os.path.getmtime(SRC):
-        size = os.path.getsize(OUT_SO)
-        print(f"Using up-to-date {OUT_SO} ({size} bytes; pass --force to rebuild)")
-        return
+    if not force and os.path.isfile(OUT_SO):
+        if os.path.getmtime(OUT_SO) >= os.path.getmtime(SRC):
+            size = os.path.getsize(OUT_SO)
+            print(f"Using up-to-date {OUT_SO} ({size} bytes; pass --force to rebuild)")
+            return
+        if not os.path.isfile(CC):
+            size = os.path.getsize(OUT_SO)
+            print(f"Using pre-built {OUT_SO} ({size} bytes; cross-compiler not installed)")
+            return
 
     if not os.path.isfile(CC):
         print(f"ERROR: cross-compiler not found: {CC}", file=sys.stderr)
-        print("Set QNX_TARGET to your Psyden GCC 9.3 QNX toolchain root.", file=sys.stderr)
+        print("Tip: run common/scripts/fetch-prebuilt.sh to download pre-built binaries and skip building,", file=sys.stderr)
+        print("or set QNX_TARGET to your Psyden GCC 9.3 QNX toolchain root.", file=sys.stderr)
         sys.exit(1)
 
     os.makedirs(OUT_DIR, exist_ok=True)

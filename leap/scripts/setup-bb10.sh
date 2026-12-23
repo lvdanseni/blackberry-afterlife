@@ -401,16 +401,23 @@ if {"application", "compat_tip_displayed", "onm_warning_displayed"}.issubset(col
         if p:
             pkgs.add(p)
     for pkg in sorted(pkgs):
+        want_hide = 1 if pkg == "org.videolan.vlc" else 0
         row = con.execute("SELECT hide_backbar FROM app_settings WHERE application=?", (pkg,)).fetchone()
         if row is not None:
-            con.execute(
-                "UPDATE app_settings SET onm_warning_displayed=1, compat_tip_displayed=1 WHERE application=?",
-                (pkg,),
-            )
+            if pkg == "org.videolan.vlc":
+                con.execute(
+                    "UPDATE app_settings SET hide_backbar=1, onm_warning_displayed=1, compat_tip_displayed=1 WHERE application=?",
+                    (pkg,),
+                )
+            else:
+                con.execute(
+                    "UPDATE app_settings SET onm_warning_displayed=1, compat_tip_displayed=1 WHERE application=?",
+                    (pkg,),
+                )
         else:
             con.execute(
-                "INSERT INTO app_settings (application, hide_backbar, onm_warning_displayed, compat_tip_displayed) VALUES (?, 0, 1, 1)",
-                (pkg,),
+                "INSERT INTO app_settings (application, hide_backbar, onm_warning_displayed, compat_tip_displayed) VALUES (?, ?, 1, 1)",
+                (pkg, want_hide),
             )
 con.commit()
 con.close()
@@ -443,16 +450,66 @@ if [ -d '$VLC_DIR' ] && [ ! -f '$VLC_DIR/shared_prefs/org.videolan.vlc_preferenc
     cat <<'EOF' > '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml'
 <?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\" ?>
 <map>
-    <boolean name=\"first_run\" value=\"false\" />
+    <string name=\"opengl\">0</string>
+    <string name=\"hardware_acceleration\">2</string>
+    <string name=\"custom_libvlc_options\">--gnutls-priorities=NORMAL:-CHACHA20-POLY1305</string>
+    <int name=\"first_run\" value=\"13070105\" />
+    <int name=\"video_hud_timeout_in_s\" value=\"8\" />
     <boolean name=\"onboarding_done\" value=\"true\" />
+    <boolean name=\"app_onboarding_done\" value=\"true\" />
+    <boolean name=\"auto_rescan\" value=\"false\" />
+    <boolean name=\"enable_seek_buttons\" value=\"true\" />
+    <boolean name=\"video_player_tips_shown\" value=\"true\" />
+    <boolean name=\"audioplayer_tips_shown\" value=\"true\" />
+    <boolean name=\"playlist_tips_shown\" value=\"true\" />
+    <int name=\"pref_restore_video_tips_shown\" value=\"99\" />
+    <boolean name=\"widgets_tips_shown\" value=\"true\" />
+    <boolean name=\"pref_show_video_settings_disclaimer\" value=\"false\" />
 </map>
 EOF
     chown -R \"\$VLC_OWN\" '$VLC_DIR/shared_prefs' 2>/dev/null || true
     chmod 771 '$VLC_DIR/shared_prefs' 2>/dev/null || true
     chmod 660 '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' 2>/dev/null || true
-    echo '  Seeded VLC onboarding_done preference.'
+    echo '  Seeded VLC onboarding/tips/auto_rescan preferences.'
 elif [ -f '$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml' ]; then
-    echo '  [OK] VLC preferences already present.'
+    VLC_XML='$VLC_DIR/shared_prefs/org.videolan.vlc_preferences.xml'
+    VLC_MOD=0
+    if grep -q '<boolean name=\"first_run\"' \"\$VLC_XML\" 2>/dev/null; then
+        sed 's|<boolean name=\"first_run\"[^>]*/>|<int name=\"first_run\" value=\"13070105\" />|g' \"\$VLC_XML\" > \"\${VLC_XML}.tmp\" && mv \"\${VLC_XML}.tmp\" \"\$VLC_XML\"
+        VLC_MOD=1
+        echo '  Repaired VLC first_run preference type (boolean -> int).'
+    fi
+    if grep -q '<boolean name=\"pref_restore_video_tips_shown\"' \"\$VLC_XML\" 2>/dev/null; then
+        sed 's|<boolean name=\"pref_restore_video_tips_shown\"[^>]*/>|<int name=\"pref_restore_video_tips_shown\" value=\"99\" />|g' \"\$VLC_XML\" > \"\${VLC_XML}.tmp\" && mv \"\${VLC_XML}.tmp\" \"\$VLC_XML\"
+        VLC_MOD=1
+    elif ! grep -q 'name=\"pref_restore_video_tips_shown\"' \"\$VLC_XML\" 2>/dev/null; then
+        awk '/<\/map>/ { print \"    <int name=\\\"pref_restore_video_tips_shown\\\" value=\\\"99\\\" />\" } { print }' \"\$VLC_XML\" > \"\${VLC_XML}.tmp\" && mv \"\${VLC_XML}.tmp\" \"\$VLC_XML\"
+        VLC_MOD=1
+    fi
+    if ! grep -q 'name=\"custom_libvlc_options\"' \"\$VLC_XML\" 2>/dev/null; then
+        awk '/<\/map>/ { print \"    <string name=\\\"custom_libvlc_options\\\">--gnutls-priorities=NORMAL:-CHACHA20-POLY1305</string>\" } { print }' \"\$VLC_XML\" > \"\${VLC_XML}.tmp\" && mv \"\${VLC_XML}.tmp\" \"\$VLC_XML\"
+        VLC_MOD=1
+    fi
+    if grep -q '<string name=\"hardware_acceleration\">1</string>' \"\$VLC_XML\" 2>/dev/null; then
+        sed 's|<string name=\"hardware_acceleration\">1</string>|<string name=\"hardware_acceleration\">2</string>|g' \"\$VLC_XML\" > \"\${VLC_XML}.tmp\" && mv \"\${VLC_XML}.tmp\" \"\$VLC_XML\"
+        VLC_MOD=1
+    fi
+    for kv in auto_rescan=false video_player_tips_shown=true audioplayer_tips_shown=true playlist_tips_shown=true widgets_tips_shown=true pref_show_video_settings_disclaimer=false app_onboarding_done=true; do
+        k=\${kv%%=*}
+        v=\${kv#*=}
+        if ! grep -q \"name=\\\"\${k}\\\"\" \"\$VLC_XML\" 2>/dev/null; then
+            awk -v k=\"\$k\" -v v=\"\$v\" '/<\\/map>/ { printf \"    <boolean name=\\\"%s\\\" value=\\\"%s\\\" />\\n\", k, v } { print }' \"\$VLC_XML\" > \"\${VLC_XML}.tmp\" && mv \"\${VLC_XML}.tmp\" \"\$VLC_XML\"
+            VLC_MOD=1
+        fi
+    done
+    if [ \"\$VLC_MOD\" -eq 1 ]; then
+        VLC_OWN=\$(ls -ldn '$VLC_DIR' | awk '{print \$3 \":\" \$4}')
+        chown \"\$VLC_OWN\" \"\$VLC_XML\" 2>/dev/null || true
+        chmod 660 \"\$VLC_XML\" 2>/dev/null || true
+        echo '  Updated VLC preferences (auto_rescan=false, tips suppressed).'
+    else
+        echo '  [OK] VLC preferences already present.'
+    fi
 fi
 "
 
@@ -517,6 +574,49 @@ chmod 660 '$FD_DIR/shared_prefs/org.fdroid.fdroid_preferences.xml'
 echo '  Deployed static Android 4.3 F-Droid catalog and dark-mode prefs.'
 "
     fi
+
+    # Disable third-party Android 4.3 BOOT_COMPLETED receivers so installed apps never pre-boot into RAM
+    echo "  Disabling third-party Android BOOT_COMPLETED receivers..."
+    timeout 90 ssh "${SSH_OPTS[@]}" "$HOST" '
+PR_XML=/accounts/1000/appdata/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/data/apdata/system/users/0/package-restrictions.xml
+USER_BOOT_COMPS=$(on -u 810:10011 /bin/sh -c "
+    export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+    export ANDROID_ROOT=/system ANDROID_DATA=/data
+    /system/bin/dumpsys package resolvers 2>/dev/null
+" | awk "
+    /android\\.intent\\.action\\.BOOT_COMPLETED:/ { in_boot=1; next }
+    in_boot && /^      [^ ]/ { in_boot=0 }
+    in_boot && NF >= 2 {
+        comp = \$2
+        if (comp ~ /^android\// || comp ~ /^com\\.android\\./ || comp ~ /^com\\.qnx\\./ || comp ~ /^com\\.rim\\./) next
+        if (comp ~ /\//) print comp
+    }
+" | sort -u)
+cnt=0
+for comp in $USER_BOOT_COMPS; do
+    pkg=$(echo "$comp" | cut -d"/" -f1)
+    cls=$(echo "$comp" | cut -d"/" -f2)
+    case "$cls" in .*) cls="${pkg}${cls}" ;; esac
+    if [ -r "$PR_XML" ] && awk -v p="$pkg" -v c="$cls" '\''
+        index($0, "<pkg name=\"" p "\"") > 0 { in_pkg=1; in_dis=0; next }
+        in_pkg && index($0, "</pkg>") > 0 { in_pkg=0; in_dis=0 }
+        in_pkg && index($0, "<disabled-components>") > 0 { in_dis=1; next }
+        in_pkg && index($0, "</disabled-components>") > 0 { in_dis=0 }
+        in_dis && index($0, "name=\"" c "\"") > 0 { found=1; exit 0 }
+        END { exit(found ? 0 : 1) }
+    '\'' "$PR_XML"; then
+        continue
+    fi
+    on -u 810:10011 /bin/sh -c "
+        export LD_LIBRARY_PATH=/system/lib:/apps/sys.android.gYABgKAOw1czN6neiAT72SGO.ns/native/lib
+        export ANDROID_ROOT=/system ANDROID_DATA=/data CLASSPATH=/system/framework/pm.jar
+        export BOOTCLASSPATH=/system/framework/core.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/mms-common.jar:/system/framework/android.policy.jar:/system/framework/services.jar:/system/framework/apache-xml.jar
+        /system/bin/app_process /system/bin com.android.commands.pm.Pm disable '\''$comp'\'' >/dev/null 2>&1
+    " || true
+    cnt=$((cnt + 1))
+done
+echo "  Disabled $cnt new third-party BOOT_COMPLETED receiver(s)."
+'
 fi
 
 if [ "$SKIP_HEALTH" -eq 0 ]; then

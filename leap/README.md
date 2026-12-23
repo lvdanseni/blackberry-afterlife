@@ -1,6 +1,6 @@
 # BlackBerry 10 Revival Guide (Linux, 2026)
 
-If you have an old **BlackBerry 10 phone** sitting in a drawer, this guide turns it from abandoned hardware into a clean, fast, useful everyday tool again, using only Linux (no Windows at any step).
+If you have an old **BlackBerry 10 phone** sitting in a drawer, this guide turns it from abandoned hardware into a clean, fast, useful everyday tool again, straight from Linux (no Windows autoloader required, unlike older guides).
 
 ![Debloated BlackBerry Leap Home Screen with AL Browser, F-Droid, Fennec F-Droid, VLC, ChromaDoze, Open Camera, KOReader, and term51](images/home-screen.png)
 
@@ -12,7 +12,7 @@ Everything here was built and cold-boot verified on a **BlackBerry Leap (STR100-
 
 BlackBerry 10 phones were built with solid hardware, crisp displays, physical keyboards (on Q10/Q5/Classic/Passport), headphone jacks, microSD slots, and a genuine QNX POSIX OS with a built-in **Android 4.3** compatibility layer. On **January 4, 2022**, BlackBerry shut down its cloud servers, leaving stock BB10 phones stuck on a broken setup wizard, cluttered with dead apps (BBM, Blend, Amazon Appstore, BlackBerry World), and running an Android 4.3 layer locked to TLS 1.0 with expired 2018 certificates.
 
-**Afterlife** cleans up the dead cloud clutter, fixes and hardens persistent root, upgrades Android 4.3 to modern TLS 1.2 + 2026 root certificates, adds our native **AL Browser** (TLS 1.3 + Mobile/Desktop toggle), and lets you install modern open-source Android apps headlessly from Linux.
+**Afterlife** cleans up the dead cloud clutter, fixes and hardens persistent root, upgrades Android 4.3 to modern TLS 1.2 + 2026 root certificates, adds our flagship native **AL Browser** (WPE WebKit 2.36.8, TLS 1.3 + ML-KEM, 30 fps NEON YouTube, portrait/landscape auto-rotation, native fullscreen controls, zero-RAM tabs, bookmarks, and ad/font blockers), and lets you install modern open-source Android apps headlessly from Linux.
 
 > **Using another BlackBerry 10 model?** The Leap shares its `Z30` autoloader (`STA100`) with the **Z30** and **Classic**. **Z10**, **Q10/Q5**, and **Passport** use their own model-specific autoloaders and AutoRoot images, but once rooted on BB10 10.3.3, our hardening, CA sync, TLS 1.2 unlock, debloat, headless APK installer, clock sync, and **AL Browser** (which auto-detects screen resolution, GPU driver, and RAM) apply across BB10 10.3.3 devices.
 
@@ -23,8 +23,8 @@ BlackBerry 10 phones were built with solid hardware, crisp displays, physical ke
 | Capability | Stock BB10 10.3.3 (in 2026) | Revived BB10 (Afterlife) |
 | --- | --- | --- |
 | **Setup & dead bloat** | Broken BBID setup, 16 dead cloud apps, Amazon Appstore auto-reinstalls on boot | Setup skipped, 16 dead apps uninstalled, Amazon reinstall permanently blocked, **0 dead cloud daemons** |
-| **Web browsing** | 2012 stock WebKit1 (breaks on modern JS/CSS) | Native **AL Browser** (WPE WebKit 2.36.8, OpenSSL 3.5.0 TLS 1.3 + ML-KEM, Mobile/Desktop toggle, instant page halt) + **Fennec 68.12** |
-| **Android 4.3 HTTPS** | Locked to TLS 1.0 with 204 expired 2018 CAs | **TLS 1.2 + ECDHE-AES-GCM** shim in `zygote` + **428 CAs** (236 Mozilla 2026 + stock), RAM-overlaid so signed `/apps` stays stock |
+| **Web browsing & YouTube** | 2012 stock WebKit1 (breaks on modern JS/CSS/video) | Flagship native **AL Browser** (WPE WebKit 2.36.8, OpenSSL 3.5.0 TLS 1.3 + ML-KEM, **30 fps 480p/720p NEON YouTube**, portrait/landscape auto-rotation, native fullscreen controls + inline `[ Fullscreen ]` pill, zero-RAM tabs, bookmarks, ad/font blockers, Reader Mode, camera/mic/GPS, crash recovery) + **Fennec 68.12** |
+| **Android 4.3 HTTPS** | Locked to TLS 1.0 with 204 expired 2018 CAs | **TLS 1.2 + ECDHE-AES-GCM** shim in `zygote` + **118 clean SHA-1 2026 Mozilla CAs** (replacing the 204 stock CAs), RAM-overlaid so signed `/apps` stays stock |
 | **Video playback** | Native Videos app only | **VLC 3.7.1** (2026 build) using Qualcomm MSM8960 hardware decode (**44.7 fps** 720p / **34.5 fps** 1080p H.264, **56.4 fps** MPEG-4) |
 | **E-books & PDFs** | Legacy Adobe Reader only | **KOReader v2026.07.1** (2026 build, EPUB/PDF/DJVU/MOBI/CBZ with built-in modern OpenSSL) |
 | **Root stability & security** | Stock AutoRoot ships public SSH keys and leaves Wi-Fi SSH open | **Persistent hardened root (AutoRoot v4.5 mount-based):** unique SSH host/user keys, **USB-only key-only SSH** (`169.254.0.1`), modular `/var/addons/afterlife` boot init, zero dead cloud daemons |
@@ -34,18 +34,20 @@ BlackBerry 10 phones were built with solid hardware, crisp displays, physical ke
 
 ## Recommended open-source apps
 
-We do not host or link directly to third-party APK files. Every app below is open-source software verified live on the Leap (obtain from its official project release page or F-Droid and check the SHA-256 hash):
+The two core additions are **AL Browser** (our flagship native TLS 1.3 web and YouTube browser) and **F-Droid** (the on-device store that opens the door to installing thousands of compatible Android 4.3 open-source apps). Everything else below is optional: those are simply example apps tested for my own personal use cases, not requirements.
 
-| App | Project / License | Version & Build Date | Why We Include It | Verified APK SHA-256 |
+We do not host or link directly to third-party APK files. Obtain open-source releases from their official project release pages or F-Droid and check the SHA-256 hash:
+
+| App | Project / License | Version & Build Date | Role | Verified APK SHA-256 |
 | --- | --- | --- | --- | --- |
-| **AL Browser** | Afterlife (MIT / LGPL-2.1) | Native QNX ([common/al-browser/](../common/al-browser/)) | Modern WPE WebKit 2.36.8 + OpenSSL 3.5.0 (TLS 1.3 + ML-KEM), Mobile/Desktop toggle, instant halt & cache clear on navigation, zero Android overhead | *(built from source)* |
-| **KOReader** | KOReader (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) with bundled modern OpenSSL; turns a 5" 720p BB10 screen into a crisp pocket reader | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
-| **VLC for Android** | VideoLAN (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; leverages hardware H.264/MPEG-4/VC-1 decode up to 1080p30 | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
-| **Open Camera** | Open Camera (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Last Open Camera version supporting Android 4.3; adds manual ISO/exposure/focus, grid overlays, and HDR | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
-| **Chroma Doze** | ChromaDoze (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Clean open-source bedside white-noise generator with live frequency shaping and low CPU use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
-| **Fennec F-Droid** | Mozilla / F-Droid (MPL-2.0) | `68.12.0` / `689400` (`2020-08-28`) | Last Firefox-based browser compiled for Android 4.3; bundles its own NSS TLS 1.3 stack as a backup browser | `22ae009aedbe64c528ceb16021a9c23c4f7c68269849cd5a8c7a2f20136217e4` |
-| **F-Droid** | F-Droid (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid client supporting Android 4.0-5.0 (API 14-21); on-device open-source app store (with our TLS 1.2 + 2026 CAs + static Android 4.3 catalog) | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
-| **term51** | [bb10root/term51](https://github.com/bb10root/term51) (MIT) | `v0.0.2` (native `.bar`, replaces Term49) | Updated native BB10 terminal emulator with bundled `busybox` and `dropbear` SSH client; auto-installed when placed in `leap/apks/` | `63a8fa5e0633c4955b55287980ce1204e2bf3cf8532919fe9f53b67a881fb92d` |
+| **AL Browser** *(core)* | Afterlife (MIT / LGPL-2.1) | Build-date releases (`vYYYY.MM.DD`, [common/al-browser/](../common/al-browser/)) | Flagship native QNX browser (WPE WebKit 2.36.8 + OpenSSL 3.5.0, TLS 1.3 + ML-KEM) with 30 fps 480p/720p NEON YouTube, portrait/landscape auto-rotation, native fullscreen controls, zero-RAM tabs, bookmarks, ad/font blockers, Reader Mode, camera/mic/GPS, and crash recovery | *(pre-built via `fetch-prebuilt.sh` or built from source)* |
+| **F-Droid** *(core)* | F-Droid (GPL-3.0) | `1.12.1` / `1012051` (`2021-04-28`) | Last F-Droid client supporting Android 4.0-5.0 (API 14-21); on-device open-source app store with our static Android 4.3 catalog | `49128b38ccf5cb2676435dba1c6143f78a4e33dcd8bbca91a529881c94528ab5` |
+| **KOReader** *(optional example)* | KOReader (AGPL-3.0) | `v2026.07.1` (`2026-08-01`, ARMv7 `minSdk=18`) | Actively maintained 2026 e-book & PDF reader (EPUB, PDF, DJVU, MOBI, CBZ) with bundled modern OpenSSL; turns a 5" 720p BB10 screen into a crisp pocket reader | `37c5b72202241ee8e85d186b9147534ffde28d39a98981e3e8f794274ee7df93` |
+| **VLC for Android** *(optional example)* | VideoLAN (GPL-3.0) | `3.7.1` / `13070105` (`2026-07-14`) | Actively maintained 2026 media player; leverages hardware H.264/MPEG-4/VC-1 decode up to 1080p30 | `0c316a06fdb44efbdaa9ba7f39c7fd7d5b4efc0e61b2b7a94a008e7625f699cd` |
+| **Open Camera** *(optional example)* | Open Camera (GPL-3.0) | `1.53.1` / `90` (`2024-06-04`) | Last Open Camera version supporting Android 4.3; adds manual ISO/exposure/focus, grid overlays, and HDR | `3b58721af4a79f42f5e6f6832a998493719b519f0d65d942d15a9593845049e4` |
+| **Chroma Doze** *(optional example)* | ChromaDoze (GPL-3.0) | `4.4` / `30` (`2025-07-27`) | Clean open-source bedside white-noise generator with live frequency shaping and low CPU use | `79823921cfeb823a750af156d902a067fa013eb404dde7ba44058ac76e8f0e1f` |
+| **Fennec F-Droid** *(optional example)* | Mozilla / F-Droid (MPL-2.0) | `68.12.0` / `689400` (`2020-08-28`) | Last Firefox-based browser compiled for Android 4.3; bundles its own NSS TLS 1.3 stack as a backup browser | `22ae009aedbe64c528ceb16021a9c23c4f7c68269849cd5a8c7a2f20136217e4` |
+| **term51** *(optional example)* | [bb10root/term51](https://github.com/bb10root/term51) (MIT) | `v0.0.2` (native `.bar`, replaces Term49) | Updated native BB10 terminal emulator with bundled `busybox` and `dropbear` SSH client; auto-installed when placed in `leap/apks/` | `63a8fa5e0633c4955b55287980ce1204e2bf3cf8532919fe9f53b67a881fb92d` |
 
 *(Native BlackBerry apps that still work well offline/standard: **BlackBerry Hub** for IMAP/POP/SMTP/Exchange/SMS, **Docs To Go**, **Remember**, **Password Keeper**, **Calculator**, **Clock**, **Calendar**, **Contacts**, **File Manager**, **Pictures/Videos/Music**, and **Assistant** for offline local device search.)*
 
@@ -57,14 +59,14 @@ It is a 2015 phone with a dual-core 1.5 GHz Krait CPU, 2 GB RAM, and Android 4.3
 
 - **Pocket e-reader & document viewer:** KOReader v2026.07.1 on a sharp 5-inch 720p screen with microSD storage and multi-day standby battery.
 - **Offline media player & bedside white-noise machine:** VLC 3.7.1 with hardware 1080p H.264 decode, 3.5 mm headphone jack, and Chroma Doze 4.4.
-- **Distraction-free web lookup & IMAP email:** Native **AL Browser** (TLS 1.3, fast Mobile mode) plus **BlackBerry Hub** for standard email/calendar without modern smartphone clutter.
+- **Smooth YouTube & distraction-free modern web:** Native **AL Browser** (TLS 1.3, 30 fps 480p/720p NEON YouTube with portrait/landscape auto-rotation and large native fullscreen controls, ad/font blockers, Reader Mode, zero-RAM tabs) plus **BlackBerry Hub** for standard IMAP email without modern smartphone clutter.
 - **Simple camera, voice notes, and offline utilities:** Open Camera, Voice Recorder, offline calculator/notes, and classic ARMv7 Android 4.x apps.
 
 ---
 
 ## Quick Start
 
-### 1. First-time flash and full restore (Linux only)
+### 1. First-time flash and full restore (tested on Linux)
 Once you have downloaded the prerequisites below into `leap/firmware/` and `leap/v4root/`:
 
 ```sh
@@ -155,14 +157,15 @@ Download these public prerequisites into git-ignored folders:
 | --- | --- | --- | --- |
 | Stock autoloader `Z30_10.3.3.3216_STA100.exe` (3.07 GB, shared by Z30, Classic, and Leap; use your model's 10.3.3 autoloader for Z10/Q10/Passport) | `leap/firmware/` | [Internet Archive (`z30-10333216-sta100`)](https://archive.org/details/z30-10333216-sta100) | MD5 `497e5a918a214c09f944fb921d3c8c19` |
 | AutoRoot v4.5 toolkit (`autoroot_v4.zip` + `v4.5.zip` overlay) | `leap/v4root/` | [bb10.root.sx](https://bb10.root.sx/blog/autoroot-back-to-the-roots) | Includes [`bb10mt`](https://github.com/bb10root/bb10mt) v0.6 (`batch` mode), `libscs.so.1`, `libslog2.so.1`, and `/var/rootdata/installer` |
-| [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain (only needed to rebuild `tls12_unlock.so` or AL Browser) | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | See [../playbook/README.md](../playbook/README.md) |
+| [Psyden57](https://github.com/Psyden57) GCC 9.3 toolchain *(optional: only needed to build `tls12_unlock.so` or AL Browser from source instead of running `common/scripts/fetch-prebuilt.sh`)* | `playbook/sdk/psyden-gcc9/playbook-gcc9/` | [Psyden57/BB-PlayBook-gcc-9.3.0](https://github.com/Psyden57/BB-PlayBook-gcc-9.3.0) | See [../playbook/README.md](../playbook/README.md) |
 
 High-level Linux flash & root steps (full walkthrough in [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md)):
 
-1. **Host setup:** Install `fuse2` and `libusb`, copy [../common/51-blackberry.rules](../common/51-blackberry.rules) to `/etc/udev/rules.d/`, and add a `bb10` host block to `~/.ssh/config` (`HostName 169.254.0.1`, `User root`, `IdentityFile ~/.ssh/bb10_leap`, `Ciphers aes128-ctr`, `HostKeyAlgorithms +ssh-rsa`, `PubkeyAcceptedAlgorithms +ssh-rsa`; see [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md)).
-2. **Preflight check:** Run `leap/scripts/flash-bb10.sh --check` (verifies `bb10mt`, `libfuse.so.2`, Leap ID `06002e0a=LDR_29` in `bb10mt.ini`, and `patch.txt`).
-3. **Flash stock + AutoRoot v4.5:** Run `leap/scripts/flash-bb10.sh --all --pubkey ~/.ssh/bb10_leap.pub` (or `--stock` and `--root` separately). It splits the autoloader, generates a unique PEM RSA host key, bakes `/var/addons/afterlife` + USB-only SSH + default Do Not Disturb + Mozilla 2026 CAs + TLS 1.2 shim into the `.0.unsigned` AutoRoot image, and flashes hands-free over USB with automatic BootROM retries and wrong-password abort protection.
-4. **Run Quick Start above (`leap/scripts/setup-bb10.sh`).**
+1. **Pre-built open-source binaries (recommended, skips cross-compiling):** Run `common/scripts/fetch-prebuilt.sh` to download `libtls12_unlock.so` and AL Browser from [GitHub Releases](https://github.com/veerman/blackberry-afterlife/releases) (or pass `--core-only` if you do not want AL Browser).
+2. **Host setup:** Install `fuse2` and `libusb`, copy [../common/51-blackberry.rules](../common/51-blackberry.rules) to `/etc/udev/rules.d/`, and add a `bb10` host block to `~/.ssh/config` (`HostName 169.254.0.1`, `User root`, `IdentityFile ~/.ssh/bb10_leap`, `Ciphers aes128-ctr`, `HostKeyAlgorithms +ssh-rsa`, `PubkeyAcceptedAlgorithms +ssh-rsa`; see [notes/flashing-bb10-from-linux.md](notes/flashing-bb10-from-linux.md)).
+3. **Preflight check:** Run `leap/scripts/flash-bb10.sh --check` (verifies `bb10mt`, `libfuse.so.2`, Leap ID `06002e0a=LDR_29` in `bb10mt.ini`, and `patch.txt`).
+4. **Flash stock + AutoRoot v4.5:** Run `leap/scripts/flash-bb10.sh --all --pubkey ~/.ssh/bb10_leap.pub` (or `--stock` and `--root` separately). It splits the autoloader, generates a unique PEM RSA host key, bakes `/var/addons/afterlife` + USB-only SSH + default Do Not Disturb + Mozilla 2026 CAs + TLS 1.2 shim into the `.0.unsigned` AutoRoot image, and flashes hands-free over USB with automatic BootROM retries and wrong-password abort protection.
+5. **Run Quick Start above (`leap/scripts/setup-bb10.sh`).**
 
 ---
 
@@ -177,5 +180,5 @@ High-level Linux flash & root steps (full walkthrough in [notes/flashing-bb10-fr
 | [scripts/sync-cacerts.sh](scripts/sync-cacerts.sh), [src/tls12_unlock.c](src/tls12_unlock.c), [scripts/deploy-tls12.sh](scripts/deploy-tls12.sh) | Android 4.3 + native BB10 OpenSSL Mozilla 2026 CA store + clean-room TLS 1.2 & ECDHE-GCM shim |
 | [scripts/debloat-dead-apps.sh](scripts/debloat-dead-apps.sh) | Uninstalls 16 dead cloud apps via `on -u upd /bin/sh` (14 also stripped at image-build time in `--v4`, preserving `sys.appworld` and `sys.smartcard` required by AutoRoot v4.5) and blocks Amazon reinstall |
 | [scripts/install-apk.sh](scripts/install-apk.sh) | Headless CLI `.apk` installer using BB10's official collaborative `QNXInstallerService` (`on -u 810:10011` `pm install -r`), atomically registering `/data/data/<pkg>` in Android `PackageManager` and waiting for the async `/apps/<pkg>.*` Home Screen wrapper |
-| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the clean Home Screen layout (putting AL Browser, installed APKs, and `term51` first, plus any extra installed user APKs on Page 1), adds a native 1-tap `settings://devmode` **Dev Mode** shortcut, and reboots cleanly |
+| [scripts/apply-layout.sh](scripts/apply-layout.sh), [layout/core.personal](layout/core.personal) | Applies the clean Home Screen layout: Page 1 holds optional AL Browser (tile 1), all installed Android APKs, optional `term51`, then F-Droid, Dev Mode (`settings://devmode`), and Settings; Page 2+ holds all native BlackBerry 10 apps starting with Clock, Calculator, Calendar, File Manager, Pictures, Videos, Music, Remember, Docs To Go, and Hub; reboots cleanly |
 | [scripts/check-health.sh](scripts/check-health.sh) | Read-only pass/skip/warn verification (non-zero exit on warnings) of clock, AutoRoot v4.5, USB SSH, hardening, dead daemons, Amazon block, Android + native CAs, TLS 1.2 shim, optional AL Browser, optional `term51`, and optional F-Droid static Android 4.3 catalog |

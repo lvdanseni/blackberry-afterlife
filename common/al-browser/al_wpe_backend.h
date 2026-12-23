@@ -20,6 +20,12 @@ void al_wpe_view_set_geometry(struct wpe_view_backend *backend,
                               int32_t x, int32_t y,
                               uint32_t width, uint32_t height);
 
+/* Update child window rotation (0/90/180/270) and viewport geometry dynamically. */
+void al_wpe_view_set_orientation(struct wpe_view_backend *backend,
+                                 int32_t rotation,
+                                 int32_t x, int32_t y,
+                                 uint32_t width, uint32_t height);
+
 #ifdef __cplusplus
 }
 #endif

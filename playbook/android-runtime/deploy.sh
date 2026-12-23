@@ -78,6 +78,9 @@ SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o Serve
 [ -n "${BB10_SSH_CONTROL_PATH:-}" ] && SSH_OPTS+=(-o "ControlPath=${BB10_SSH_CONTROL_PATH}")
 
 echo "=== 1. Ensuring all shims, patched syslibs, BAR, PBLauncher, keymaps, and CAs are built ==="
+if [ ! -f "$OUT/shims/libbb10_compat.so.1" ] || [ ! -f "$OUT/bin/android43_ctl" ] || [ ! -f "$OUT/android43-host.bar" ] || [ ! -f "$OUT/PBLauncher.apk" ]; then
+    echo "Tip: run common/scripts/fetch-prebuilt.sh to download pre-built binaries and skip cross-compiling."
+fi
 [ -f "$OUT/shims/libbb10_compat.so.1" ] && [ -f "$OUT/bin/android43_ctl" ] || python3 "$SCRIPT_DIR/build_shims.py"
 [ -f "$OUT/patched_syslib/libdvm.so" ] || python3 "$SCRIPT_DIR/patch_rel32.py"
 [ -f "$OUT/android43-host.bar" ] || python3 "$SCRIPT_DIR/package_bar.py"
@@ -86,32 +89,60 @@ echo "=== 1. Ensuring all shims, patched syslibs, BAR, PBLauncher, keymaps, and 
 [ -d "$OUT/cacerts" ] || python3 "$SCRIPT_DIR/sync_cacerts.py"
 
 echo "=== 2. Assembling PlayBook-tuned /var/bb10rt archive ==="
+# The private mktemp directory protects host staging. Installed runtime paths
+# require traversal by Android processes running with non-root service IDs.
+umask 022
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/bb10rt/phase2" "$STAGE/bb10rt/shims" "$STAGE/bb10rt/logs" "$STAGE/bb10rt/data/misc/keychain/cacerts-added"
 
 cp -a "$BB10_NATIVE" "$STAGE/bb10rt/native"
+find "$STAGE/bb10rt/native" -type d -exec chmod a+rx {} +
+find "$STAGE/bb10rt/native" -type f -exec chmod a+r {} +
+# The extracted firmware preserves read-only QNX file modes. Open only
+# the staged files and target directories we will replace, keeping the extracted originals intact.
+for target_dir in "" system/lib system/usr/keylayout system/usr/keychars system/etc/security/cacerts; do
+    [ ! -d "$STAGE/bb10rt/native/$target_dir" ] || chmod u+w "$STAGE/bb10rt/native/$target_dir"
+done
+for replacement in "$OUT/patched_syslib/"*.so; do
+    chmod u+w "$STAGE/bb10rt/native/system/lib/$(basename "$replacement")"
+done
+for replacement in default.cfg init.cfg system/usr/keylayout/BlackBerry.kl system/usr/keychars/BlackBerry.kcm; do
+    [ ! -e "$STAGE/bb10rt/native/$replacement" ] || chmod u+w "$STAGE/bb10rt/native/$replacement"
+done
 cp "$OUT/patched_syslib/"*.so "$STAGE/bb10rt/native/system/lib/"
 cp "$OUT/keymaps/BlackBerry.kl" "$STAGE/bb10rt/native/system/usr/keylayout/BlackBerry.kl"
 cp "$OUT/keymaps/BlackBerry.kcm" "$STAGE/bb10rt/native/system/usr/keychars/BlackBerry.kcm"
 
 cp "$OUT/shims/"*.so* "$STAGE/bb10rt/shims/"
 cp "$OUT/bin/bb10_exec" "$OUT/bin/android43_ctl" "$OUT/bin/pb_grab" "$STAGE/bb10rt/"
+# The ownership repair is included in local source builds. Older prebuilt
+# bundles may omit it; their existing deployment workflow remains valid.
+if [ -f "$OUT/bin/uid-owner-repair" ]; then
+    cp "$OUT/bin/uid-owner-repair" "$STAGE/bb10rt/"
+fi
 cp "$SCRIPT_DIR/scripts/a43" "$SCRIPT_DIR/scripts/start-android43.sh" "$SCRIPT_DIR/scripts/stop-android43.sh" "$STAGE/bb10rt/"
 cp "$OUT/PBLauncher.apk" "$STAGE/bb10rt/"
+# Replace the 204 obsolete 2013 stock certs in system/etc/security/cacerts with the clean
+# 118 SHA-1 2026 Mozilla roots (eliminates ~4x GnuTLS CA-load overhead in VLC/NDK apps).
+rm -f "$STAGE/bb10rt/native/system/etc/security/cacerts/"*.0
+cp "$OUT/cacerts/"*.0 "$STAGE/bb10rt/native/system/etc/security/cacerts/"
 cp "$OUT/cacerts/"*.0 "$STAGE/bb10rt/data/misc/keychain/cacerts-added/"
 
-# Tune default.cfg and init.cfg for PlayBook's 1 GB non-overcommit QNX RAM (48m/64m heaps)
+# Tune default.cfg and init.cfg for PlayBook's 1 GB non-overcommit QNX RAM (48m/96m heaps)
+# and enable true 90-degree Android screen rotation (ro.qnx.rotation_enabled=1).
 cp "$STAGE/bb10rt/native/default.cfg" "$STAGE/bb10rt/phase2/default.cfg"
 cat <<'EOF' >> "$STAGE/bb10rt/phase2/default.cfg"
 dalvik.vm.heapgrowthlimit=48m
-dalvik.vm.heapsize=64m
+dalvik.vm.heapsize=96m
 ro.qnx.vm.heapgrowthlimit.low=48m
 ro.qnx.vm.heapgrowthlimit=48m
 ro.qnx.vm.heapgrowthlimit.high=48m
-ro.qnx.vm.heapsize.low=64m
-ro.qnx.vm.heapsize=64m
-ro.qnx.vm.heapsize.high=64m
+ro.qnx.vm.heapsize.low=96m
+ro.qnx.vm.heapsize=96m
+ro.qnx.vm.heapsize.high=96m
+ro.qnx.rotation_enabled=1
+ro.qnx.rotation.animation=none
 EOF
 
 python3 - "$STAGE/bb10rt/native/init.cfg" "$STAGE/bb10rt/phase2/init.cfg" <<'PY'
@@ -127,9 +158,10 @@ for old, new in [
     ("setprop ro.qnx.vm.heapgrowthlimit.low 128m", "setprop ro.qnx.vm.heapgrowthlimit.low 48m"),
     ("setprop ro.qnx.vm.heapgrowthlimit 256m", "setprop ro.qnx.vm.heapgrowthlimit 48m"),
     ("setprop ro.qnx.vm.heapgrowthlimit.high 384m", "setprop ro.qnx.vm.heapgrowthlimit.high 48m"),
-    ("setprop ro.qnx.vm.heapsize.low 128m", "setprop ro.qnx.vm.heapsize.low 64m"),
-    ("setprop ro.qnx.vm.heapsize 256m", "setprop ro.qnx.vm.heapsize 64m"),
-    ("setprop ro.qnx.vm.heapsize.high 384m", "setprop ro.qnx.vm.heapsize.high 64m"),
+    ("setprop ro.qnx.vm.heapsize.low 128m", "setprop ro.qnx.vm.heapsize.low 96m"),
+    ("setprop ro.qnx.vm.heapsize 256m", "setprop ro.qnx.vm.heapsize 96m"),
+    ("setprop ro.qnx.vm.heapsize.high 384m", "setprop ro.qnx.vm.heapsize.high 96m"),
+    ("setprop ro.qnx.rotation.animation navigator", "setprop ro.qnx.rotation.animation none\n    setprop ro.qnx.rotation_enabled 1"),
 ]:
     assert old in txt, f"Expected line missing in init.cfg: {old}"
     txt = txt.replace(old, new)
@@ -158,8 +190,10 @@ if [ "$CLEAN" -eq 1 ]; then
 elif [ -d /var/bb10rt ]; then
     echo "Preserving existing /var/bb10rt/data (pass --clean for a full reset)..."
     rm -rf /var/bb10rt/native /var/bb10rt/phase2 /var/bb10rt/shims /var/bb10rt/logs
+    rm -f /var/bb10rt/data/misc/keychain/cacerts-added/*.0
     rm -f /var/bb10rt/bb10_exec /var/bb10rt/android43_ctl /var/bb10rt/pb_grab \
-          /var/bb10rt/a43 /var/bb10rt/start-android43.sh /var/bb10rt/stop-android43.sh \
+          /var/bb10rt/uid-owner-repair /var/bb10rt/a43 \
+          /var/bb10rt/start-android43.sh /var/bb10rt/stop-android43.sh \
           /var/bb10rt/PBLauncher.apk
 fi
 unzip -oq /var/tmp/bb10rt.zip -d /var
@@ -174,6 +208,7 @@ done
 chmod 1777 /tmp
 chmod 755 /var/bb10rt/bb10_exec /var/bb10rt/android43_ctl /var/bb10rt/pb_grab /var/bb10rt/a43 /var/bb10rt/start-android43.sh /var/bb10rt/stop-android43.sh
 chmod 755 /var/bb10rt/shims/*.so*
+[ ! -f /var/bb10rt/uid-owner-repair ] || chmod 755 /var/bb10rt/uid-owner-repair
 chmod 755 /var/bb10rt/native/system/bin/* /var/bb10rt/native/system/xbin/* 2>/dev/null || true
 find /var/bb10rt/native /var/bb10rt/phase2 -name "*.cfg" -o -name "*.prop" | while read f; do
     chown 0:0 "$f"
@@ -212,7 +247,8 @@ if ! echo "$PB_RES" | grep -q "^Success"; then
     echo "ERROR: PBLauncher.apk install did not report Success" >&2
     exit 1
 fi
-for apk in "${EXTRA_APKS[@]}"; do
+# macOS /bin/bash 3.2 treats an empty array as unbound under set -u.
+for apk in ${EXTRA_APKS[@]+"${EXTRA_APKS[@]}"}; do
     if [ ! -f "$apk" ]; then
         echo "ERROR: APK not found: $apk" >&2
         exit 1
@@ -315,10 +351,21 @@ if [ -d /var/bb10rt/data/data/org.videolan.vlc ]; then
 <?xml version="1.0" encoding="utf-8" standalone="yes" ?>
 <map>
     <string name="opengl">0</string>
-    <string name="hardware_acceleration">1</string>
+    <string name="hardware_acceleration">2</string>
     <string name="deblocking">-1</string>
-    <boolean name="first_run" value="false" />
+    <string name="custom_libvlc_options">--gnutls-priorities=NORMAL:-CHACHA20-POLY1305</string>
+    <int name="first_run" value="13070105" />
+    <int name="video_hud_timeout_in_s" value="8" />
     <boolean name="onboarding_done" value="true" />
+    <boolean name="app_onboarding_done" value="true" />
+    <boolean name="auto_rescan" value="false" />
+    <boolean name="enable_seek_buttons" value="true" />
+    <boolean name="video_player_tips_shown" value="true" />
+    <boolean name="audioplayer_tips_shown" value="true" />
+    <boolean name="playlist_tips_shown" value="true" />
+    <int name="pref_restore_video_tips_shown" value="99" />
+    <boolean name="widgets_tips_shown" value="true" />
+    <boolean name="pref_show_video_settings_disclaimer" value="false" />
 </map>
 EOF
         chmod -R 777 /var/bb10rt/data/data/org.videolan.vlc/shared_prefs

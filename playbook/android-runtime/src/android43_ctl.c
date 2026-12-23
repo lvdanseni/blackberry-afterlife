@@ -39,8 +39,14 @@ static const char *INSTALL_RES_TMP   = "/tmp/android43_install_res.tmp";
 static const char *STAGED_APK_HOST   = "/var/bb10rt/data/local/tmp/pb_install.apk";
 static const char *STAGED_APK_ANDR   = "/data/local/tmp/pb_install.apk";
 static const char *RUNLEVEL_FILE     = "/dev/shmem/runlevel";
+static const char *VOL_FILE          = "/tmp/android43_vol";
+static const char *ORIENT_FILE       = "/tmp/android43_orient";
+static const char *STAGE_FILE        = "/tmp/android43_stage";
+static const char *READY_FILE        = "/tmp/android43_ready";
+static const char *START_LOCK_PID    = "/var/tmp/start-android43.lock/pid";
 
 static volatile sig_atomic_t g_shutdown_req = 0;
+static int g_portrait_mode = 0;
 
 static void on_term_signal(int sig) {
     (void)sig;
@@ -391,18 +397,113 @@ static void get_foreground_pkgs(char *cur_focus, size_t cur_sz, char *focus_app,
     }
 }
 
-static void handle_kill_foreground(void) {
-    char pkg[128] = {0};
-    char focus_app[128] = {0};
-    get_foreground_pkgs(pkg, sizeof(pkg), focus_app, sizeof(focus_app));
+static void write_tmp_int(const char *path, int val) {
+    char buf[32];
+    int n = snprintf(buf, sizeof(buf), "%d\n", val);
+    if (n <= 0) return;
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) return;
+    (void)write(fd, buf, (size_t)n);
+    close(fd);
+    chmod(path, 0666);
+}
 
-    const char *target = (pkg[0] && is_safe_pkg(pkg)) ? pkg :
-                         (focus_app[0] && is_safe_pkg(focus_app)) ? focus_app : NULL;
-    if (target) {
-        char *stop_argv[] = {"/var/bb10rt/a43", "am", "force-stop", (char *)target, NULL};
-        run_cmd_wait("/var/bb10rt/a43", stop_argv, 15);
+static void sync_volume_file(void) {
+    int fd = open("/pps/services/audio/status", O_RDONLY);
+    if (fd < 0) return;
+    char buf[4096];
+    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0) return;
+    buf[n] = '\0';
+    char *p = strstr(buf, "output.speaker.volume:n:");
+    if (!p) return;
+    int pct = (int)(atof(p + 24) + 0.5);
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    write_tmp_int(VOL_FILE, pct);
+}
+
+static int is_safe_tz(const char *s) {
+    if (!s || !s[0] || strlen(s) > 64) return 0;
+    for (const char *p = s; *p; p++) {
+        if (!(isalnum((unsigned char)*p) || *p == '/' || *p == '_' || *p == '-' || *p == '+')) {
+            return 0;
+        }
     }
+    return 1;
+}
 
+/*
+ * BB10's QNXSettingsSync subscribes to /pps/services/clock/status and passes
+ * PlayBook's raw POSIX TZ string (e.g. EST5EDT,M3.2.0,M11.1.0) to Android's
+ * AlarmManager.setTimeZone(), which fails Java tzdata lookup and overwrites
+ * persist.sys.timezone with "GMT". Keep Android 4.3 locked to the canonical
+ * IANA timezone saved in /var/bb10rt/timezone by sync-time.sh.
+ */
+static void sync_android_timezone(void) {
+    if (access("/tmp/android43_ready", F_OK) != 0) return;
+    char want[80] = {0};
+    FILE *fw = fopen("/var/bb10rt/timezone", "r");
+    if (!fw) return;
+    if (!fgets(want, sizeof(want), fw)) { fclose(fw); return; }
+    fclose(fw);
+    size_t wl = strlen(want);
+    while (wl > 0 && (want[wl - 1] == '\n' || want[wl - 1] == '\r')) want[--wl] = '\0';
+    if (!is_safe_tz(want)) return;
+
+    char cur[80] = {0};
+    FILE *fc = fopen("/var/bb10rt/data/property/persist.sys.timezone", "r");
+    if (fc) {
+        size_t n = fread(cur, 1, sizeof(cur) - 1, fc);
+        fclose(fc);
+        cur[n] = '\0';
+        while (n > 0 && (cur[n - 1] == '\n' || cur[n - 1] == '\r')) cur[--n] = '\0';
+    }
+    if (strcmp(cur, want) == 0) return;
+
+    char *sp_argv[] = {"/var/bb10rt/a43", "/system/bin/setprop", "persist.sys.timezone", want, NULL};
+    run_cmd_wait("/var/bb10rt/a43", sp_argv, 10);
+    char *bc_argv[] = {
+        "/var/bb10rt/a43", "am", "broadcast", "-a",
+        "android.intent.action.TIMEZONE_CHANGED", "--es", "time-zone", want, NULL
+    };
+    run_cmd_wait("/var/bb10rt/a43", bc_argv, 15);
+}
+
+static void adjust_volume(int up) {
+    int fd = open("/pps/services/audio/control", O_RDWR);
+    if (fd >= 0) {
+        const char *msg = up
+            ? "msg::increase_output_level\nid::1\ndat:json:{}\n"
+            : "msg::decrease_output_level\nid::1\ndat:json:{}\n";
+        (void)write(fd, msg, strlen(msg));
+        usleep(80000);
+        char resp[512];
+        (void)read(fd, resp, sizeof(resp));
+        close(fd);
+    }
+    sync_volume_file();
+}
+
+static void handle_toggle_orient(void) {
+    g_portrait_mode = !g_portrait_mode;
+    write_tmp_int(ORIENT_FILE, g_portrait_mode);
+    /* True 90-degree display rotation lock via native /system/bin/service
+     * (requires ro.qnx.rotation_enabled=1 in init.cfg).
+     * Verified from framework.odex IWindowManager$Stub and PlayBook PhoneWindowManager:
+     *   65 = TRANSACTION_freezeRotation(int rotation)
+     *   0  = Surface.ROTATION_0 (Landscape 1024x600)
+     *   3  = Surface.ROTATION_270 (PlayBook mPortraitRotation, Portrait 600x1024) */
+    const char *rot = g_portrait_mode ? "3" : "0";
+    char *argv[] = {
+        "/var/bb10rt/a43", "service", "call", "window", "65",
+        "i32", (char *)rot, NULL
+    };
+    run_cmd_wait("/var/bb10rt/a43", argv, 8);
+}
+
+static void ensure_screen_on_and_home(void) {
     char *wake_argv[] = {
         "/bin/sh", "-c",
         "if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q 'mScreenOn=false'; then "
@@ -414,7 +515,62 @@ static void handle_kill_foreground(void) {
     run_cmd_wait("/var/bb10rt/a43", home_argv, 15);
 }
 
+static void handle_close_foreground(int force_immediately) {
+    char pkg[128] = {0};
+    char focus_app[128] = {0};
+    get_foreground_pkgs(pkg, sizeof(pkg), focus_app, sizeof(focus_app));
+
+    const char *target = (pkg[0] && is_safe_pkg(pkg)) ? pkg :
+                         (focus_app[0] && is_safe_pkg(focus_app)) ? focus_app : NULL;
+    if (target) {
+        int exited_gracefully = 0;
+        if (!force_immediately) {
+            /* Try graceful exit first by sending Back up to 3 times */
+            for (int attempt = 0; attempt < 3; attempt++) {
+                char *back_argv[] = {"/var/bb10rt/a43", "input", "keyevent", "4", NULL};
+                run_cmd_wait("/var/bb10rt/a43", back_argv, 8);
+                usleep(400000);
+                char cur[128] = {0};
+                char app[128] = {0};
+                get_foreground_pkgs(cur, sizeof(cur), app, sizeof(app));
+                if (strcmp(cur, target) != 0 && strcmp(app, target) != 0) {
+                    exited_gracefully = 1;
+                    break;
+                }
+            }
+        }
+        if (!exited_gracefully) {
+            char *stop_argv[] = {"/var/bb10rt/a43", "am", "force-stop", (char *)target, NULL};
+            run_cmd_wait("/var/bb10rt/a43", stop_argv, 15);
+        }
+    }
+
+    ensure_screen_on_and_home();
+}
+
+static void write_stage_text(const char *text) {
+    int fd = open(STAGE_FILE, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) return;
+    (void)write(fd, text, strlen(text));
+    close(fd);
+    chmod(STAGE_FILE, 0666);
+}
+
+static int is_start_locked(void) {
+    FILE *f = fopen(START_LOCK_PID, "r");
+    if (!f) return 0;
+    long pid = 0;
+    int got = fscanf(f, "%ld", &pid);
+    fclose(f);
+    if (got == 1 && pid > 1) {
+        if (kill((pid_t)pid, 0) == 0 || errno == EPERM) return 1;
+    }
+    return 0;
+}
+
 static void run_start_async(void) {
+    unlink(READY_FILE);
+    write_stage_text("5|STARTING RUNTIME...\n");
     pid_t pid = fork();
     if (pid == 0) {
         /* Double-fork so start-android43.sh is reaped cleanly */
@@ -541,6 +697,13 @@ int main(void) {
     unlink(INSTALL_REQ_FILE);
     unlink(INSTALL_RES_FILE);
     unlink(INSTALL_RES_TMP);
+    if (!is_android43_running()) {
+        unlink(READY_FILE);
+        unlink(STAGE_FILE);
+    }
+    g_portrait_mode = 0;
+    write_tmp_int(ORIENT_FILE, 0);
+    sync_volume_file();
     time_t last_boot_attempt = 0;
     int saw_active_runlevel = (read_runlevel() >= 2);
     unsigned int tick = 0;
@@ -560,9 +723,13 @@ int main(void) {
                 return 0;
             }
         }
+        if ((tick % 50) == 0) {
+            sync_volume_file();
+            sync_android_timezone();
+        }
 
         /* 1. One-tap auto-start when live Android 4.3 BAR is opened after reboot */
-        if (!is_android43_running() && check_host_group_alive()) {
+        if (!is_android43_running() && !is_start_locked() && check_host_group_alive()) {
             time_t now = time(NULL);
             if (now - last_boot_attempt >= 45) {
                 last_boot_attempt = now;
@@ -570,10 +737,28 @@ int main(void) {
             }
         }
 
-        /* 2. Dispatch App Switcher / keyboard commands */
+        /* 2. Dispatch App Switcher / keyboard commands.
+         * Gate Android a43 commands on READY_FILE so a mid-boot launch can never hit
+         * a half-initialized ActivityManagerService and crash system_server. */
+        int a43_ready = (access(READY_FILE, F_OK) == 0);
         char line[160] = {0};
         if (read_complete_line(CMD_FILE, line, sizeof(line))) {
-            if (strncmp(line, "launch ", 7) == 0 && is_safe_component(line + 7)) {
+            if (strcmp(line, "vol_up") == 0) {
+                adjust_volume(1);
+            } else if (strcmp(line, "vol_down") == 0) {
+                adjust_volume(0);
+            } else if (strcmp(line, "stop_android") == 0) {
+                if (access("/var/bb10rt/stop-android43.sh", X_OK) == 0) {
+                    char *stop_argv[] = {"/bin/sh", "/var/bb10rt/stop-android43.sh", "--keep-ctl", NULL};
+                    run_cmd_wait("/bin/sh", stop_argv, 25);
+                }
+                unlink(READY_FILE);
+                unlink(STAGE_FILE);
+                /* Allow immediate 1-tap relaunch right after an intentional stop */
+                last_boot_attempt = 0;
+            } else if (!a43_ready) {
+                /* Drop non-volume Android commands while Android 4.3 is still booting */
+            } else if (strncmp(line, "launch ", 7) == 0 && is_safe_component(line + 7)) {
                 char *wake_argv[] = {
                     "/bin/sh", "-c",
                     "if /var/bb10rt/a43 /system/bin/dumpsys power 2>/dev/null | grep -q 'mScreenOn=false'; then "
@@ -592,14 +777,18 @@ int main(void) {
             } else if (strncmp(line, "stop ", 5) == 0 && is_safe_pkg(line + 5)) {
                 char *argv[] = {"/var/bb10rt/a43", "am", "force-stop", line + 5, NULL};
                 run_cmd_wait("/var/bb10rt/a43", argv, 15);
+            } else if (strcmp(line, "close_fg") == 0) {
+                handle_close_foreground(0);
             } else if (strcmp(line, "kill_fg") == 0) {
-                handle_kill_foreground();
+                handle_close_foreground(1);
+            } else if (strcmp(line, "toggle_orient") == 0) {
+                handle_toggle_orient();
             }
         }
 
         /* 3. Single-app RAM reclaim requested by PBLauncher on return to Home */
         char pkg[128] = {0};
-        if (read_complete_line(STOP_FILE, pkg, sizeof(pkg)) && is_safe_pkg(pkg)) {
+        if (a43_ready && read_complete_line(STOP_FILE, pkg, sizeof(pkg)) && is_safe_pkg(pkg)) {
             char cur_focus[128] = {0};
             char focus_app[128] = {0};
             get_foreground_pkgs(cur_focus, sizeof(cur_focus), focus_app, sizeof(focus_app));
@@ -611,7 +800,7 @@ int main(void) {
 
         /* 4. APK install/uninstall requests from PBLauncher InstallActivity */
         char req[512] = {0};
-        if (read_complete_line(INSTALL_REQ_FILE, req, sizeof(req))) {
+        if (a43_ready && read_complete_line(INSTALL_REQ_FILE, req, sizeof(req))) {
             handle_install_request(req);
         }
 

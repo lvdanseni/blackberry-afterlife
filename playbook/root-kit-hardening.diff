@@ -24,8 +24,8 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/opt/www/cgi/RLoggi
      sleep 0.5
  fi
  
-+# Stop unused PlayBook daemons to keep 1 GB RAM free (reclaims ~40 MB)
-+for svc in ema printd ebm pim; do
++# Stop unused and dead-cloud PlayBook daemons (reclaims RAM and halts dead BlackBerry URL polling)
++for svc in ema printd ebm pim bbidd bbio-cm bbio-drp bbio-httpproxy bbio-ippp paymentsystem appupdatenotifier; do
 +    /base/scripts/startup.sh "$svc" stop >/dev/null 2>&1 || true
 +done
 +
@@ -106,8 +106,8 @@ diff -ruN -x device-state.txt -x root.sh.pre-tls devuser-orig/root.sh devuser-ha
 \ No newline at end of file
 +/accounts/devuser/sshd-watchdog.sh &
 +
-+# 3. Stop unused PlayBook daemons to keep 1 GB RAM free (reclaims ~40 MB)
-+for svc in ema printd ebm pim; do
++# 3. Stop unused and dead-cloud PlayBook daemons (reclaims RAM and halts dead BlackBerry URL polling)
++for svc in ema printd ebm pim bbidd bbio-cm bbio-drp bbio-httpproxy bbio-ippp paymentsystem appupdatenotifier; do
 +    /base/scripts/startup.sh "$svc" stop >/dev/null 2>&1 || true
 +done
 +

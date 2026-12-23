@@ -52,7 +52,8 @@ import java.util.TimeZone;
  */
 public class LauncherActivity extends Activity {
 
-    private static final int COLUMNS = 6;
+    private static final int COLS_LANDSCAPE = 6;
+    private static final int COLS_PORTRAIT = 4;
     private static final Set<String> HIDDEN_PACKAGES = new HashSet<String>();
     static {
         HIDDEN_PACKAGES.add("com.local.pblauncher");
@@ -300,28 +301,10 @@ public class LauncherActivity extends Activity {
         center.addView(mDateText);
         bar.addView(center);
 
-        // Right: Settings & Refresh pills
-        LinearLayout right = new LinearLayout(this);
-        right.setOrientation(LinearLayout.HORIZONTAL);
-        right.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        right.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-
-        right.addView(buildTopPill("Settings", new View.OnClickListener() {
-            public void onClick(View v) {
-                launchComponent("com.android.settings", "com.android.settings.Settings");
-            }
-        }));
-
-        View spacer = new View(this);
-        right.addView(spacer, new LinearLayout.LayoutParams(dp(8), dp(1)));
-
-        right.addView(buildTopPill("Refresh", new View.OnClickListener() {
-            public void onClick(View v) {
-                reloadApps();
-                Toast.makeText(LauncherActivity.this, "Apps refreshed", Toast.LENGTH_SHORT).show();
-            }
-        }));
-        bar.addView(right);
+        // Right spacer so clock/date stays centered (Settings is in Built-in Apps below)
+        View rightSpacer = new View(this);
+        rightSpacer.setLayoutParams(new LinearLayout.LayoutParams(0, dp(1), 1.0f));
+        bar.addView(rightSpacer);
 
         barWrap.addView(bar, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -334,20 +317,6 @@ public class LauncherActivity extends Activity {
 
         updateClock();
         return barWrap;
-    }
-
-    private View buildTopPill(String text, View.OnClickListener onClick) {
-        TextView btn = new TextView(this);
-        btn.setText(text);
-        btn.setTextColor(Color.WHITE);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        btn.setTypeface(Typeface.DEFAULT_BOLD);
-        btn.setGravity(Gravity.CENTER);
-        btn.setPadding(dp(12), dp(6), dp(12), dp(6));
-        btn.setBackgroundDrawable(makePillBg(0x33FFFFFF, 0x664DA3FF, dp(6)));
-        btn.setClickable(true);
-        btn.setOnClickListener(onClick);
-        return btn;
     }
 
     private StateListDrawable makePillBg(int normalColor, int pressedColor, int radiusPx) {
@@ -525,14 +494,16 @@ public class LauncherActivity extends Activity {
     }
 
     private void addAppGrid(List<AppEntry> apps) {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int cols = (dm.widthPixels < dm.heightPixels) ? COLS_PORTRAIT : COLS_LANDSCAPE;
         int count = apps.size();
-        for (int i = 0; i < count; i += COLUMNS) {
+        for (int i = 0; i < count; i += cols) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setLayoutParams(new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-            for (int col = 0; col < COLUMNS; col++) {
+            for (int col = 0; col < cols; col++) {
                 int idx = i + col;
                 LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(
                         0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f);

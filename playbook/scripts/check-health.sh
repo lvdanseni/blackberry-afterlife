@@ -73,11 +73,11 @@ if pidin arg | grep -q "[s]shd-watchdog.sh"; then
 else
     warn "sshd-watchdog.sh not running"
 fi
-UNWANTED=$(pidin arg | grep -E "pimmain|ema\.pyc|EBMService|printd" | grep -v grep || true)
+UNWANTED=$(pidin arg | grep -E "pimmain|ema\.pyc|EBMService|printd|bbidd|bbio-|PaymentSystem|paymentsystem|appupdatenotifier|AppUpdateNotifier" | grep -v grep || true)
 if [ -n "$UNWANTED" ]; then
-    warn "unused PlayBook daemons running (ema/ebm/pim/printd)"
+    warn "unused or dead-cloud PlayBook daemons running"
 else
-    ok "unused PlayBook daemons stopped (+40 MB RAM saved)"
+    ok "unused and dead-cloud PlayBook daemons stopped"
 fi
 
 echo "=== SANDBOX /tmp, TLS 1.2 & AL BROWSER ==="
@@ -133,9 +133,9 @@ if [ -d /var/bb10rt ] || ls -d /apps/com.local.android43.* >/dev/null 2>&1; then
         *) warn "build.cfg permissions not 0644 (causes sdk=0): $BCFG" ;;
     esac
     if grep -q "ro.qnx.vm.heapgrowthlimit 48m" /var/bb10rt/phase2/init.cfg 2>/dev/null; then
-        ok "phase2/init.cfg tuned to 48m/64m heaps"
+        ok "phase2/init.cfg tuned to 48m/96m heaps"
     else
-        warn "phase2/init.cfg missing 48m/64m PlayBook heap tuning"
+        warn "phase2/init.cfg missing 48m/96m PlayBook heap tuning"
     fi
     A43_CAS=$(ls /var/bb10rt/data/misc/keychain/cacerts-added/*.0 2>/dev/null | awk "END{print NR+0}")
     if [ "$A43_CAS" -ge 100 ]; then
@@ -153,6 +153,26 @@ if [ -d /var/bb10rt ] || ls -d /apps/com.local.android43.* >/dev/null 2>&1; then
         fi
     else
         warn "qnx_settings.db missing"
+    fi
+    if [ -x /var/bb10rt/uid-owner-repair ] && [ -f /var/bb10rt/data/system/packages.xml ]; then
+        UID_OUT=$(LD_LIBRARY_PATH=/var/bb10rt/shims:/var/bb10rt/native/system/lib:/usr/lib/graphics/omap4430:/proc/boot:/lib:/usr/lib:/lib/dll \
+            LD_PRELOAD=/var/bb10rt/shims/libbb10_compat.so.1 \
+            /var/bb10rt/uid-owner-repair --check 2>&1 || true)
+        UID_SUM=$(echo "$UID_OUT" | grep "^Packages " | awk "END{print}")
+        case "$UID_SUM" in
+            *"eligible 0; changed 0; errors 0"*) ok "Android package UIDs consistent ($UID_SUM)" ;;
+            *) warn "Android package UID mismatch or repair check failed (${UID_SUM:-$UID_OUT})" ;;
+        esac
+    else
+        skip "uid-owner-repair check skipped (helper or packages.xml not present)"
+    fi
+    if [ -f /var/bb10rt/logs/p2-logcat.txt ]; then
+        UID_WARN=$(grep -iE "System UIDs|uidErrors|Mismatched uid" /var/bb10rt/logs/p2-logcat.txt 2>/dev/null | awk "NR<=3" || true)
+        if [ -n "$UID_WARN" ]; then
+            warn "PackageManager UID warnings in p2-logcat.txt: $UID_WARN"
+        else
+            ok "zero PackageManager UID warnings in last Android logcat"
+        fi
     fi
     echo "Running Android 4.3 processes:"
     if [ -f /tmp/android43_ready ] || pidin arg | grep -q "[a]ndroid43_host"; then
