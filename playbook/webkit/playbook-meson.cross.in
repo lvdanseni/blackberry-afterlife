@@ -8,8 +8,8 @@ pkg-config = '/usr/bin/pkg-config'
 [built-in options]
 c_args = ['-O2', '-march=armv7-a', '-mtune=cortex-a9', '-mfpu=neon', '-mfloat-abi=softfp', '-Wno-error=format', '-Wno-error=format-nonliteral', '-Wno-error=nonnull', '-I@PB_ROOT@/webkit/sysroot/include', '-include', '@PB_ROOT@/webkit/qnx-compat/qnx_compat.h']
 cpp_args = ['-O2', '-march=armv7-a', '-mtune=cortex-a9', '-mfpu=neon', '-mfloat-abi=softfp', '-I@PB_ROOT@/webkit/sysroot/include', '-include', '@PB_ROOT@/webkit/qnx-compat/qnx_compat.h']
-c_link_args = ['-shared-libgcc', '-L@PB_ROOT@/webkit/sysroot/lib', '-Wl,-rpath-link,@PB_ROOT@/webkit/sysroot/lib:@PB_ROOT@/sdk/psyden-gcc9/playbook-gcc9/qnx650/arm-blackberry-qnx8eabi/lib:@PB_ROOT@/sdk/psyden-gcc9/playbook-gcc9/qnx650/arm-blackberry-qnx8eabi/usr/lib:@PB_ROOT@/sdk/psyden-gcc9/playbook-gcc9/qnx650/x86_64-linux/arm-blackberry-qnx8eabi/lib/gcc/arm-blackberry-qnx8eabi/9.3.0']
-cpp_link_args = ['-shared-libgcc', '-L@PB_ROOT@/webkit/sysroot/lib', '-Wl,-rpath-link,@PB_ROOT@/webkit/sysroot/lib:@PB_ROOT@/sdk/psyden-gcc9/playbook-gcc9/qnx650/arm-blackberry-qnx8eabi/lib:@PB_ROOT@/sdk/psyden-gcc9/playbook-gcc9/qnx650/arm-blackberry-qnx8eabi/usr/lib:@PB_ROOT@/sdk/psyden-gcc9/playbook-gcc9/qnx650/x86_64-linux/arm-blackberry-qnx8eabi/lib/gcc/arm-blackberry-qnx8eabi/9.3.0']
+c_link_args = ['-shared-libgcc', '-L@PB_ROOT@/webkit/sysroot/lib', '-Wl,-rpath-link,@PB_ROOT@/webkit/sysroot/lib:@PB_ROOT@/sdk/psyden-gcc9/playbook-gcc9/qnx650/arm-blackberry-qnx8eabi/lib:@PB_ROOT@/sdk/psyden-gcc9/playbook-gcc9/qnx650/arm-blackberry-qnx8eabi/usr/lib:@PB_ROOT@/sdk/psyden-gcc9/playbook-gcc9/qnx650/x86_64-linux/arm-blackberry-qnx8eabi/lib/gcc/arm-blackberry-qnx8eabi/9.3.0', '-lqnxcompat']
+cpp_link_args = ['-shared-libgcc', '-L@PB_ROOT@/webkit/sysroot/lib', '-Wl,-rpath-link,@PB_ROOT@/webkit/sysroot/lib:@PB_ROOT@/sdk/psyden-gcc9/playbook-gcc9/qnx650/arm-blackberry-qnx8eabi/lib:@PB_ROOT@/sdk/psyden-gcc9/playbook-gcc9/qnx650/arm-blackberry-qnx8eabi/usr/lib:@PB_ROOT@/sdk/psyden-gcc9/playbook-gcc9/qnx650/x86_64-linux/arm-blackberry-qnx8eabi/lib/gcc/arm-blackberry-qnx8eabi/9.3.0', '-lqnxcompat']
 
 [properties]
 pkg_config_libdir = '@PB_ROOT@/webkit/sysroot/lib/pkgconfig'

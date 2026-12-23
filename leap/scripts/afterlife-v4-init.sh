@@ -14,6 +14,9 @@
 
 LOG=/tmp/afterlife-init.log
 DONE=/tmp/afterlife-init.done
+# Keep /var/rootdata at 0755: some builds left a sticky bit (drwxr-xr-t), which
+# fails hardening checks. Idempotent and safe on every boot.
+chmod 755 /var/rootdata 2>/dev/null || true
 FORCE=0
 NO_RESTART=0
 for arg in "$@"; do
@@ -226,18 +229,19 @@ if [ "$NEED_ANDROID_RESTART" -eq 1 ] && [ "$NO_RESTART" -eq 0 ]; then
         w=$((w + 2))
     done
     log "restarting Android runtime so zygote loads TLS 1.2 shim + CAs"
-    tries=0
-    while [ "$tries" -lt 8 ] && [ "$(ls -ld /proc/[0-9]*/as 2>/dev/null | grep -c ' android_')" -gt 0 ]; do
-        [ -e /dev/android/lowmemorykiller ] && echo shrink:-20 > /dev/android/lowmemorykiller 2>/dev/null || true
-        sleep 1
-        slay -f init 2>/dev/null || true
-        slay -f shrimp 2>/dev/null || true
-        for p in $(pidin -F "%a %A" 2>/dev/null | awk '/sys\.android|zygote|system_server|servicemanager|mediaserver|surfaceflinger|epolld|installd/ && !/awk/ {print $1}'); do
-            kill -9 "$p" 2>/dev/null || true
-        done
-        sleep 2
-        tries=$((tries + 1))
+    # NEVER write "shrink:-20" to /dev/android/lowmemorykiller: it makes LMK kill
+    # every process with oom_adj >= -20 (incl. system_server) and crashes the runtime.
+    for proc in init shrimp lowmemorykiller android_resmgr epolld logd binder; do
+        slay -f "$proc" 2>/dev/null || true
     done
+    for p in $(pidin -F "%a %A" 2>/dev/null | awk '/sys\.android|app_process|servicemanager|mediaserver|surfaceflinger|installd/ && !/awk/ {print $1}'); do
+        kill -9 "$p" 2>/dev/null || true
+    done
+    sleep 2
+    # A crashed runtime leaves a stale state::initializing PPS; launcher refuses a
+    # fresh msg::start until it is removed. Delete it so android_launcher reinitializes.
+    rm -f /pps/services/android/status
+    sleep 1
     print "msg::start\ndat::sys.android.gYABgKAOw1czN6neiAT72SGO.ns,ORIENTATION=0\nid::afterlife_tls" >> /pps/services/launcher/control 2>/dev/null || true
     # Wait for restarted Android runtime to reach state::running before marking init done
     w=0

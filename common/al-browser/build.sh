@@ -35,7 +35,7 @@ arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra -fPIC -shared \
     -I"$SCRIPT_DIR" \
     "$SCRIPT_DIR/wpe_backend_qnx.c" \
     -o "$OUT/lib/libWPEBackend-al.so" \
-    -L"$SYS/lib" -lwpe-1.0 -lglib-2.0 -lscreen -lsocket \
+    -L"$SYS/lib" -lwpe-1.0 -lglib-2.0 -lscreen -lsocket -lqnxcompat \
     -Wl,-soname,libWPEBackend-al.so
 
 echo "=== 2. Building al-browser ==="
@@ -55,7 +55,7 @@ arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra -shared-libgcc \
     -o "$OUT/bin/al-browser" \
     -L"$WPE/lib" -L"$OUT/lib" -L"$DIST/lib" -L"$SYS/lib" \
     -Wl,-rpath-link,"$OUT/lib:$DIST/lib:$SYS/lib:$SDKLIB/lib:$SDKLIB/usr/lib" \
-    -lWPEWebKit-1.1 -lWPEBackend-al -lwpe-1.0 -lcairo -lgobject-2.0 -lglib-2.0 -lbps -lscreen -lsocket
+    -lWPEWebKit-1.1 -lWPEBackend-al -lwpe-1.0 -lcairo -lgobject-2.0 -lglib-2.0 -lbps -lscreen -lsocket -lqnxcompat
 
 echo "=== 3. Building al-launcher ==="
 arm-blackberry-qnx8eabi-gcc -O2 -Wall -Wextra \

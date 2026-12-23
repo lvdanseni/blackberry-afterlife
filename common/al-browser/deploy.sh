@@ -61,6 +61,15 @@ if [ "$PLATFORM" = "bb10" ]; then
                 ;;
         esac
     done
+    # ICU 71 data library has a nonstandard soname "libicudataso.71" (no dot
+    # before "so") so it is NOT matched by the *.so* glob above. WebKit
+    # DT_NEEDEDs it explicitly; without it the browser fails with
+    # "Could not load library libicudataso.71" at startup.
+    if [ -f "$SYS/lib/libicudataso.71.1" ]; then
+        cp -L "$SYS/lib/libicudataso.71.1" "$STAGE/lib/libicudataso.71"
+    elif [ -f "$DIST/lib/libicudataso.71" ]; then
+        cp -a "$DIST/lib/libicudataso.71" "$STAGE/lib/libicudataso.71"
+    fi
     if [ -f "$SDK_GCC_LIB/libgcc_s.so.1" ]; then
         cp -L "$SDK_GCC_LIB/libgcc_s.so.1" "$STAGE/lib/libgcc_s.so.1"
     else
@@ -76,6 +85,14 @@ else
             *) cp -a "$f" "$STAGE/lib/$base" ;;
         esac
     done
+    # ICU 71 data soname is "libicudataso.71" (no dot before "so") so the
+    # *.so* glob above misses it. WebKit DT_NEEDEDs it explicitly; without it
+    # the browser fails with "Could not load library libicudataso.71".
+    if [ -f "$SYS/lib/libicudataso.71.1" ]; then
+        cp -L "$SYS/lib/libicudataso.71.1" "$STAGE/lib/libicudataso.71"
+    elif [ -f "$DIST/lib/libicudataso.71" ]; then
+        cp -a "$DIST/lib/libicudataso.71" "$STAGE/lib/libicudataso.71"
+    fi
     BAR_FILE="$OUT/al-browser-playbook.bar"
 fi
 

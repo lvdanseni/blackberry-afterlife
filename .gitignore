@@ -32,6 +32,9 @@ playbook/webkit/*
 !playbook/webkit/qnx-compat/
 !playbook/webkit/playbook-toolchain.cmake
 !playbook/webkit/playbook-meson.cross.in
+!playbook/webkit/build-deps.sh
+!playbook/webkit/build-webkit.sh
+!playbook/webkit/build-final.sh
 !playbook/webkit/pb-browser/
 playbook/webkit/pb-browser/*
 !playbook/webkit/pb-browser/sqlite_icu_shim.c
@@ -55,3 +58,5 @@ _review_then_delete/
 
 __pycache__/
 *.core
+.DS_Store
+.workbuddy/
