@@ -27,6 +27,8 @@
 #   --pubkey PATH       SSH public key to install into AutoRoot
 #                       (default: ~/.ssh/bb10_leap.pub if present)
 #   --rebuild           Force rebuilding AutoRoot .0.unsigned image
+#   --with-al-browser   Bake AL Browser runtime, BAR and first-boot setup into
+#                       the AutoRoot image (single-flash complete package)
 #   -h, --help          Show this help
 set -euo pipefail
 
@@ -43,6 +45,7 @@ AUTOLOADER="$LEAP_ROOT/firmware/Z30_10.3.3.3216_STA100.exe"
 PUBKEY="${BB_PUBKEY:-$HOME/.ssh/bb10_leap.pub}"
 PUBKEY_EXPLICIT=0
 REBUILD=0
+WITH_AL_BROWSER=0
 
 usage() {
     sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'
@@ -69,6 +72,10 @@ while [ $# -gt 0 ]; do
             ;;
         --rebuild)
             REBUILD=1
+            shift
+            ;;
+        --with-al-browser)
+            WITH_AL_BROWSER=1
             shift
             ;;
         -h|--help)
@@ -147,6 +154,10 @@ STOCK_DIR="$LEAP_ROOT/firmware/stock"
 STOCK_OS="$STOCK_DIR/${BASE_NAME}.0.signed"
 STOCK_RADIO="$STOCK_DIR/${BASE_NAME}.1.signed"
 ROOTED_OS="$ROOTED_DIR/${BASE_NAME}.0.unsigned"
+if [ "$WITH_AL_BROWSER" -eq 1 ]; then
+    ROOTED_OS="$ROOTED_DIR/${BASE_NAME}.0.full.unsigned"
+    AR_LABEL="AutoRoot v4.5 + AL Browser (full flash)"
+fi
 
 ensure_split() {
     if [ -f "$STOCK_OS" ] && [ -f "$STOCK_RADIO" ]; then
@@ -198,6 +209,130 @@ ensure_ssh_keys() {
     fi
     chmod 600 "$ssh_dir/ssh_host_rsa_key"
     chmod 644 "$ssh_dir/ssh_host_rsa_key.pub"
+}
+
+# Bake the full AL Browser runtime + BAR into patchdata so a single AutoRoot
+# flash gives a complete working browser without running setup-bb10.sh.
+# patch.txt already has `push "patchdata/var" "/var"`, so everything placed
+# under patchdata/var lands in the flashed UFS automatically.
+bake_albrowser_into_patchdata() {
+    local build_dir="$REPO_ROOT/common/al-browser/build"
+    local dist_dir="$REPO_ROOT/playbook/webkit/pb-browser/dist"
+    local target="$VROOT/patchdata/var/albrowser"
+    local bar="$build_dir/al-browser-bb10.bar"
+    local rd_dir="$VROOT/patchdata/var/rootdata"
+
+    [ -f "$bar" ] || { echo "ERROR: AL Browser BAR missing: $bar" >&2; exit 1; }
+    [ -f "$dist_dir/bin/WPEWebProcess" ] || { echo "ERROR: WPE WebKit runtime missing: $dist_dir/bin" >&2; exit 1; }
+    [ -f "$build_dir/bin/al-browser" ] || { echo "ERROR: al-browser binary missing: $build_dir/bin" >&2; exit 1; }
+
+    echo "=== Baking AL Browser runtime into AutoRoot patchdata ==="
+    rm -rf "$target"
+    mkdir -p "$target/bin" "$target/lib"
+    python3 - "$build_dir" "$dist_dir" "$target" <<'PY'
+import os, shutil, sys
+build, dist, target = sys.argv[1:4]
+
+def put(src, dst):
+    # Dereference symlinks: bb10mt's patch push does not preserve symlinks.
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copyfile(os.path.realpath(src), dst)
+    os.chmod(dst, 0o755 if "/bin/" in dst or dst.endswith(".so") or ".so." in os.path.basename(dst) else 0o644)
+
+for d in (os.path.join(dist, "bin"), os.path.join(build, "bin")):
+    if os.path.isdir(d):
+        for name in sorted(os.listdir(d)):
+            p = os.path.join(d, name)
+            if os.path.isfile(p) or os.path.islink(p):
+                put(p, os.path.join(target, "bin", name))
+
+dist_lib = os.path.join(dist, "lib")
+for root, dirs, files in os.walk(dist_lib):
+    rel = os.path.relpath(root, dist_lib)
+    for name in sorted(files + [x for x in dirs if os.path.islink(os.path.join(root, x))]):
+        if rel == "." and (name.startswith("libWPEBackend-") or name == "libGLESv2.so.2"):
+            continue
+        put(os.path.join(root, name), os.path.join(target, "lib", rel, name))
+
+build_lib = os.path.join(build, "lib")
+if os.path.isdir(build_lib):
+    for name in sorted(os.listdir(build_lib)):
+        p = os.path.join(build_lib, name)
+        if os.path.isfile(p) or os.path.islink(p):
+            put(p, os.path.join(target, "lib", name))
+PY
+    cp "$bar" "$rd_dir/al-browser-bb10.bar"
+    chmod 644 "$rd_dir/al-browser-bb10.bar"
+
+    # First-boot hook: restore runtime symlinks, pathtrust every shipped binary
+    # and module (including libicudataso.71 which *.so* misses), install BAR.
+    # Guarded by a done marker so it runs exactly once and is safe on reboot.
+    cat <<'EOF' > "$rd_dir/firstboot-albrowser.sh"
+#!/bin/sh
+# First-boot AL Browser activation for baked AutoRoot images.
+MARK=/var/rootdata/al-browser.baked.done
+BAR=/var/rootdata/al-browser-bb10.bar
+[ -f "$BAR" ] || exit 0
+[ -f "$MARK" ] && exit 0
+
+# Wait for boot addon to finish Android/zygote startup.
+i=0
+while [ "$i" -lt 90 ] && [ ! -f /tmp/afterlife-init.done ]; do
+    sleep 2
+    i=$((i + 1))
+done
+
+R=/var/albrowser
+chmod -R a+rX "$R" 2>/dev/null || true
+ln -sf /base/usr/lib/libGLESv2.so.1 "$R/lib/libGLESv2.so.2"
+ln -sf libWPEBackend-al.so "$R/lib/libWPEBackend-default.so"
+
+# Iterate files explicitly: libicudataso.71 has no ".so" substring.
+for f in "$R"/bin/* "$R"/lib/* "$R"/lib/gio/modules/* "$R"/lib/gstreamer-1.0/*; do
+    [ -f "$f" ] && [ ! -L "$f" ] || continue
+    chmod 755 "$f"
+    [ -x /proc/boot/pathtrust ] && /proc/boot/pathtrust !"$f" 2>/dev/null || true
+done
+
+# Install BAR through BB10's official updater, matching deploy.sh.
+JOB=/pps/system/installer/upd/current/job.albrowser
+on -u upd /bin/sh << "JOBEOF"
+JOB=/pps/system/installer/upd/current/job.albrowser
+rm -f "$JOB"
+print "action::install\npackage_location::/var/rootdata/al-browser-bb10.bar\nextras::source::developer\n" > "$JOB"
+JOBEOF
+w=0
+while [ "$w" -lt 3 ]; do
+    pidin -F "%a %A" 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q . && break
+    sleep 1
+    w=$((w + 1))
+done
+if ! pidin -F "%a %A" 2>/dev/null | awk '/\/sud\.py/ && !/awk/' | grep -q .; then
+    cd / && on -d /base/usr/sbin/sud.sh </dev/null >/dev/null 2>&1
+fi
+on -u upd /bin/sh << "JOBEOF"
+JOB=/pps/system/installer/upd/current/job.albrowser
+i=0
+while [ "$i" -lt 40 ]; do
+    grep -q "^result::" "$JOB" 2>/dev/null && break
+    sleep 1
+    i=$((i + 1))
+done
+grep -E "^(result|actual_dname)::" "$JOB" 2>/dev/null || true
+rm -f "$JOB"
+JOBEOF
+touch "$MARK"
+EOF
+    chmod 755 "$rd_dir/firstboot-albrowser.sh"
+
+    cat >> "$VROOT/patch.txt" <<'EOF'
+
+# --- Baked AL Browser runtime (single-flash complete package) ---
+chmod 755 "/var/albrowser"
+chmod 755 "/var/rootdata/firstboot-albrowser.sh"
+chmod 644 "/var/rootdata/al-browser-bb10.bar"
+EOF
+    echo "Baked $(find "$target" -type f | wc -l | tr -d ' ') files ($(du -sh "$target" | awk '{print $1}')) + BAR"
 }
 
 prepare_autoroot_v4() {
@@ -334,6 +469,10 @@ txt = txt.rstrip() + "\n" + "\n".join(extra) + "\n"
 open(sys.argv[2], "w").write(txt)
 PY
 
+    if [ "$WITH_AL_BROWSER" -eq 1 ]; then
+        bake_albrowser_into_patchdata
+    fi
+
     ensure_ssh_keys "$ssh_dir"
 }
 
@@ -363,6 +502,14 @@ build_autoroot() {
     if [ "$(grep -c -a -F 'afterlife-v4-init' "$ufs" || true)" -lt 1 ] || [ "$(grep -c -a -F 'root v4.5' "$ufs" || true)" -lt 1 ]; then
         echo "ERROR: expected v4.5 (libscs.so.1) + afterlife-v4-init markers missing in built UFS ($ufs); aborting." >&2
         exit 1
+    fi
+    if [ "$WITH_AL_BROWSER" -eq 1 ]; then
+        for marker in 'al-browser-bb10.bar' 'libicudataso.71' 'libgioopenssl.so' 'firstboot-albrowser.sh'; do
+            if [ "$(grep -c -a -F "$marker" "$ufs" || true)" -lt 1 ]; then
+                echo "ERROR: baked AL Browser marker '$marker' missing in built UFS; aborting." >&2
+                exit 1
+            fi
+        done
     fi
 
     built="$(find "$work_dir" -maxdepth 2 -name "*.unsigned" | head -n 1)"
@@ -459,7 +606,11 @@ case "$MODE" in
     build-only)
         ensure_split
         build_autoroot
-        echo "Ready to flash with: leap/scripts/flash-bb10.sh --root"
+        if [ "$WITH_AL_BROWSER" -eq 1 ]; then
+            echo "Ready to flash with: leap/scripts/flash-bb10.sh --root --with-al-browser"
+        else
+            echo "Ready to flash with: leap/scripts/flash-bb10.sh --root"
+        fi
         ;;
     stock)
         ensure_split

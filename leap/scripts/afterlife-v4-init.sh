@@ -359,5 +359,10 @@ fi
     done
 ) </dev/null >/dev/null 2>&1 &
 
+# First-boot AL Browser activation (present only in baked full-flash images)
+if [ -x /var/rootdata/firstboot-albrowser.sh ] && [ ! -f /var/rootdata/al-browser.baked.done ]; then
+    ( /var/rootdata/firstboot-albrowser.sh ) </dev/null >/dev/null 2>&1 &
+fi
+
 touch "$DONE"
 log "=== afterlife-v4-init finished ==="
